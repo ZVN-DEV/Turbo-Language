@@ -40,7 +40,7 @@ backlog remains the tracking surface.
   and final-file truncation, not hostile parent-directory replacement or a fully
   transactional rollback of later I/O failures. Arbitrary quote/backslash project
   names remain an existing limitation.
-- [x] **AS-2 — Destructuring type and ownership correctness. DONE (this change).** Preserve field
+- [x] **AS-2 — Destructuring type and ownership correctness. DONE** in `0beaa7c` / PR #81. Preserve field
   types, retain managed bindings, and release owned temporary inputs. Regressions
   cover float/narrow fields, alias isolation, scope escape and JIT/AOT allocation
   balance before extracting shared field-projection helpers.
@@ -55,6 +55,17 @@ backlog remains the tracking surface.
   Independent code APPROVE and architecture CLEAR after the reordered-field
   correction. CI now includes this allocation suite. Broader generic parameter
   layouts, closure capture and unsigned arithmetic remain separate work.
+- [x] **AS-2 follow-up — Generic binding field metadata. DONE** on
+  `codex/astra-generic-bindings` (commit: "Keep concrete generic fields attached to their bindings").
+  Post-landing review reproduced pointer output after generic struct aliasing
+  and a stale-type crash after shadowing or assignment within a block. Concrete
+  field metadata now follows direct literals/identifier bindings and restores
+  scope by variable identity; unrelated call arguments cannot supply metadata.
+  Four expected-output regressions pass independently in JIT/AOT, plus workspace,
+  368 integration/10 helper skips, 38 parity, strict Clippy and fmt. Independent
+  code APPROVE and architecture CLEAR. Generic parameter/return layouts,
+  dynamic heterogeneous conditional assignments and existing generic managed-child
+  leaks remain unqualified; this closes binding projections, not all generic ownership.
 - [ ] **AS-3 — Unsigned numeric semantics.** Correct extension, division,
   remainder and comparisons across scalar/container/call/optional boundaries;
   compare against independent expected values, not merely backend agreement.

@@ -32,6 +32,23 @@ pub(crate) fn compile_expr<M: Module>(
     result
 }
 
+pub(crate) fn lower_generic_struct_field_overrides<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    value: &Spanned<Expr>,
+) -> Option<Vec<(String, TurboTy)>> {
+    match &value.node {
+        Expr::StructLit { .. } => cx.last_struct_lit_concrete_fields.take(),
+        Expr::Ident(name) => {
+            cx.last_struct_lit_concrete_fields.take();
+            cx.generic_struct_field_overrides.get(name).cloned()
+        }
+        _ => {
+            cx.last_struct_lit_concrete_fields.take();
+            None
+        }
+    }
+}
+
 fn compile_expr_inner<M: Module>(
     cx: &mut Ctx<'_, M>,
     expr: &Spanned<Expr>,
@@ -227,6 +244,7 @@ fn compile_expr_inner<M: Module>(
         Expr::Block { stmts, tail_expr } => {
             let saved_vars = cx.vars.clone();
             let saved_generic_var_origins = cx.generic_var_origins.clone();
+            let saved_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
 
             // Collect defer expressions while compiling statements. Stop once a
             // statement diverges (`exit`/`panic`/`return`) — everything after it
@@ -283,8 +301,25 @@ fn compile_expr_inner<M: Module>(
             // that shadow outer names don't leak out of the block.
             // Actual SSA values in Cranelift variables are unaffected —
             // only the name-to-Variable mapping is restored.
+            let current_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
+            let mut restored_generic_struct_field_overrides = saved_generic_struct_field_overrides;
+            for (name, (saved_var, _, _)) in &saved_vars {
+                if let Some((current_var, _, _)) = cx.vars.get(name) {
+                    if current_var == saved_var {
+                        if let Some(field_overrides) =
+                            current_generic_struct_field_overrides.get(name)
+                        {
+                            restored_generic_struct_field_overrides
+                                .insert(name.clone(), field_overrides.clone());
+                        } else {
+                            restored_generic_struct_field_overrides.remove(name);
+                        }
+                    }
+                }
+            }
             cx.vars = saved_vars;
             cx.generic_var_origins = saved_generic_var_origins;
+            cx.generic_struct_field_overrides = restored_generic_struct_field_overrides;
 
             result
         }
@@ -333,11 +368,13 @@ fn compile_expr_inner<M: Module>(
                     }
                 }
             }
+            cx.last_struct_lit_concrete_fields = None;
             let rhs_borrows_existing = expr_result_borrows_existing_rc(cx, value);
             let (val, tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
+            let field_overrides = lower_generic_struct_field_overrides(cx, value);
             let (var, _, prev_tty) = cx.vars.get(target).ok_or_else(|| CodegenError {
                 code: ErrorCode::E0401,
                 message: format!("undefined variable: {target}"),
@@ -393,6 +430,12 @@ fn compile_expr_inner<M: Module>(
             // Update the turbo type in case it changed
             if let Some(entry) = cx.vars.get_mut(target) {
                 entry.2 = tty;
+            }
+            if let Some(field_overrides) = field_overrides {
+                cx.generic_struct_field_overrides
+                    .insert(target.clone(), field_overrides);
+            } else {
+                cx.generic_struct_field_overrides.remove(target);
             }
             Ok(None)
         }

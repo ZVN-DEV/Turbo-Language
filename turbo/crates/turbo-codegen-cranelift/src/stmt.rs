@@ -40,11 +40,7 @@ pub(crate) fn compile_stmt<M: Module>(
                 Some((k, v)) => crate::builtins::compile_typed_hashmap_ctor(cx, &k, &v)?,
                 None => compile_expr(cx, value)?,
             };
-            // If the value was a struct literal, capture concrete field types for generic structs
-            if let Some(concrete_fields) = cx.last_struct_lit_concrete_fields.take() {
-                cx.generic_struct_field_overrides
-                    .insert(name.clone(), concrete_fields);
-            }
+            let field_overrides = lower_generic_struct_field_overrides(cx, value);
             let (cl_ty, turbo_ty, val) = if let Some((v, tty)) = result {
                 // If there's a type annotation, check if we need to coerce (e.g., int -> u8)
                 if let Some(ty_ann) = ty {
@@ -90,6 +86,12 @@ pub(crate) fn compile_stmt<M: Module>(
                 }
             }
             cx.vars.insert(name.clone(), (var, cl_ty, turbo_ty));
+            if let Some(field_overrides) = field_overrides {
+                cx.generic_struct_field_overrides
+                    .insert(name.clone(), field_overrides);
+            } else {
+                cx.generic_struct_field_overrides.remove(name);
+            }
             Ok(())
         }
         Stmt::Expr(e) => {
@@ -162,12 +164,7 @@ pub(crate) fn compile_stmt<M: Module>(
                 })?
                 .clone();
 
-            let concrete_fields = if matches!(value.node, Expr::StructLit { .. }) {
-                cx.last_struct_lit_concrete_fields.take()
-            } else {
-                cx.last_struct_lit_concrete_fields.take();
-                None
-            };
+            let concrete_fields = lower_generic_struct_field_overrides(cx, value);
 
             for field_name in fields {
                 let field_index = struct_layout
