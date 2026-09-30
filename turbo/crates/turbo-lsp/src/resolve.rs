@@ -123,9 +123,18 @@ impl Resolution {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn resolve_module(module: &Module, tokens: &[LexToken]) -> Resolution {
+    resolve_module_with_edition(module, tokens, turbo_frontend::Edition::Legacy2026)
+}
+
 /// Resolve a module against its token stream. Returns an empty resolution when
 /// nothing local is found (callers then use their textual fall-back).
-pub(crate) fn resolve_module(module: &Module, tokens: &[LexToken]) -> Resolution {
+pub(crate) fn resolve_module_with_edition(
+    module: &Module,
+    tokens: &[LexToken],
+    edition: turbo_frontend::Edition,
+) -> Resolution {
     // Names of every enum variant in the file. A bare-ident match pattern that
     // matches one of these is a *variant* test, not a binding (mirroring sema,
     // which only treats non-enum ident patterns as bindings).
@@ -140,6 +149,7 @@ pub(crate) fn resolve_module(module: &Module, tokens: &[LexToken]) -> Resolution
 
     let mut builder = Builder {
         tokens,
+        edition,
         enum_variants,
         decls: Vec::new(),
         span_to_decl: HashMap::new(),
@@ -165,6 +175,7 @@ pub(crate) fn resolve_module(module: &Module, tokens: &[LexToken]) -> Resolution
 
 struct Builder<'a> {
     tokens: &'a [LexToken],
+    edition: turbo_frontend::Edition,
     enum_variants: Vec<String>,
     decls: Vec<LocalDecl>,
     span_to_decl: HashMap<Span, usize>,
@@ -292,7 +303,7 @@ impl Builder<'_> {
         let span = self
             .name_span_in(&param.span, &param.name)
             .unwrap_or_else(|| param.span.clone());
-        let ty = type_label(&param.ty.node);
+        let ty = type_label(&param.ty.node, self.edition);
         self.declare(&param.name, span, kind, ty);
     }
 
@@ -328,7 +339,7 @@ impl Builder<'_> {
                 let span = self
                     .name_span_in(&binder_range, name)
                     .unwrap_or_else(|| stmt.span.clone());
-                let ty_label = ty.as_ref().and_then(|t| type_label(&t.node));
+                let ty_label = ty.as_ref().and_then(|t| type_label(&t.node, self.edition));
                 self.declare(name, span, LocalKind::Let, ty_label);
             }
             Stmt::LetDestructure { fields, value, .. } => {
@@ -426,6 +437,7 @@ impl Builder<'_> {
                 var_name,
                 iterable,
                 body,
+                ..
             } => {
                 self.walk_expr(iterable);
                 self.push_scope();
@@ -436,6 +448,34 @@ impl Builder<'_> {
                 self.declare(var_name, span, LocalKind::ForBinder, None);
                 self.walk_expr(body);
                 self.pop_scope();
+            }
+            Expr::ForClassic {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                self.push_scope();
+                if let Some(init) = init {
+                    self.walk_stmt(init);
+                }
+                self.walk_expr(condition);
+                if let Some(step) = step {
+                    self.walk_expr(step);
+                }
+                self.walk_expr(body);
+                self.pop_scope();
+            }
+            Expr::Update { target, .. } => {
+                if let Some(span) = self.name_span_in(&expr.span, target) {
+                    self.resolve_use(target, span);
+                }
+            }
+            Expr::ArrayPush { target, value } => {
+                if let Some(span) = self.name_span_in(&expr.span, target) {
+                    self.resolve_use(target, span);
+                }
+                self.walk_expr(value);
             }
             Expr::Range { start, end } => {
                 self.walk_expr(start);
@@ -567,13 +607,13 @@ impl Builder<'_> {
 
 /// Render a declared type annotation for hover. Returns `None` for inferred
 /// types so we never present a type the source did not actually state.
-fn type_label(ty: &TypeExpr) -> Option<String> {
+fn type_label(ty: &TypeExpr, edition: turbo_frontend::Edition) -> Option<String> {
     match ty {
         TypeExpr::Inferred => None,
         // `Self` is the synthetic placeholder the parser gives a bare `self`
         // parameter; it is not a user-written type, so hide it.
         TypeExpr::Named(n) if n == "Self" => None,
-        other => Some(crate::format_type(other)),
+        other => Some(crate::format_type_with_edition(other, edition)),
     }
 }
 

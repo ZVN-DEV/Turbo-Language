@@ -1,0 +1,5 @@
+import { legacy_half } from "./legacy_pkg/legacy_math.tb";
+
+function main(): void {
+  print(legacy_half(7));
+}

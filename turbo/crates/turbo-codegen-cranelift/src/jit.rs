@@ -151,6 +151,7 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_print_i64", rt_print_i64 as *const u8);
     jit_builder.symbol("rt_print_u64", rt_print_u64 as *const u8);
     jit_builder.symbol("rt_print_f64", rt_print_f64 as *const u8);
+    jit_builder.symbol("rt_fmod", rt_fmod as *const u8);
     jit_builder.symbol("rt_print_bool", rt_print_bool as *const u8);
     jit_builder.symbol("rt_panic", rt_panic as *const u8);
     jit_builder.symbol("rt_assert_fail", rt_assert_fail as *const u8);
@@ -336,8 +337,10 @@ pub(crate) fn compile_jit_program(
     ast_module: &turbo_ast::Module,
     host_symbols: &[(&str, *const u8)],
 ) -> Result<JitProgram, CodegenError> {
+    let mut ast_with_ids = ast_module.clone();
+    turbo_ast::assign_closure_ids(&mut ast_with_ids);
     let (mut module, ptr_type) = build_jit_module(host_symbols)?;
-    let user_fns = compile_module(&mut module, ast_module, ptr_type, Linkage::Local, false)?;
+    let user_fns = compile_module(&mut module, &ast_with_ids, ptr_type, Linkage::Local, false)?;
 
     module.finalize_definitions().map_err(|e| CodegenError {
         code: ErrorCode::E0407,

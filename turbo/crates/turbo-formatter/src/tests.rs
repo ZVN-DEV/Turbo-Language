@@ -1,4 +1,5 @@
 use super::*;
+use turbo_ast::Edition;
 
 /// Corpus of small Turbo programs exercising a broad slice of the grammar.
 /// Used to assert idempotency and parse-stability invariants in bulk.
@@ -380,4 +381,48 @@ fn test_raw_string_is_parse_stable() {
         ast_equivalent(input, &output),
         "parse(format(x)) != parse(x) for raw string, got:\n{output}"
     );
+}
+
+#[test]
+fn typescript_edition_formats_core_surface() {
+    let input = "function main( ):void {const names:string[]=[\"Ada\",\"Grace\"];\nfor (const name of names){if (name===\"Ada\"){print(name);}}}\n";
+    let output = format_source_with_edition(input, Edition::TypeScript2027);
+    let expected = "function main(): void {\n  const names: string[] = [\"Ada\", \"Grace\"];\n  for (const name of names) {\n    if (name === \"Ada\") {\n      print(name);\n    }\n  }\n}\n";
+    assert_eq!(output, expected);
+    assert_eq!(
+        format_source_with_edition(&output, Edition::TypeScript2027),
+        output
+    );
+    assert!(ast_equivalent_with_edition(
+        input,
+        &output,
+        Edition::TypeScript2027
+    ));
+}
+
+#[test]
+fn typescript_edition_does_not_reverse_legacy_cow_assignments() {
+    let input = "function main(): void {\n  let xs = [1, 2];\n  xs = push(xs, 3);\n}\n";
+    let output = format_source_with_edition(input, Edition::TypeScript2027);
+    assert!(
+        output.contains("xs = push(xs, 3);"),
+        "2027 formatter must preserve explicit assignment intent, got:\n{output}"
+    );
+    assert!(
+        !output.contains("xs.push(3);"),
+        "2027 formatter must not reverse legacy COW rewrites, got:\n{output}"
+    );
+}
+
+#[test]
+fn render_module_uses_exports_and_record_metadata() {
+    let input = "export type User = {name:string; active:boolean;};\nexport function greet(user:User): string {return user.name;}\n";
+    let (tokens, lex_errors) = tokenize(input);
+    assert!(lex_errors.is_empty());
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, Edition::TypeScript2027);
+    assert!(parse_errors.is_empty(), "{parse_errors:?}");
+
+    let output = render_module(&module, input, Edition::TypeScript2027);
+    let expected = "export type User = {\n  name: string;\n  active: boolean;\n};\n\nexport function greet(user: User): string {\n  return user.name;\n}\n";
+    assert_eq!(output, expected);
 }

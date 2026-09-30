@@ -1,0 +1,5 @@
+export function run_b(value: number): number {
+  const capture = 20;
+  const op = (x: number) => x * capture;
+  return op(value);
+}

@@ -1,0 +1,6 @@
+function main(): void {
+  const remainder = -5 % 2;
+  const zero = 5 % 0;
+  print(remainder);
+  print(zero !== zero);
+}

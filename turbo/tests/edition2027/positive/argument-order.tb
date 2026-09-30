@@ -1,0 +1,12 @@
+function mark(label: string, value: number): number {
+  print(label);
+  return value;
+}
+
+function pair(a: number, b: number): number {
+  return a * 10 + b;
+}
+
+function main(): void {
+  print(pair(mark("A", 2), mark("B", 5)));
+}

@@ -31,7 +31,7 @@ mod deps;
 mod diagnostics;
 mod doc;
 mod explain;
-mod imports;
+mod migrate;
 mod pipeline;
 mod playground;
 mod project;
@@ -42,8 +42,10 @@ mod watch;
 use crate::deps::{install_deps, update_deps};
 use crate::doc::doc_file;
 use crate::explain::explain_error;
+use crate::migrate::migrate_file;
 use crate::pipeline::{bench_file, build_file, check_file, run_file, test_file, test_run_fn};
 use crate::project::init_project;
+use turbo_frontend::{parse_edition_opt, Edition};
 
 fn compiler_version() -> &'static str {
     if turbo_codegen_cranelift::ALLOCATION_PROFILE_BUILD {
@@ -60,6 +62,13 @@ fn compiler_version() -> &'static str {
     about = "The Turbo programming language compiler"
 )]
 struct Cli {
+    /// Override the source edition for the entry file (`2026` or `2027`).
+    ///
+    /// Without this flag, `turbo.toml` controls project files and standalone
+    /// files default to the legacy 2026 edition.
+    #[arg(long, global = true)]
+    edition: Option<String>,
+
     #[command(subcommand)]
     command: Commands,
 }
@@ -113,6 +122,19 @@ enum Commands {
     },
     /// Start an interactive REPL
     Repl,
+    /// Migrate a legacy Turbo file to the 2027 surface
+    Migrate {
+        /// Path to the .tb source file to migrate
+        file: PathBuf,
+
+        /// Target edition for the migration
+        #[arg(long, default_value = "2027")]
+        to: String,
+
+        /// Rewrite the source file in place. Omitted by default for dry-run.
+        #[arg(long)]
+        write: bool,
+    },
     /// Launch the Turbo Playground in your browser
     Playground {
         /// Port to serve on
@@ -186,6 +208,13 @@ enum Commands {
 
 fn main() {
     let cli = Cli::parse();
+    let edition = match parse_edition_opt(cli.edition.as_deref()) {
+        Ok(edition) => edition,
+        Err(message) => {
+            eprintln!("\x1b[1;31merror\x1b[0m: {message}");
+            std::process::exit(1);
+        }
+    };
 
     match cli.command {
         Commands::Run {
@@ -200,9 +229,9 @@ fn main() {
             // sees them. Matches the AOT convention (argv[1..]).
             turbo_codegen_cranelift::set_program_args(args);
             if watch {
-                watch::run_watch(&path, verbose);
+                watch::run_watch(&path, verbose, edition);
             } else {
-                run_file(&path, verbose);
+                run_file(&path, verbose, edition);
             }
         }
         Commands::Build {
@@ -213,35 +242,76 @@ fn main() {
             link,
         } => {
             let path = resolve_entry_file(file);
-            build_file(&path, output.as_deref(), verbose, target.as_deref(), &link);
+            build_file(
+                &path,
+                output.as_deref(),
+                verbose,
+                target.as_deref(),
+                &link,
+                edition,
+            );
         }
         Commands::Init { name } => init_project(name.as_deref().unwrap_or(".")),
-        Commands::Repl => repl::run_repl(),
+        Commands::Repl => repl::run_repl(edition.unwrap_or_default()),
+        Commands::Migrate { file, to, write } => {
+            if to != "2027" {
+                eprintln!("\x1b[1;31merror\x1b[0m: migrate only supports `--to 2027`");
+                std::process::exit(1);
+            }
+            match migrate_file(&file, write) {
+                Ok(report) => {
+                    if write {
+                        if report.changed {
+                            println!("migrated {}", report.path.display());
+                        } else {
+                            println!("already up to date {}", report.path.display());
+                        }
+                    } else {
+                        print!("{}", report.output);
+                    }
+                }
+                Err(err) => {
+                    eprintln!("\x1b[1;31merror\x1b[0m: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Commands::Playground { port } => playground::serve(port),
         Commands::Fmt { file, check } => {
             let path = resolve_entry_file(file);
-            turbo_formatter::format_file(&path, check);
+            let edition = resolve_edition_or_exit(&path, edition);
+            turbo_formatter::format_file_with_edition(&path, check, edition);
         }
         Commands::Doc { file } => {
             let path = resolve_entry_file(file);
-            doc_file(&path);
+            doc_file(&path, edition);
         }
         Commands::Install => install_deps(),
         Commands::Update => update_deps(),
         Commands::Search { query } => registry::search_packages(&query),
         Commands::Check { file } => {
             let path = resolve_entry_file(file);
-            check_file(&path);
+            check_file(&path, edition);
         }
         Commands::Lsp => start_lsp(),
-        Commands::Test { file } => test_file(file),
+        Commands::Test { file } => test_file(file, edition),
         Commands::Bench {
             file,
             iterations,
             quiet,
-        } => bench_file(file, iterations, quiet),
+        } => bench_file(file, iterations, quiet, edition),
         Commands::Explain { code } => explain_error(&code),
-        Commands::TestRunFn { file, func } => test_run_fn(&file, &func),
+        Commands::TestRunFn { file, func } => test_run_fn(&file, &func, edition),
+    }
+}
+
+fn resolve_edition_or_exit(path: &Path, override_edition: Option<Edition>) -> Edition {
+    match turbo_frontend::source_edition(path, override_edition) {
+        Ok(edition) => edition,
+        Err(err) => {
+            eprintln!("\x1b[1;31merror\x1b[0m: {err}");
+            std::process::exit(1);
+        }
     }
 }
 

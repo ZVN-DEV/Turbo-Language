@@ -15,7 +15,9 @@ impl Checker {
             unreachable!()
         };
         let cond_ty = self.check_expr(condition);
-        if !cond_ty.is_error() && cond_ty != Ty::Bool && !cond_ty.is_integer() {
+        let accepts_legacy_integer_truthiness =
+            self.edition != Edition::TypeScript2027 && cond_ty.is_integer();
+        if !cond_ty.is_error() && cond_ty != Ty::Bool && !accepts_legacy_integer_truthiness {
             self.error(
                 ErrorCode::E0117,
                 format!("while condition must be `bool`, found `{cond_ty}`"),
@@ -113,6 +115,8 @@ impl Checker {
     pub(crate) fn check_for_in(&mut self, expr: &Spanned<Expr>) -> Ty {
         let Expr::ForIn {
             var_name,
+            mutable,
+            value_mutable,
             iterable,
             body,
         } = &expr.node
@@ -137,7 +141,8 @@ impl Checker {
             var_name,
             VarInfo {
                 ty: elem_ty,
-                mutable: false,
+                mutable: *mutable,
+                value_mutable: *value_mutable,
                 span: 0..0,
                 from_let: false,
             },
@@ -196,12 +201,38 @@ impl Checker {
         };
         let obj_ty = self.check_expr(object);
         let idx_ty = self.check_expr(index);
-        if !idx_ty.is_error() && !idx_ty.is_integer() {
+        if !idx_ty.is_error() && !idx_ty.is_integer() && !idx_ty.is_float() {
             self.error(
                 ErrorCode::E0123,
-                format!("array index must be an integer, found `{idx_ty}`"),
+                format!("array index must be an integer or number, found `{idx_ty}`"),
                 index.span.clone(),
             );
+        }
+        if let Some(idx) = const_number(&index.node) {
+            if !idx.is_finite() || idx.fract() != 0.0 {
+                self.error(
+                    ErrorCode::E0123,
+                    "array index must be a finite integer".to_string(),
+                    index.span.clone(),
+                );
+            } else {
+                let known_len = match &object.node {
+                    Expr::ArrayLit(elems) => Some(elems.len()),
+                    Expr::Ident(name) if self.edition == Edition::TypeScript2027 => {
+                        self.lookup_array_len(name)
+                    }
+                    _ => None,
+                };
+                if let Some(len) = known_len {
+                    if idx < 0.0 || idx as usize >= len {
+                        self.error(
+                            ErrorCode::E0123,
+                            format!("array index {} out of bounds for length {len}", idx as i64),
+                            index.span.clone(),
+                        );
+                    }
+                }
+            }
         }
         match &obj_ty {
             Ty::Array(inner) => *inner.clone(),
@@ -342,6 +373,7 @@ impl Checker {
 
         let obj_ty = self.check_expr(object);
         match &obj_ty {
+            Ty::Array(_) if field == "length" => Ty::F64,
             Ty::Struct(struct_name) => {
                 if let Some(struct_info) = self.structs.get(struct_name).cloned() {
                     if let Some((_, field_ty)) = struct_info.fields.iter().find(|(n, _)| n == field)
@@ -532,6 +564,7 @@ impl Checker {
                         VarInfo {
                             ty: ok_ty,
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -563,6 +596,7 @@ impl Checker {
                         VarInfo {
                             ty: err_ty,
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -594,6 +628,7 @@ impl Checker {
                         VarInfo {
                             ty: inner_ty,
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -642,6 +677,7 @@ impl Checker {
                                         VarInfo {
                                             ty,
                                             mutable: false,
+                                            value_mutable: false,
                                             span: 0..0,
                                             from_let: false,
                                         },
@@ -673,6 +709,7 @@ impl Checker {
                         VarInfo {
                             ty: subject_ty.clone(),
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -852,6 +889,7 @@ impl Checker {
             params,
             return_type,
             body,
+            ..
         } = &expr.node
         else {
             unreachable!()
@@ -901,6 +939,7 @@ impl Checker {
                 VarInfo {
                     ty: ty.clone(),
                     mutable: false,
+                    value_mutable: false,
                     span: 0..0,
                     from_let: false,
                 },
@@ -1051,5 +1090,29 @@ impl Checker {
                 def_ty
             }
         }
+    }
+}
+
+fn const_number(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::IntLit(n) => Some(*n as f64),
+        Expr::FloatLit(n) => Some(*n),
+        Expr::UnaryOp {
+            op: UnaryOp::Neg,
+            expr,
+        } => const_number(&expr.node).map(|n| -n),
+        Expr::BinaryOp { left, op, right } => {
+            let lhs = const_number(&left.node)?;
+            let rhs = const_number(&right.node)?;
+            match op {
+                BinOp::Add => Some(lhs + rhs),
+                BinOp::Sub => Some(lhs - rhs),
+                BinOp::Mul => Some(lhs * rhs),
+                BinOp::Div => Some(lhs / rhs),
+                BinOp::Mod => Some(lhs % rhs),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }

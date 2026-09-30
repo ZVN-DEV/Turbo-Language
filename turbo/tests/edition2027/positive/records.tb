@@ -1,0 +1,10 @@
+type User = {
+  name: string;
+  age: number;
+};
+
+function main(): void {
+  const user: User = { name: "Ava", age: 30 };
+  print(user.name);
+  print(user.age);
+}

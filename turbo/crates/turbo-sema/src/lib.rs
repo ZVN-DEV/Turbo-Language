@@ -26,6 +26,7 @@ use std::collections::{HashMap, HashSet};
 use turbo_ast::*;
 
 mod exhaustiveness;
+mod prepare;
 mod scope;
 mod suggest;
 mod type_check;
@@ -340,7 +341,7 @@ pub(crate) fn int_literal_fits_in_type(n: i64, target: &Ty) -> bool {
 /// This is the single rule behind annotated-literal coercion, shared by `let`
 /// bindings, `return` values, struct-field initialisers, array literals, and
 /// literal-operand arithmetic:
-///   * an integer literal coerces into any integer type it numerically fits in
+///   * an integer literal coerces into any integer type it fits in
 ///     (`let x: u8 = 30`, `n + 1` where `n: i32`),
 ///   * a float literal coerces into `f32`/`f64`.
 ///
@@ -398,6 +399,7 @@ pub(crate) fn types_compatible(expected: &Ty, actual: &Ty) -> bool {
         (Ty::Optional(inner1), Ty::Optional(inner2)) => {
             inner1.is_error() || inner2.is_error() || inner1 == inner2
         }
+        (Ty::Optional(inner), actual) => inner.is_error() || inner.as_ref() == actual,
         // An opaque handle (hashmap / mutex / http server) is an `i64` at
         // runtime, so it may flow *into* an integer slot — passed to an `i64`
         // parameter or returned from an `i64` function. The reverse direction
@@ -626,6 +628,7 @@ pub(crate) struct TraitMethodInfo {
 /// Type checker
 #[allow(dead_code)]
 pub(crate) struct Checker {
+    pub(crate) edition: Edition,
     pub(crate) errors: Vec<SemaError>,
     pub(crate) warnings: Vec<SemaWarning>,
     pub(crate) functions: HashMap<String, FnSig>,
@@ -644,7 +647,13 @@ pub(crate) struct Checker {
     pub(crate) trait_impls: HashMap<String, Vec<String>>,
     /// Module-level constants: name -> type
     pub(crate) constants: HashMap<String, Ty>,
+    /// Statically known lengths for module-level array constants.
+    pub(crate) constant_array_lengths: HashMap<String, usize>,
     pub(crate) scopes: Vec<Scope>,
+    /// Statically known array lengths for simple local bindings. This is used
+    /// only for compile-time index diagnostics; dynamic bounds checks remain in
+    /// codegen.
+    pub(crate) array_lengths: Vec<HashMap<String, usize>>,
     /// Return type of the current function being checked
     pub(crate) current_return_type: Ty,
     /// Hint for closure parameter types when checking closures passed to map/filter/reduce
@@ -687,6 +696,7 @@ impl Checker {
         );
 
         Self {
+            edition: Edition::Legacy2026,
             errors: Vec::new(),
             warnings: Vec::new(),
             functions: HashMap::new(),
@@ -697,7 +707,9 @@ impl Checker {
             traits,
             trait_impls: HashMap::new(),
             constants: HashMap::new(),
+            constant_array_lengths: HashMap::new(),
             scopes: Vec::new(),
+            array_lengths: Vec::new(),
             current_return_type: Ty::Unit,
             closure_param_hint: None,
             fn_body_tail_hint: None,
@@ -742,6 +754,13 @@ pub fn check_test(module: &Module) -> SemaResult {
 /// the normal type and semantic checks.
 pub fn check_library(module: &Module) -> SemaResult {
     check_with_main_requirement(module, false)
+}
+
+/// Produce a semantically checked, normalized clone for codegen/frontend
+/// lowering. Source-facing callers (formatter/migration) should keep using the
+/// original parser AST.
+pub fn prepare(module: &Module, library: bool) -> (Module, SemaResult) {
+    prepare::prepare(module, library)
 }
 
 fn check_with_main_requirement(module: &Module, require_main: bool) -> SemaResult {

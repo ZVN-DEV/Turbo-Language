@@ -8,7 +8,7 @@ use turbo_ast::*;
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
     compile_expr, retain_array_elements_if_needed, retain_array_prefix_if_needed, retain_if_needed,
-    turbo_ty_to_cl_type, Ctx,
+    turbo_ty_to_cl_type, value_to_i64_slot, Ctx,
 };
 
 /// compile_builtin_map: map(arr, fn) -> [U]
@@ -500,9 +500,10 @@ pub(crate) fn compile_builtin_push<M: Module>(
     ) {
         retain_if_needed(cx, elem_val, &elem_val_tty);
     }
+    let elem_slot = value_to_i64_slot(cx, elem_val, &elem_tty);
     let push_fid = cx.rt_fns["rt_array_push"];
     let push_ref = cx.module.declare_func_in_func(push_fid, cx.builder.func);
-    let call = cx.builder.ins().call(push_ref, &[arr_val, elem_val]);
+    let call = cx.builder.ins().call(push_ref, &[arr_val, elem_slot]);
     let result = cx.builder.inst_results(call)[0];
     let same_ptr = cx.builder.ins().icmp(IntCC::Equal, arr_val, result);
     let copied_block = cx.builder.create_block();

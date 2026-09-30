@@ -1,0 +1,5 @@
+function main(): void {
+  const values = [1];
+  values.push(2);
+  print(values[1]);
+}

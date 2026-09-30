@@ -1,0 +1,32 @@
+struct number {
+    value: int,
+}
+
+struct string {
+    value: str,
+}
+
+struct boolean {
+    value: bool,
+}
+
+fn read_number(input: number) -> int {
+    input.value / 2
+}
+
+fn read_string(input: string) -> str {
+    input.value
+}
+
+fn read_boolean(input: boolean) -> bool {
+    input.value
+}
+
+fn show_alias_named_structs() {
+    let n = number { value: 7 }
+    let s = string { value: "legacy" }
+    let b = boolean { value: true }
+    print(read_number(n))
+    print(read_string(s))
+    print(read_boolean(b))
+}

@@ -1,0 +1,25 @@
+{
+  "baseline": "/tmp/turbo-typescript-delivery.9VwMKs/baseline-turbolang",
+  "baseline_sha256": "d9b21f5e7b37f3179df5bf47149cddc7b9f282ad2c1d6e38fc3e5c2b74bae65b",
+  "candidate": "/tmp/turbo-typescript-delivery.9VwMKs/candidate-turbolang",
+  "candidate_sha256": "87ab5fba3b39c10a335bc7fd11741a0fd2da022bf798dcb90f9c78ea6be80beb",
+  "cpu_count": 18,
+  "created_at": "20260930T191402Z",
+  "fixtures": {
+    "float_legacy.tb": "32d68e404ab63b194208c833f69cbe85d99a54126fe6abb87fa204b2f3fdce21",
+    "integer_2027.tb": "622d496ae5218e0aa2f97a6815c9917c1b0633474fb39f6fb3c33482da06fc2b",
+    "integer_legacy.tb": "cd2b44466699cf3974a8d93286475d9683bd7a5fcef617ac0c97450b14f38253",
+    "number_2027.tb": "4ec30133f6a8f532099d7aaa37394815d409889a99e1fcd94ab624ca7d983512"
+  },
+  "git_diff_sha256": "3d0f01390e9652051f3bbc42c6e86437badd201fd834489fbc5b5f5ee2ec5f81",
+  "git_head": "5e26190e71ec477ad791973411c4474a6fffe2a9",
+  "git_head_short": "5e26190",
+  "git_untracked_acceptance_source_sha256": "1cbc95e6dbd2726fdeae5b7ac6d338e36bb541cff998c1510eb8c1c471e8a803",
+  "machine": "arm64",
+  "note": "Raw alternating native execution samples only; no compile-time/startup qualification or marketing claim.",
+  "platform": "macOS-26.5.1-arm64-arm-64bit",
+  "processor": "arm",
+  "python": "3.10.3 (main, Aug 17 2022, 11:03:52) [Clang 12.0.5 (clang-1205.0.22.9)]",
+  "repo": "/Users/macbookpro-kirby/Desktop/Coding/ZVN/TurboLang",
+  "samples_requested": 9
+}

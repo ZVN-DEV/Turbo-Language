@@ -1,18 +1,16 @@
 # Getting Started with Turbo
 
-A 15-minute tutorial for developers who just installed TurboLang. By the end, you will have written, run, tested, and built a small project.
+This guide walks through the current source-build workflow for the experimental 2027 edition.
+
+The 2027 edition is **unreleased and experimental**. It is available in this
+checkout through `turbolang init`, `turbo.toml`, and `--edition 2027`. Published
+package-manager releases may still use only the stable 2026 surface.
 
 ---
 
-## 1. Installation
+## 1. Build the compiler from source
 
-### Homebrew (recommended, macOS / Linux)
-
-```bash
-brew tap ZVN-DEV/turbo && brew install turbo-lang
-```
-
-### Build from Source
+Build the CLI and language server from this repository:
 
 ```bash
 git clone https://github.com/ZVN-DEV/Turbo-Language.git
@@ -21,547 +19,406 @@ cargo build --release -p turbo-cli -p turbo-lsp
 export PATH="$PWD/target/release:$PATH"
 ```
 
-### Curl Installer
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/ZVN-DEV/Turbo-Language/master/distribution/install.sh | bash
-```
-
-### Docker
-
-```bash
-docker build -t turbo -f distribution/Dockerfile .
-docker run --rm turbo turbolang run hello.tb
-```
-
-Verify your installation:
+Verify the binaries:
 
 ```bash
 turbolang --version
 command -v turbo-lsp
 ```
 
+`turbolang build` links a native binary, so it needs a C compiler named `cc` on
+your `PATH`. On macOS, install Xcode Command Line Tools. On Linux, install
+`gcc` or `clang`.
+
 ---
 
-## 2. Hello World
+## 2. Create a 2027 project
 
-Create a file called `hello.tb`:
+`turbolang init` creates a project with `edition = "2027"` in `turbo.toml`.
+
+```bash
+turbolang init hello-turbo
+cd hello-turbo
+```
+
+This creates:
+
+```text
+turbo.toml
+src/main.tb
+tests/main_test.tb
+.gitignore
+```
+
+Run the generated program:
+
+```bash
+turbolang run
+```
+
+Because the project manifest selects edition 2027, you do not need to pass
+`--edition 2027` inside this project.
+
+For a standalone file outside a project, pass the edition explicitly:
+
+```bash
+turbolang --edition 2027 run hello.tb
+```
+
+Unversioned standalone files still default to the legacy 2026 edition.
+
+---
+
+## 3. Hello world
+
+Replace `src/main.tb` with:
 
 ```turbo
-fn main() {
-    print("Hello, world!")
+function main(): void {
+  const name: string = "Turbo";
+  print(`Hello, ${name}!`);
 }
 ```
 
 Run it:
 
 ```bash
-turbolang run hello.tb
+turbolang run
 ```
 
 Output:
 
-```
-Hello, world!
+```text
+Hello, Turbo!
 ```
 
-Every Turbo program starts with a `fn main()` function. `print` outputs any value followed by a newline. No imports are needed -- all built-in functions are available by default.
+Every 2027 program has a `function main(): void` entry point. `print` writes a
+value followed by a newline. Template strings use backticks and `${...}`.
 
 ---
 
-## 3. Variables and Types
+## 4. Variables and types
 
-Create `variables.tb`:
+Use `const` for bindings you do not reassign, and `let` for bindings you update.
 
 ```turbo
-fn main() {
-    // Immutable by default -- type is inferred
-    let name = "Turbo"
-    let year = 2026
-    let pi = 3.14159
+function main(): void {
+  const name: string = "Turbo";
+  const ready: boolean = true;
+  const years: number[] = [2026, 2027];
 
-    // String interpolation uses {} inside double quotes
-    print("Language: {name}")
-    print("Year: {year}")
-    print("Pi: {pi}")
+  let count: number = 0;
+  count += 1;
+  count += 1;
 
-    // Mutable variables use `let mut`
-    let mut count = 0
-    count = count + 1
-    count += 1
-    print("Count: {count}")
-
-    // Explicit type annotations (optional when type can be inferred)
-    let x: i64 = 42
-    let flag: bool = true
-    print("{x}, {flag}")
+  print(`Language: ${name}`);
+  print(`Ready: ${ready}`);
+  print(`Years: ${years.length}`);
+  print(`Count: ${count}`);
 }
 ```
 
-```bash
-turbolang run variables.tb
-```
+Common 2027 types:
 
-### Type Summary
+| Type | Meaning | Example |
+|---|---|---|
+| `number` | Default numeric type, backed by binary64 floating point | `3.5` |
+| `string` | UTF-8 string | `"hello"` |
+| `boolean` | Boolean | `true`, `false` |
+| `T[]` | Array of `T` | `number[]` |
+| `T \| null` | Nullable value | `string \| null` |
+| `void` | No returned value | `function main(): void` |
 
-| Type | Description | Example |
-|------|-------------|---------|
-| `i64` | 64-bit signed integer (default integer type, alias: `int`) | `42` |
-| `f64` | 64-bit float (default float type, alias: `float`) | `3.14` |
-| `bool` | Boolean | `true`, `false` |
-| `str` | UTF-8 string | `"hello"` |
-| `[T]` | Array of T | `[1, 2, 3]` |
-| `T?` | Optional (some or none) | `some(42)`, `none` |
-| `T ! E` | Result (ok or err) | `ok(42)`, `err("fail")` |
+Native numeric types such as `i64`, `u32`, and `f64` are still available when
+you need integer division, fixed-width storage, or native ABI control.
 
-Turbo also has sized integer types (`i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`, `usize`) and `f32` for low-level control.
+Note: `const` freezes the binding, not the value. Turbo arrays still use Turbo's
+copy-on-write alias isolation rather than JavaScript object identity semantics.
 
 ---
 
-## 4. Functions
+## 5. Functions
 
-Create `functions.tb`:
+Functions use TypeScript-style spelling, but block-bodied functions return
+explicitly.
 
 ```turbo
-fn add(a: i64, b: i64) -> i64 {
-    a + b
+function add(a: number, b: number): number {
+  return a + b;
 }
 
-fn greet(name: str) -> str {
-    "Hello, {name}!"
+function label(score: number): string {
+  if (score >= 60) {
+    return "pass";
+  }
+  return "retry";
 }
 
-fn fib(n: i64) -> i64 {
-    if n <= 1 {
-        n
-    } else {
-        fib(n - 1) + fib(n - 2)
-    }
+function main(): void {
+  const total = add(3, 7);
+  print(total);
+  print(label(80));
 }
-
-fn main() {
-    print(add(3, 7))
-    print(greet("developer"))
-    print("fib(10) = {fib(10)}")
-}
-```
-
-```bash
-turbolang run functions.tb
 ```
 
 Output:
 
-```
+```text
 10
-Hello, developer!
-fib(10) = 55
+pass
 ```
 
-Functions require type annotations on parameters and return types. The last expression in a function body is the return value -- no `return` keyword needed (though `return` is available for early exits).
+Arrow functions are available for small callbacks:
+
+```turbo
+function apply(f: (value: number) => number, value: number): number {
+  return f(value);
+}
+
+function main(): void {
+  const doubled = apply((x: number) => x * 2, 3);
+  print(doubled);
+}
+```
+
+Untyped ambiguous callbacks are rejected. Add parameter types when inference
+does not have enough context.
 
 ---
 
-## 5. Structs and Methods
+## 6. Control flow
 
-Create `structs.tb`:
-
-```turbo
-struct Rect {
-    w: i64,
-    h: i64,
-}
-
-impl Rect {
-    fn area(self) -> i64 {
-        self.w * self.h
-    }
-
-    fn perimeter(self) -> i64 {
-        2 * (self.w + self.h)
-    }
-
-    fn describe(self) -> str {
-        "{self.w}x{self.h} (area={self.area()})"
-    }
-}
-
-fn main() {
-    let r = Rect { w: 5, h: 3 }
-    print("Area: {r.area()}")
-    print("Perimeter: {r.perimeter()}")
-    print(r.describe())
-}
-```
-
-```bash
-turbolang run structs.tb
-```
-
-Output:
-
-```
-Area: 15
-Perimeter: 16
-5x3 (area=15)
-```
-
-Struct fields are separated by commas. Methods are defined in `impl` blocks. The first parameter `self` gives access to the struct's fields.
-
----
-
-## 6. Enums and Pattern Matching
-
-Create `enums.tb`:
+Conditions must be `boolean`. Turbo does not use JavaScript truthy/falsy rules.
 
 ```turbo
-type Shape {
-    Circle(f64),
-    Rectangle(f64, f64),
-    Triangle(f64, f64, f64),
-}
+function main(): void {
+  const scores: number[] = [72, 91, 58];
 
-fn describe(s: Shape) -> str {
-    match s {
-        Circle(r) => "circle with radius {r}"
-        Rectangle(w, h) => "rectangle {w}x{h}"
-        Triangle(a, b, c) => "triangle with sides {a},{b},{c}"
-    }
-}
-
-fn main() {
-    let s1 = Shape.Circle(3.14)
-    let s2 = Shape.Rectangle(5.0, 3.0)
-
-    print(describe(s1))
-    print(describe(s2))
-
-    // Match on integers with guards and wildcards
-    let n = 42
-    let label = match n {
-        0 => "zero"
-        n if n > 0 => "positive"
-        _ => "negative"
-    }
-    print("{n} is {label}")
-}
-```
-
-```bash
-turbolang run enums.tb
-```
-
-Enums in Turbo are defined with `type` and can carry data. The `match` expression must be exhaustive -- the compiler rejects matches that do not cover every variant.
-
----
-
-## 7. Error Handling
-
-Create `errors.tb`:
-
-```turbo
-fn divide(a: i64, b: i64) -> i64 ! str {
-    if b == 0 {
-        err("division by zero")
+  for (const score of scores) {
+    if (score >= 60) {
+      print(`pass: ${score}`);
     } else {
-        ok(a / b)
+      print(`retry: ${score}`);
     }
-}
+  }
 
-fn main() {
-    // Handle results with match
-    match divide(10, 3) {
-        ok(v) => print("10 / 3 = {v}")
-        err(e) => print("error: {e}")
-    }
-
-    match divide(10, 0) {
-        ok(v) => print("10 / 0 = {v}")
-        err(e) => print("error: {e}")
-    }
-
-    // Fallible file I/O with try_read_file
-    let result = try_read_file("/tmp/nonexistent.txt")
-    match result {
-        ok(contents) => print("File: {contents}")
-        err(e) => print("Could not read file: {e}")
-    }
+  for (let i = 0; i < scores.length; i++) {
+    print(scores[i]);
+  }
 }
 ```
 
-```bash
-turbolang run errors.tb
+Use `for (const item of items)` for array iteration. Use a classic
+`for (let i = 0; i < limit; i++)` loop when you need an index.
+
+---
+
+## 7. Records
+
+Edition 2027 adds structural record aliases with TypeScript-like syntax.
+
+```turbo
+type User = {
+  name: string;
+  age: number;
+};
+
+function birthday(user: User): User {
+  return { name: user.name, age: user.age + 1 };
+}
+
+function main(): void {
+  const user: User = { name: "Ava", age: 30 };
+  const older = birthday(user);
+
+  print(`${older.name}: ${older.age}`);
+}
+```
+
+Record literals are checked: missing fields, extra fields, and incompatible
+field types are errors. Nominal `struct` types remain nominal and are not the
+same thing as 2027 record aliases.
+
+---
+
+## 8. Imports and exports
+
+2027 modules use explicit named exports.
+
+Create `src/math.tb`:
+
+```turbo
+export function add(a: number, b: number): number {
+  return a + b;
+}
+```
+
+Then import it from `src/main.tb`:
+
+```turbo
+import { add } from "./math.tb";
+
+function main(): void {
+  print(add(2, 3));
+}
+```
+
+Only exported names can be imported from a 2027 module. Private helper names are
+scoped to their module.
+
+---
+
+## 9. Arrays and copy-on-write behavior
+
+Turbo keeps copy-on-write value semantics. This is intentionally different from
+JavaScript shared-object mutation.
+
+```turbo
+function main(): void {
+  const values = [1, 2];
+  const alias = values;
+
+  const length = values.push(3);
+
+  print(length);
+  print(values.length);
+  print(values[2]);
+  print(alias.length);
+}
 ```
 
 Output:
 
+```text
+3
+3
+3
+2
 ```
-10 / 3 = 3
-error: division by zero
-Could not read file: ...
-```
 
-The `T ! E` syntax means "returns T on success or E on failure." Use `ok(value)` for success and `err(message)` for failure. Handle results with `match`.
-
----
-
-## 8. Collections
-
-Create `collections.tb`:
+`push` mutates the receiver and returns the new length in edition 2027. Pure
+transforms such as `map`, `filter`, and string transforms return values; if you
+discard the return value, the original binding does not change.
 
 ```turbo
-fn main() {
-    // Arrays
-    let nums = [10, 20, 30, 40, 50]
-    print("Length: {len(nums)}")
-    print("First: {nums[0]}")
-    print("Last: {nums[4]}")
+function main(): void {
+  const name = "ava";
 
-    // Iterating
-    for n in nums {
-        print("  {n}")
-    }
-
-    // Functional operations (copy-on-write -- returns new arrays)
-    let doubled = nums.map(|x: i64| -> i64 { x * 2 })
-    print("Doubled: {doubled}")
-
-    let big = nums.filter(|x: i64| -> bool { x > 25 })
-    print("Big: {big}")
-
-    let total = reduce(nums, 0, |acc: i64, x: i64| -> i64 { acc + x })
-    print("Sum: {total}")
-
-    // Push returns a new array (COW semantics)
-    let mut arr = [1, 2, 3]
-    arr.push(4)
-    print("After push: {arr}")
-
-    // HashMaps
-    let m = hashmap()
-    hashmap_set(m, "lang", "Turbo")
-    hashmap_set(m, "version", "0.8")
-    print("Language: {hashmap_get(m, "lang")}")
-    print("Has version: {hashmap_has(m, "version")}")
-    print("Keys: {hashmap_keys(m)}")
-
-    // Integer-valued hashmaps
-    let mut counts = hashmap()
-    counts = hashmap_set_int(counts, "apples", 3)
-    counts = hashmap_set_int(counts, "bananas", 5)
-    print("Apples: {hashmap_get_int(counts, "apples")}")
+  name.upper();
+  print(name);
+  print(name.upper());
 }
-```
-
-```bash
-turbolang run collections.tb
 ```
 
 Output:
 
+```text
+ava
+AVA
 ```
-Length: 5
-First: 10
-Last: 50
-  10
-  20
-  30
-  40
-  50
-Doubled: [20, 40, 60, 80, 100]
-Big: [30, 40, 50]
-Sum: 150
-After push: [1, 2, 3, 4]
-Language: Turbo
-Has version: true
-Keys: [lang, version]
-Apples: 3
-```
-
-Printing or interpolating a compound value renders its contents: arrays show as `[1, 2, 3]`, structs as `Point { x: 1, y: 2 }`, results as `ok(7)` / `err(reason)`, and optionals as `some(42)` / `none`. (Strings nested inside a compound are shown unquoted, matching `some("hi")` → `some(hi)`.) This differs from `to_json`, which emits JSON (e.g. `{"x":1,"y":2}`).
-
-Note: `push`, `map`, `filter`, `trim`, `upper`, `lower`, `replace`, `repeat`, and `split` are copy-on-write -- they return new values. When used as a statement (`arr.push(4)`), the parser automatically rewrites this to `arr = push(arr, 4)`.
 
 ---
 
-## 9. Building a Small Project
+## 10. Nullable values
 
-Let us build a text statistics analyzer using the full project workflow.
-
-### Create the project
-
-```bash
-turbolang init text-stats
-cd text-stats
-```
-
-This creates a project directory with `turbo.toml`, `src/main.tb`,
-`tests/main_test.tb`, and `.gitignore`. To initialize the current directory,
-use `turbolang init .`. Init checks all four destinations before writing and
-refuses to replace existing files; it also rejects symlinked `src` or `tests`
-directories. Unrelated existing files are left alone.
-
-### Write the program
-
-Replace the contents of `src/main.tb`:
+Use `T | null` and `??` for nullable data.
 
 ```turbo
-fn count_words(text: str) -> i64 {
-    let words = split(text, " ")
-    let mut count = 0
-    for w in words {
-        let trimmed = trim(w)
-        if len(trimmed) > 0 {
-            count += 1
-        }
-    }
-    count
+function displayName(name: string | null): string {
+  return name ?? "Guest";
 }
 
-fn count_lines(text: str) -> i64 {
-    len(split(text, "\n"))
+function main(): void {
+  const name: string | null = null;
+  print(displayName(name));
 }
+```
 
-fn find_longest(text: str) -> str {
-    let words = split(text, " ")
-    let mut longest = ""
-    for w in words {
-        let cleaned = lower(trim(w))
-        if len(cleaned) > len(longest) {
-            longest = cleaned
-        }
-    }
-    longest
-}
+Output:
 
-fn word_frequency(text: str) {
-    let words = split(lower(text), " ")
-    let mut freq = hashmap()
-    for w in words {
-        let cleaned = trim(w)
-        if len(cleaned) > 0 {
-            if hashmap_has(freq, cleaned) {
-                freq = hashmap_set_int(freq, cleaned, hashmap_get_int(freq, cleaned) + 1)
-            } else {
-                freq = hashmap_set_int(freq, cleaned, 1)
-            }
-        }
-    }
-    let keys = hashmap_keys(freq)
-    for k in keys {
-        print("  {k}: {hashmap_get_int(freq, k)}")
-    }
-}
+```text
+Guest
+```
 
+---
+
+## 11. Tests and builds
+
+The generated project includes a test file. Run all project tests with:
+
+```bash
+turbolang test
+```
+
+Build a native binary:
+
+```bash
+turbolang build src/main.tb -o hello-turbo
+./hello-turbo
+```
+
+For a standalone 2027 file, keep the edition flag:
+
+```bash
+turbolang --edition 2027 check hello.tb
+turbolang --edition 2027 run hello.tb
+turbolang --edition 2027 build hello.tb
+```
+
+---
+
+## 12. Migration and legacy code
+
+Turbo still supports the original 2026 surface. Legacy code uses `fn`, `let mut`,
+`str`, `bool`, `[T]`, `{name}` string interpolation, and tail-expression
+returns:
+
+```turbo
 fn main() {
-    let text = "the quick brown fox jumps over the lazy dog the fox"
-
-    print("=== Text Statistics ===")
-    print("Characters: {len(text)}")
-    print("Words: {count_words(text)}")
-    print("Lines: {count_lines(text)}")
-    print("Longest word: {find_longest(text)}")
-    print("")
-    print("Word frequency:")
-    word_frequency(text)
+    let name = "Turbo"
+    print("Hello, {name}!")
 }
 ```
 
-### Run it
+Use `migrate` to preview a 2026-to-2027 rewrite:
 
 ```bash
-turbolang run src/main.tb
+turbolang migrate --to 2027 legacy.tb
 ```
 
-### Add tests
-
-Create a test file `tests/stats_test.tb`:
-
-```turbo
-fn count_words(text: str) -> i64 {
-    let words = split(text, " ")
-    let mut count = 0
-    for w in words {
-        let trimmed = trim(w)
-        if len(trimmed) > 0 {
-            count += 1
-        }
-    }
-    count
-}
-
-@test fn test_count_words() {
-    assert_eq(count_words("hello world"), 2)
-    assert_eq(count_words("one"), 1)
-    assert_eq(count_words("a b c d e"), 5)
-}
-
-@test fn test_empty_string() {
-    assert_eq(count_words(""), 0)
-}
-```
-
-Run the tests:
+The migration command is dry-run by default. Use `--write` only after reviewing
+the output:
 
 ```bash
-turbolang test tests/stats_test.tb
+turbolang migrate --to 2027 --write legacy.tb
 ```
 
-Expected output:
-
-```
-  PASS  test_count_words
-  PASS  test_empty_string
-2 passed, 0 failed
-```
-
-### Build a release binary
-
-```bash
-turbolang build src/main.tb -o text-stats
-./text-stats
-```
-
-The resulting binary is a standalone native executable -- no runtime dependencies, no VM, no interpreter.
+Some changes require manual review. For example, value-position `push(...)` can
+be ambiguous because edition 2027 `push` returns the new length.
 
 ---
 
-## 10. Next Steps
+## 13. What 2027 is not
 
-### Language References
+The 2027 edition is TypeScript-familiar, not JavaScript-compatible.
 
-- **[Standard Library Reference](stdlib.md)** -- 100+ built-in functions with examples
-- **[Error Code Reference](errors.md)** -- every compiler error code explained
-- **[Safety Narrative](SAFETY.md)** -- what Turbo guarantees and what it does not
+- There is no `console` global. Use `print`.
+- There is no `any` type.
+- There is no npm compatibility layer.
+- Conditions do not use truthiness. Use `boolean` expressions.
+- `const` is not deep immutability.
 
-### Language Design
+Advanced memory-control work such as borrowed views, regions, and no-allocation
+kernels is still roadmap work, not part of the current 2027 surface.
 
-- **[Syntax](../design/SYNTAX.md)** -- full syntax reference
-- **[Type System](../design/TYPE-SYSTEM.md)** -- generics, traits, algebraic types
-- **[Memory Model](../design/MEMORY-MODEL.md)** -- CoW semantics, future plans
-- **[Concurrency](../design/CONCURRENCY.md)** -- async/await, spawn, channels
+---
 
-### Examples
+## 14. Next steps
 
-- **[examples/web-dashboard/](../examples/web-dashboard/)** -- interactive web app with JSON API
-- **[examples/simple-script/](../examples/simple-script/)** -- text statistics analyzer
-- **[examples/speed-server/](../examples/speed-server/)** -- REST API benchmark server
-
-### Tooling
-
-| Command | What it does |
-|---------|-------------|
-| `turbolang run file.tb` | Compile and run via JIT |
-| `turbolang run file.tb -- a b c` | Run, forwarding `a b c` to the program's `args()` |
-| `turbolang build file.tb` | Compile to native binary |
-| `turbolang test file.tb` | Run `@test` functions |
-| `turbolang check file.tb` | Type-check without running |
-| `turbolang fmt file.tb` | Format source code |
-| `turbolang repl` | Interactive REPL |
-| `turbolang playground` | Browser-based playground |
-| `turbolang explain E0100` | Explain an error code |
-| `turbo-lsp` | Start Language Server (for editor integration). `turbolang lsp` remains available for older integrations. |
-
-### Editor Support
-
-Install the VS Code extension `zvndev.turbo-lang` for syntax highlighting, snippets, and LSP integration (diagnostics, hover, go-to-definition).
+- [Standard Library Reference](stdlib.md)
+- [Error Code Reference](errors.md)
+- [Safety Narrative](SAFETY.md)
+- [Roadmap](ROADMAP.md)
+- [Syntax Vision](../design/SYNTAX.md)
+- [Memory Model](../design/MEMORY-MODEL.md)
+- [Runnable Examples](../examples/README.md)

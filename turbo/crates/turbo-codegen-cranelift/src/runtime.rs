@@ -335,6 +335,10 @@ pub(crate) extern "C" fn rt_print_f64(n: f64) {
     println!("{}", format_f64(n));
 }
 
+pub(crate) extern "C" fn rt_fmod(lhs: f64, rhs: f64) -> f64 {
+    lhs % rhs
+}
+
 pub(crate) extern "C" fn rt_print_bool(b: i8) {
     println!("{}", if b != 0 { "true" } else { "false" });
 }

@@ -31,8 +31,8 @@
 
 use std::path::Path;
 use turbo_ast::{
-    BinOp, EnumDef, Expr, ExternBlock, FnDef, ImplBlock, Item, MatchArm, Module, Param, Pattern,
-    Span, Spanned, Stmt, StructDef, TraitDef, TypeExpr, UnaryOp,
+    BinOp, Edition, EnumDef, Expr, ExternBlock, FnDef, ImplBlock, Item, MatchArm, Module, Param,
+    Pattern, Span, Spanned, Stmt, StructDef, TraitDef, TypeExpr, UnaryOp,
 };
 use turbo_lexer::{tokenize, Spanned as LexSpanned, Token};
 
@@ -47,6 +47,11 @@ const COW_BUILTINS: &[&str] = &[
 
 /// Format a Turbo source file in place (or check formatting).
 pub fn format_file(path: &Path, check: bool) {
+    format_file_with_edition(path, check, Edition::Legacy2026)
+}
+
+/// Format a Turbo source file with an explicit language edition.
+pub fn format_file_with_edition(path: &Path, check: bool, edition: Edition) {
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
@@ -67,7 +72,7 @@ pub fn format_file(path: &Path, check: bool) {
         );
         std::process::exit(1);
     }
-    let (_, parse_errors) = turbo_parser::parse(tokens);
+    let (_, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     if !parse_errors.is_empty() {
         eprintln!(
             "error: {} has syntax errors and was not formatted (run `turbolang check {}`)",
@@ -77,7 +82,7 @@ pub fn format_file(path: &Path, check: bool) {
         std::process::exit(1);
     }
 
-    let formatted = format_source(&source);
+    let formatted = format_source_with_edition(&source, edition);
 
     if check {
         if source != formatted {
@@ -105,15 +110,33 @@ pub fn format_file(path: &Path, check: bool) {
 /// behaviour-identical / comment-preserving, the original `source` is returned
 /// unchanged. See the module docs for the full safety contract.
 pub fn format_source(source: &str) -> String {
+    format_source_with_edition(source, Edition::Legacy2026)
+}
+
+/// Format Turbo source code with an explicit language edition.
+pub fn format_source_with_edition(source: &str, edition: Edition) -> String {
     let (tokens, lex_errors) = tokenize(source);
     if !lex_errors.is_empty() {
         return source.to_string();
     }
-    let (module, parse_errors) = turbo_parser::parse(tokens.clone());
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens.clone(), edition);
     if !parse_errors.is_empty() {
         return source.to_string();
     }
 
+    render_module(&module, source, edition)
+}
+
+/// Render an already-parsed module using the edition's canonical source style.
+///
+/// This is shared by formatting and migration so the migration path does not
+/// rely on lossy string replacements. Safety gates still reparse and preserve
+/// comments before accepting the rendered text.
+pub fn render_module(module: &Module, source: &str, edition: Edition) -> String {
+    let (tokens, lex_errors) = tokenize(source);
+    if !lex_errors.is_empty() {
+        return source.to_string();
+    }
     // Gather comments string-safely from the gaps between real tokens. Returns
     // `None` if a block comment is present (cannot be round-tripped).
     let comments = match extract_comments(source, &tokens) {
@@ -121,13 +144,13 @@ pub fn format_source(source: &str) -> String {
         None => return source.to_string(),
     };
 
-    let mut printer = Printer::new(source, comments);
-    printer.print_module(&module);
+    let mut printer = Printer::new(source, comments, edition);
+    printer.print_module(module);
     let output = printer.finish();
 
     // Safety net A: behaviour preservation. The compiler only observes the AST,
     // so structural AST equality (modulo spans) is behaviour equality.
-    if !ast_equivalent(source, &output) {
+    if module.edition == edition && !ast_equivalent_with_edition(source, &output, edition) {
         return source.to_string();
     }
     // Safety net B: no comment lost, moved-out, or duplicated.
@@ -136,6 +159,39 @@ pub fn format_source(source: &str) -> String {
     }
 
     output
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RenderStyle {
+    Legacy,
+    TypeScript,
+}
+
+impl RenderStyle {
+    fn from_edition(edition: Edition) -> Self {
+        match edition {
+            Edition::Legacy2026 => Self::Legacy,
+            Edition::TypeScript2027 => Self::TypeScript,
+        }
+    }
+
+    fn indent(self) -> &'static str {
+        match self {
+            Self::Legacy => "    ",
+            Self::TypeScript => "  ",
+        }
+    }
+
+    fn statement_suffix(self) -> &'static str {
+        match self {
+            Self::Legacy => "",
+            Self::TypeScript => ";",
+        }
+    }
+
+    fn is_typescript(self) -> bool {
+        matches!(self, Self::TypeScript)
+    }
 }
 
 // ===========================================================================
@@ -232,10 +288,13 @@ struct Printer<'a> {
     ci: usize,
     out: String,
     indent: usize,
+    style: RenderStyle,
+    exports: Vec<String>,
+    records: Vec<String>,
 }
 
 impl<'a> Printer<'a> {
-    fn new(src: &'a str, comments: Vec<Comment>) -> Self {
+    fn new(src: &'a str, comments: Vec<Comment>, edition: Edition) -> Self {
         Printer {
             src,
             sb: src.as_bytes(),
@@ -243,6 +302,9 @@ impl<'a> Printer<'a> {
             ci: 0,
             out: String::new(),
             indent: 0,
+            style: RenderStyle::from_edition(edition),
+            exports: Vec::new(),
+            records: Vec::new(),
         }
     }
 
@@ -267,7 +329,7 @@ impl<'a> Printer<'a> {
     /// Emit a content line at the current indentation.
     fn line(&mut self, content: String) {
         for _ in 0..self.indent {
-            self.out.push_str("    ");
+            self.out.push_str(self.style.indent());
         }
         self.out.push_str(&content);
         self.out.push('\n');
@@ -289,6 +351,51 @@ impl<'a> Printer<'a> {
         self.out.push(' ');
         self.out.push_str(text);
         self.out.push('\n');
+    }
+
+    fn stmt_line(&mut self, content: String) {
+        self.line(format!("{}{}", content, self.style.statement_suffix()));
+    }
+
+    fn fn_keyword(&self) -> &'static str {
+        if self.style.is_typescript() {
+            "function"
+        } else {
+            "fn"
+        }
+    }
+
+    fn condition_str(&self, condition: &Spanned<Expr>) -> String {
+        let expr = self.inline_expr(condition);
+        if self.style.is_typescript() {
+            format!("({expr})")
+        } else {
+            expr
+        }
+    }
+
+    fn for_in_head(
+        &self,
+        var_name: &str,
+        mutable: bool,
+        value_mutable: bool,
+        iterable: &Spanned<Expr>,
+    ) -> String {
+        if self.style.is_typescript() {
+            let keyword = if mutable { "let" } else { "const" };
+            let mut_kw = if mutable && !value_mutable {
+                " mut"
+            } else {
+                ""
+            };
+            format!(
+                "for ({keyword}{mut_kw} {var_name} of {})",
+                self.inline_expr(iterable)
+            )
+        } else {
+            let mut_kw = if mutable { "mut " } else { "" };
+            format!("for {mut_kw}{var_name} in {}", self.inline_expr(iterable))
+        }
     }
 
     // --- comment interleaving ----------------------------------------------
@@ -342,6 +449,8 @@ impl<'a> Printer<'a> {
     // --- module / items -----------------------------------------------------
 
     fn print_module(&mut self, module: &Module) {
+        self.exports = module.exports.clone();
+        self.records = module.records.clone();
         for (idx, item) in module.items.iter().enumerate() {
             if idx > 0 {
                 self.blank();
@@ -353,21 +462,30 @@ impl<'a> Printer<'a> {
     }
 
     fn print_item(&mut self, item: &Item, end: usize) {
+        let exported = match item_name(item) {
+            Some(name) => self.exports.iter().any(|e| e == name),
+            None => false,
+        };
+        let export_prefix = if self.style.is_typescript() && exported {
+            "export "
+        } else {
+            ""
+        };
         match item {
-            Item::Function(f) => self.print_fn(f),
-            Item::Struct(s) => self.print_struct(s, end),
+            Item::Function(f) => self.print_fn_with_prefix(f, export_prefix),
+            Item::Struct(s) => self.print_struct_with_prefix(s, end, export_prefix),
             Item::Enum(e) => self.print_enum(e, end),
             Item::Impl(b) => self.print_impl(b, end),
             Item::Trait(t) => self.print_trait(t),
             Item::Import { names, path } => {
-                self.line(format!(
+                self.stmt_line(format!(
                     "import {{ {} }} from {}",
                     names.join(", "),
                     encode_string(path)
                 ));
             }
             Item::Const(c) => {
-                let mut head = format!("const {}", c.name);
+                let mut head = format!("{export_prefix}const {}", c.name);
                 if let Some(t) = &c.ty {
                     head.push_str(&format!(": {}", self.type_str(t)));
                 }
@@ -391,8 +509,13 @@ impl<'a> Printer<'a> {
     }
 
     fn print_fn(&mut self, f: &FnDef) {
+        self.print_fn_with_prefix(f, "");
+    }
+
+    fn print_fn_with_prefix(&mut self, f: &FnDef, prefix: &str) {
         self.emit_doc(&f.doc);
         let mut head = String::new();
+        head.push_str(prefix);
         if f.is_test {
             head.push_str("@test ");
         }
@@ -405,27 +528,53 @@ impl<'a> Printer<'a> {
         if f.is_async {
             head.push_str("async ");
         }
-        head.push_str("fn ");
+        head.push_str(self.fn_keyword());
+        head.push(' ');
         head.push_str(&f.name);
         head.push_str(&self.type_params_str(&f.type_params));
         head.push('(');
         head.push_str(&self.params_str(&f.params));
         head.push(')');
         if let Some(rt) = &f.return_type {
-            head.push_str(&format!(" -> {}", self.type_str(rt)));
+            if self.style.is_typescript() {
+                head.push_str(&format!(": {}", self.type_str(rt)));
+            } else {
+                head.push_str(&format!(" -> {}", self.type_str(rt)));
+            }
+        } else if self.style.is_typescript() {
+            head.push_str(": void");
         }
         self.line(format!("{head} {{"));
         self.print_block_inner(&f.body);
         self.line("}".to_string());
     }
 
-    fn print_struct(&mut self, s: &StructDef, end: usize) {
+    fn print_struct_with_prefix(&mut self, s: &StructDef, end: usize, prefix: &str) {
         self.emit_doc(&s.doc);
         if !s.derives.is_empty() {
             self.line(format!("@derive({})", s.derives.join(", ")));
         }
+        if self.style.is_typescript() && self.records.iter().any(|name| name == &s.name) {
+            self.line(format!(
+                "{prefix}type {}{} = {{",
+                s.name,
+                self.type_params_str(&s.type_params)
+            ));
+            self.indent += 1;
+            let mut first = true;
+            for field in &s.fields {
+                self.before_node(field.ty.span.start, first);
+                first = false;
+                self.stmt_line(format!("{}: {}", field.name, self.type_str(&field.ty)));
+                self.after_node(field.ty.span.end);
+            }
+            self.flush_leading(end, first);
+            self.indent -= 1;
+            self.stmt_line("}".to_string());
+            return;
+        }
         self.line(format!(
-            "struct {}{} {{",
+            "{prefix}struct {}{} {{",
             s.name,
             self.type_params_str(&s.type_params)
         ));
@@ -499,9 +648,20 @@ impl<'a> Printer<'a> {
         self.line(format!("trait {} {{", t.name));
         self.indent += 1;
         for m in &t.methods {
-            let mut head = format!("fn {}({})", m.name, self.params_str(&m.params));
+            let mut head = format!(
+                "{} {}({})",
+                self.fn_keyword(),
+                m.name,
+                self.params_str(&m.params)
+            );
             if let Some(rt) = &m.return_type {
-                head.push_str(&format!(" -> {}", self.type_str(rt)));
+                if self.style.is_typescript() {
+                    head.push_str(&format!(": {}", self.type_str(rt)));
+                } else {
+                    head.push_str(&format!(" -> {}", self.type_str(rt)));
+                }
+            } else if self.style.is_typescript() {
+                head.push_str(": void");
             }
             if let Some(body) = &m.default_body {
                 self.line(format!("{head} {{"));
@@ -519,11 +679,22 @@ impl<'a> Printer<'a> {
         self.line(format!("@unsafe extern {} {{", encode_string(&b.abi)));
         self.indent += 1;
         for f in &b.functions {
-            let mut head = format!("fn {}({})", f.node.name, self.params_str(&f.node.params));
+            let mut head = format!(
+                "{} {}({})",
+                self.fn_keyword(),
+                f.node.name,
+                self.params_str(&f.node.params)
+            );
             if let Some(rt) = &f.node.return_type {
-                head.push_str(&format!(" -> {}", self.type_str(rt)));
+                if self.style.is_typescript() {
+                    head.push_str(&format!(": {}", self.type_str(rt)));
+                } else {
+                    head.push_str(&format!(" -> {}", self.type_str(rt)));
+                }
+            } else if self.style.is_typescript() {
+                head.push_str(": void");
             }
-            self.line(head);
+            self.stmt_line(head);
         }
         self.indent -= 1;
         self.line("}".to_string());
@@ -557,12 +728,18 @@ impl<'a> Printer<'a> {
         match &s.node {
             Stmt::Let {
                 mutable,
+                value_mutable,
                 name,
                 ty,
                 value,
             } => {
-                let mut head = String::from("let ");
-                if *mutable {
+                let mut head = String::new();
+                if self.style.is_typescript() {
+                    head.push_str(if *mutable { "let " } else { "const " });
+                } else {
+                    head.push_str("let ");
+                }
+                if *mutable && (!self.style.is_typescript() || !*value_mutable) {
                     head.push_str("mut ");
                 }
                 head.push_str(name);
@@ -570,22 +747,28 @@ impl<'a> Printer<'a> {
                     head.push_str(&format!(": {}", self.type_str(t)));
                 }
                 head.push_str(" = ");
-                self.print_value(head, value);
+                self.print_value_with_type(head, value, ty.as_ref());
             }
             Stmt::LetDestructure {
                 mutable,
+                value_mutable,
                 fields,
                 value,
             } => {
-                let mut head = String::from("let ");
-                if *mutable {
+                let mut head = String::new();
+                if self.style.is_typescript() {
+                    head.push_str(if *mutable { "let " } else { "const " });
+                } else {
+                    head.push_str("let ");
+                }
+                if *mutable && (!self.style.is_typescript() || !*value_mutable) {
                     head.push_str("mut ");
                 }
                 head.push_str(&format!("{{ {} }} = ", fields.join(", ")));
-                self.print_value(head, value);
+                self.print_value_with_type(head, value, None);
             }
             Stmt::Return(opt) => match opt {
-                None => self.line("return".to_string()),
+                None => self.stmt_line("return".to_string()),
                 Some(v) => self.print_value("return ".to_string(), v),
             },
             Stmt::Defer(e) => self.print_value("defer ".to_string(), e),
@@ -597,14 +780,19 @@ impl<'a> Printer<'a> {
     /// A `Stmt::Expr`: handle COW reversal and assignment heads, otherwise treat
     /// like a statement-position expression.
     fn emit_stmt_expr(&mut self, e: &Spanned<Expr>) {
-        if let Some(method) = self.try_reverse_cow(&e.node) {
-            self.line(method);
-            return;
+        if self.style == RenderStyle::Legacy {
+            if let Some(method) = self.try_reverse_cow(&e.node) {
+                self.stmt_line(method);
+                return;
+            }
         }
         match &e.node {
+            Expr::ArrayPush { target, value } => {
+                self.stmt_line(format!("{target}.push({})", self.inline_expr(value)))
+            }
             Expr::Assign { target, value } => self.print_value(format!("{target} = "), value),
             Expr::CompoundAssign { target, op, value } => {
-                self.print_value(format!("{target} {}= ", binop_sym(*op)), value)
+                self.print_value(format!("{target} {}= ", self.binop_sym(*op)), value)
             }
             Expr::FieldAssign {
                 object,
@@ -637,18 +825,27 @@ impl<'a> Printer<'a> {
             self.print_block_like(String::new(), e);
         } else {
             let s = self.inline_expr(e);
-            self.line(s);
+            self.stmt_line(s);
         }
     }
 
     /// Emit `head` followed by `value`. Block-like values are expanded with the
     /// head as the opening-line prefix (e.g. `let x = match … {`).
     fn print_value(&mut self, head: String, value: &Spanned<Expr>) {
+        self.print_value_with_type(head, value, None);
+    }
+
+    fn print_value_with_type(
+        &mut self,
+        head: String,
+        value: &Spanned<Expr>,
+        expected_type: Option<&Spanned<TypeExpr>>,
+    ) {
         if is_block_like(&value.node) {
             self.print_block_like(head, value);
         } else {
-            let s = self.inline_expr(value);
-            self.line(format!("{head}{s}"));
+            let s = self.inline_expr_with_expected_type(value, expected_type);
+            self.stmt_line(format!("{head}{s}"));
         }
     }
 
@@ -658,19 +855,42 @@ impl<'a> Printer<'a> {
         match &e.node {
             Expr::If { .. } | Expr::IfLet { .. } => self.print_if(prefix, e),
             Expr::While { condition, body } => {
-                self.line(format!("{prefix}while {} {{", self.inline_expr(condition)));
+                self.line(format!(
+                    "{prefix}while {} {{",
+                    self.condition_str(condition)
+                ));
                 self.print_block_inner(body);
                 self.line("}".to_string());
             }
             Expr::ForIn {
                 var_name,
+                mutable,
+                value_mutable,
                 iterable,
                 body,
             } => {
+                let head = self.for_in_head(var_name, *mutable, *value_mutable, iterable);
+                self.line(format!("{prefix}{head} {{"));
+                self.print_block_inner(body);
+                self.line("}".to_string());
+            }
+            Expr::ForClassic {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                let init = init
+                    .as_deref()
+                    .map(|s| self.inline_stmt_without_suffix(s))
+                    .unwrap_or_default();
+                let step = step
+                    .as_deref()
+                    .map(|e| self.inline_expr(e))
+                    .unwrap_or_default();
                 self.line(format!(
-                    "{prefix}for {} in {} {{",
-                    var_name,
-                    self.inline_expr(iterable)
+                    "{prefix}for ({init}; {}; {step}) {{",
+                    self.inline_expr(condition)
                 ));
                 self.print_block_inner(body);
                 self.line("}".to_string());
@@ -698,7 +918,7 @@ impl<'a> Printer<'a> {
                     then_branch,
                     else_branch,
                 } => (
-                    format!("if {}", self.inline_expr(condition)),
+                    format!("if {}", self.condition_str(condition)),
                     then_branch,
                     else_branch,
                 ),
@@ -850,6 +1070,14 @@ impl<'a> Printer<'a> {
     // --- inline expression printing ----------------------------------------
 
     fn inline_expr(&self, e: &Spanned<Expr>) -> String {
+        self.inline_expr_with_expected_type(e, None)
+    }
+
+    fn inline_expr_with_expected_type(
+        &self,
+        e: &Spanned<Expr>,
+        expected_type: Option<&Spanned<TypeExpr>>,
+    ) -> String {
         match &e.node {
             // Literals are sliced verbatim from source so escapes, underscores,
             // float spellings, and interpolation text round-trip exactly.
@@ -863,15 +1091,35 @@ impl<'a> Printer<'a> {
                 let p = op.precedence();
                 let ls = self.paren_binop_left(left, p);
                 let rs = self.paren_binop_right(right, p);
-                format!("{ls} {} {rs}", binop_sym(*op))
+                format!("{ls} {} {rs}", self.binop_sym(*op))
             }
             Expr::UnaryOp { op, expr } => {
                 format!("{}{}", unary_sym(*op), self.paren_atom(expr))
             }
             Expr::Call { callee, args } => self.inline_call(callee, args),
+            Expr::Update {
+                target,
+                increment,
+                prefix,
+            } => {
+                let op = if *increment { "++" } else { "--" };
+                if *prefix {
+                    format!("{op}{target}")
+                } else {
+                    format!("{target}{op}")
+                }
+            }
+            Expr::ArrayPush { target, value } => {
+                format!("{target}.push({})", self.inline_expr(value))
+            }
             Expr::Assign { target, value } => format!("{} = {}", target, self.inline_expr(value)),
             Expr::CompoundAssign { target, op, value } => {
-                format!("{} {}= {}", target, binop_sym(*op), self.inline_expr(value))
+                format!(
+                    "{} {}= {}",
+                    target,
+                    self.binop_sym(*op),
+                    self.inline_expr(value)
+                )
             }
             Expr::FieldAssign {
                 object,
@@ -904,18 +1152,7 @@ impl<'a> Printer<'a> {
                     self.inline_expr(index)
                 )
             }
-            Expr::StructLit { name, fields } => {
-                if fields.is_empty() {
-                    format!("{name} {{}}")
-                } else {
-                    let inner = fields
-                        .iter()
-                        .map(|(k, v)| format!("{k}: {}", self.inline_expr(v)))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    format!("{name} {{ {inner} }}")
-                }
-            }
+            Expr::StructLit { name, fields } => self.inline_struct_lit(name, fields, expected_type),
             Expr::FieldAccess { object, field } => {
                 format!("{}.{}", self.paren_postfix(object), field)
             }
@@ -925,15 +1162,18 @@ impl<'a> Printer<'a> {
             | Expr::IfLet { .. }
             | Expr::While { .. }
             | Expr::ForIn { .. }
+            | Expr::ForClassic { .. }
             | Expr::Block { .. } => self.inline_block_like(e),
             Expr::Closure {
                 params,
                 return_type,
                 body,
+                ..
             } => self.inline_closure(e.span.start, params, return_type, body),
             Expr::OkExpr(v) => format!("ok({})", self.inline_expr(v)),
             Expr::ErrExpr(v) => format!("err({})", self.inline_expr(v)),
             Expr::SomeExpr(v) => format!("some({})", self.inline_expr(v)),
+            Expr::NoneExpr if self.style.is_typescript() => "null".to_string(),
             Expr::NoneExpr => "none".to_string(),
             Expr::NullCoalesce { value, default } => {
                 format!(
@@ -977,6 +1217,32 @@ impl<'a> Printer<'a> {
             .map(|a| self.inline_expr(a))
             .collect::<Vec<_>>()
             .join(", ")
+    }
+
+    fn inline_struct_lit(
+        &self,
+        name: &str,
+        fields: &[(String, Spanned<Expr>)],
+        expected_type: Option<&Spanned<TypeExpr>>,
+    ) -> String {
+        let expected_matches = match expected_type {
+            Some(ty) => matches!(&ty.node, TypeExpr::Named(expected) if expected == name),
+            None => false,
+        };
+        let omit_name = self.style.is_typescript()
+            && expected_matches
+            && self.records.iter().any(|record| record == name);
+        let inner = fields
+            .iter()
+            .map(|(k, v)| format!("{k}: {}", self.inline_expr(v)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        match (omit_name, fields.is_empty()) {
+            (true, true) => "{}".to_string(),
+            (true, false) => format!("{{ {inner} }}"),
+            (false, true) => format!("{name} {{}}"),
+            (false, false) => format!("{name} {{ {inner} }}"),
+        }
     }
 
     /// Render a call, reconstructing method-call syntax (`recv.method(args)`)
@@ -1099,14 +1365,35 @@ impl<'a> Printer<'a> {
             ),
             Expr::ForIn {
                 var_name,
+                mutable,
+                value_mutable,
                 iterable,
                 body,
             } => format!(
-                "for {} in {} {}",
-                var_name,
-                self.inline_expr(iterable),
+                "{} {}",
+                self.for_in_head(var_name, *mutable, *value_mutable, iterable),
                 self.inline_block(body)
             ),
+            Expr::ForClassic {
+                init,
+                condition,
+                step,
+                body,
+            } => {
+                let init = init
+                    .as_deref()
+                    .map(|s| self.inline_stmt_without_suffix(s))
+                    .unwrap_or_default();
+                let step = step
+                    .as_deref()
+                    .map(|e| self.inline_expr(e))
+                    .unwrap_or_default();
+                format!(
+                    "for ({init}; {}; {step}) {}",
+                    self.inline_expr(condition),
+                    self.inline_block(body)
+                )
+            }
             Expr::Match { subject, arms } => {
                 let body = arms
                     .iter()
@@ -1166,12 +1453,18 @@ impl<'a> Printer<'a> {
         match &s.node {
             Stmt::Let {
                 mutable,
+                value_mutable,
                 name,
                 ty,
                 value,
             } => {
-                let mut head = String::from("let ");
-                if *mutable {
+                let mut head = String::new();
+                if self.style.is_typescript() {
+                    head.push_str(if *mutable { "let " } else { "const " });
+                } else {
+                    head.push_str("let ");
+                }
+                if *mutable && (!self.style.is_typescript() || !*value_mutable) {
                     head.push_str("mut ");
                 }
                 head.push_str(name);
@@ -1182,12 +1475,26 @@ impl<'a> Printer<'a> {
             }
             Stmt::LetDestructure {
                 mutable,
+                value_mutable,
                 fields,
                 value,
             } => {
-                let m = if *mutable { "mut " } else { "" };
+                let keyword = if self.style.is_typescript() {
+                    if *mutable {
+                        "let "
+                    } else {
+                        "const "
+                    }
+                } else {
+                    "let "
+                };
+                let m = if *mutable && (!self.style.is_typescript() || !*value_mutable) {
+                    "mut "
+                } else {
+                    ""
+                };
                 format!(
-                    "let {m}{{ {} }} = {}",
+                    "{keyword}{m}{{ {} }} = {}",
                     fields.join(", "),
                     self.inline_expr(value)
                 )
@@ -1196,13 +1503,20 @@ impl<'a> Printer<'a> {
             Stmt::Return(Some(v)) => format!("return {}", self.inline_expr(v)),
             Stmt::Defer(e) => format!("defer {}", self.inline_expr(e)),
             Stmt::Expr(e) => {
-                if let Some(method) = self.try_reverse_cow(&e.node) {
-                    method
-                } else {
-                    self.inline_expr(e)
+                if self.style == RenderStyle::Legacy {
+                    if let Some(method) = self.try_reverse_cow(&e.node) {
+                        return method;
+                    }
                 }
+                self.inline_expr(e)
             }
         }
+    }
+
+    fn inline_stmt_without_suffix(&self, s: &Spanned<Stmt>) -> String {
+        self.inline_stmt(s)
+            .trim_end_matches(self.style.statement_suffix())
+            .to_string()
     }
 
     // --- parenthesisation ---------------------------------------------------
@@ -1269,6 +1583,9 @@ impl<'a> Printer<'a> {
     /// discards generic type arguments from the AST, so slicing source is the
     /// only faithful way to reproduce `Vec<i64>`, `HashMap<str, Vec<i64>>`, etc.
     fn type_str(&self, t: &Spanned<TypeExpr>) -> String {
+        if self.style.is_typescript() {
+            return self.type_str_structural(&t.node);
+        }
         let raw = self.slice(&t.span);
         let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
         if normalized.is_empty() {
@@ -1280,6 +1597,46 @@ impl<'a> Printer<'a> {
             }
         } else {
             normalized
+        }
+    }
+
+    fn type_str_structural(&self, t: &TypeExpr) -> String {
+        match t {
+            TypeExpr::Named(n) => match n.as_str() {
+                "str" => "string".to_string(),
+                "bool" => "boolean".to_string(),
+                "int" => "i64".to_string(),
+                "float" => "number".to_string(),
+                other => other.to_string(),
+            },
+            TypeExpr::Unit => "void".to_string(),
+            TypeExpr::Array(elem) => format!("{}[]", self.type_atom_str(elem)),
+            TypeExpr::FnType { params, ret } => {
+                let params = params
+                    .iter()
+                    .map(|p| self.type_str(p))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("({params}) => {}", self.type_str(ret))
+            }
+            TypeExpr::Result { ok_type, err_type } => {
+                format!("{} ! {}", self.type_str(ok_type), self.type_str(err_type))
+            }
+            TypeExpr::Optional(inner) => format!("{} | null", self.type_str(inner)),
+            TypeExpr::Future(inner) => format!("Future<{}>", self.type_str(inner)),
+            TypeExpr::HashMap(key, value) => {
+                format!("HashMap<{}, {}>", self.type_str(key), self.type_str(value))
+            }
+            TypeExpr::Inferred => "_".to_string(),
+        }
+    }
+
+    fn type_atom_str(&self, t: &Spanned<TypeExpr>) -> String {
+        match &t.node {
+            TypeExpr::Array(_) | TypeExpr::FnType { .. } | TypeExpr::Result { .. } => {
+                format!("({})", self.type_str(t))
+            }
+            _ => self.type_str(t),
         }
     }
 
@@ -1324,6 +1681,14 @@ impl<'a> Printer<'a> {
             .join(", ");
         format!("<{inner}>")
     }
+
+    fn binop_sym(&self, op: BinOp) -> &'static str {
+        match (self.style, op) {
+            (RenderStyle::TypeScript, BinOp::Eq) => "===",
+            (RenderStyle::TypeScript, BinOp::NotEq) => "!==",
+            _ => binop_sym(op),
+        }
+    }
 }
 
 // ===========================================================================
@@ -1337,6 +1702,7 @@ fn is_block_like(e: &Expr) -> bool {
             | Expr::IfLet { .. }
             | Expr::While { .. }
             | Expr::ForIn { .. }
+            | Expr::ForClassic { .. }
             | Expr::Match { .. }
             | Expr::Block { .. }
     )
@@ -1354,6 +1720,7 @@ fn prec_of(e: &Expr) -> u8 {
         | Expr::CompoundAssign { .. }
         | Expr::FieldAssign { .. }
         | Expr::IndexAssign { .. } => 0,
+        Expr::Update { prefix: true, .. } => 90,
         _ => 100,
     }
 }
@@ -1385,7 +1752,19 @@ fn is_postfix_primary(e: &Expr) -> bool {
             | Expr::NoneExpr
             | Expr::Break
             | Expr::Continue
+            | Expr::Update { .. }
+            | Expr::ArrayPush { .. }
     )
+}
+
+fn item_name(item: &Item) -> Option<&str> {
+    match item {
+        Item::Function(f) => Some(&f.name),
+        Item::Struct(s) => Some(&s.name),
+        Item::Enum(e) => Some(&e.name),
+        Item::Const(c) => Some(&c.name),
+        Item::Impl(_) | Item::Trait(_) | Item::Import { .. } | Item::Extern(_) => None,
+    }
 }
 
 fn binop_sym(op: BinOp) -> &'static str {
@@ -1438,13 +1817,12 @@ fn encode_string(s: &str) -> String {
 // Self-checks
 // ===========================================================================
 
-/// Parse `src` into a `Module`, returning `None` on any lex/parse error.
-fn parse_module(src: &str) -> Option<Module> {
+fn parse_module_with_edition(src: &str, edition: Edition) -> Option<Module> {
     let (tokens, lex_errors) = tokenize(src);
     if !lex_errors.is_empty() {
         return None;
     }
-    let (module, parse_errors) = turbo_parser::parse(tokens);
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     if !parse_errors.is_empty() {
         return None;
     }
@@ -1453,8 +1831,16 @@ fn parse_module(src: &str) -> Option<Module> {
 
 /// True if `a` and `b` parse to structurally-identical ASTs (ignoring spans).
 /// The compiler only ever observes the AST, so this is behaviour equality.
+#[cfg(test)]
 fn ast_equivalent(a: &str, b: &str) -> bool {
-    match (parse_module(a), parse_module(b)) {
+    ast_equivalent_with_edition(a, b, Edition::Legacy2026)
+}
+
+fn ast_equivalent_with_edition(a: &str, b: &str, edition: Edition) -> bool {
+    match (
+        parse_module_with_edition(a, edition),
+        parse_module_with_edition(b, edition),
+    ) {
         (Some(ma), Some(mb)) => strip_spans(&format!("{ma:?}")) == strip_spans(&format!("{mb:?}")),
         _ => false,
     }

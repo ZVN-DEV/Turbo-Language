@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostics::report_file_error;
+use turbo_frontend::Edition;
 
 /// Extract doc comments (lines starting with `///`) from source text.
 /// Returns a map from line number (0-indexed) to the collected doc comment lines
@@ -346,7 +347,7 @@ pub(crate) fn scan_functions(
     items
 }
 
-pub(crate) fn doc_file(path: &std::path::Path) {
+pub(crate) fn doc_file(path: &std::path::Path, edition: Option<Edition>) {
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => report_file_error(path, &e),
@@ -363,7 +364,11 @@ pub(crate) fn doc_file(path: &std::path::Path) {
     // Try parsing with the AST for functions (works for Phase 1 files)
     let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
     let ast_functions = if lex_errors.is_empty() {
-        let (module, parse_errors) = turbo_parser::parse(tokens);
+        let edition = match turbo_frontend::source_edition(path, edition) {
+            Ok(edition) => edition,
+            Err(_) => Edition::Legacy2026,
+        };
+        let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
         if parse_errors.is_empty() {
             Some(module)
         } else {

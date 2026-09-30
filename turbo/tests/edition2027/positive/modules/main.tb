@@ -1,0 +1,5 @@
+import { add } from "./math.tb";
+
+function main(): void {
+  print(add(2, 3));
+}

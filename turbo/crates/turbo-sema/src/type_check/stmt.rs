@@ -112,6 +112,7 @@ impl Checker {
         match &stmt.node {
             Stmt::Let {
                 mutable,
+                value_mutable,
                 name,
                 ty,
                 value,
@@ -206,11 +207,17 @@ impl Checker {
                     VarInfo {
                         ty: declared_ty,
                         mutable: *mutable,
+                        value_mutable: *value_mutable,
                         span: 0..0,
                         from_let: true,
                     },
                     &stmt.span,
                 );
+                let array_len = match &value.node {
+                    Expr::ArrayLit(elems) => Some(elems.len()),
+                    _ => None,
+                };
+                self.set_array_len(name, array_len);
             }
             Stmt::Expr(e) => {
                 let ty = self.check_expr(e);
@@ -314,6 +321,7 @@ impl Checker {
             }
             Stmt::LetDestructure {
                 mutable,
+                value_mutable,
                 fields,
                 value,
             } => {
@@ -330,6 +338,7 @@ impl Checker {
                                         VarInfo {
                                             ty: field_ty.clone(),
                                             mutable: *mutable,
+                                            value_mutable: *value_mutable,
                                             span: 0..0,
                                             from_let: true,
                                         },
@@ -361,6 +370,7 @@ impl Checker {
                                 VarInfo {
                                     ty: Ty::Error,
                                     mutable: *mutable,
+                                    value_mutable: *value_mutable,
                                     span: 0..0,
                                     from_let: true,
                                 },

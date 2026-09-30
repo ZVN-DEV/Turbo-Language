@@ -1,0 +1,5 @@
+import { leaf_value } from "../leaf2027/leaf.tb"
+
+fn wrapper_value() -> float {
+    leaf_value()
+}

@@ -25,8 +25,10 @@
 //! single source of truth for cross-crate diagnostics.
 
 pub mod errors;
+pub mod identity;
 pub mod stdlib_modules;
 pub use errors::ErrorCode;
+pub use identity::assign_closure_ids;
 
 /// A span in source code: byte offset range [start, end).
 ///
@@ -40,6 +42,31 @@ pub use errors::ErrorCode;
 /// assert_eq!(span.end, 5);
 /// ```
 pub type Span = std::ops::Range<usize>;
+
+/// Source language contract. Unversioned callers retain the original edition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Edition {
+    #[default]
+    Legacy2026,
+    TypeScript2027,
+}
+
+impl Edition {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "2026" => Some(Self::Legacy2026),
+            "2027" => Some(Self::TypeScript2027),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Legacy2026 => "2026",
+            Self::TypeScript2027 => "2027",
+        }
+    }
+}
 
 /// A node with source location.
 ///
@@ -71,12 +98,25 @@ impl<T> Spanned<T> {
 /// ```
 /// use turbo_ast::Module;
 ///
-/// let module = Module { items: vec![] };
+/// let module = Module { items: vec![], ..Module::default() };
 /// assert!(module.items.is_empty());
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Module {
     pub items: Vec<Spanned<Item>>,
+    pub edition: Edition,
+    /// Explicit exports in the 2027 edition. Legacy modules remain compatible.
+    pub exports: Vec<String>,
+    /// Names declared with closed structural record-alias syntax.
+    pub records: Vec<String>,
+    /// Imported definitions already checked/lowered under their own edition.
+    /// The importing module must not reinterpret their literal/COW semantics.
+    pub preserved_items: Vec<String>,
+    /// Imported legacy definitions in a mixed-edition graph.
+    /// These still participate in whole-graph checking, but under 2026 rules.
+    pub legacy_items: Vec<String>,
+    /// Set only after semantic preparation has resolved new-edition lowering.
+    pub prepared: bool,
 }
 
 /// Top-level items
@@ -394,8 +434,28 @@ pub enum Expr {
     /// For-in loop: for name in iterable { body }
     ForIn {
         var_name: String,
+        mutable: bool,
+        value_mutable: bool,
         iterable: Box<Spanned<Expr>>,
         body: Box<Spanned<Expr>>,
+    },
+    /// Classic loop: continue executes the step before testing again.
+    ForClassic {
+        init: Option<Box<Spanned<Stmt>>>,
+        condition: Box<Spanned<Expr>>,
+        step: Option<Box<Spanned<Expr>>>,
+        body: Box<Spanned<Expr>>,
+    },
+    /// Numeric update of a simple assignable binding (prefix or postfix).
+    Update {
+        target: String,
+        increment: bool,
+        prefix: bool,
+    },
+    /// Semantically resolved new-edition array mutation, not a binding reassign.
+    ArrayPush {
+        target: String,
+        value: Box<Spanned<Expr>>,
     },
     /// Range expression: start..end (exclusive)
     Range {
@@ -430,6 +490,8 @@ pub enum Expr {
     Interpolation(Vec<InterpolPart>),
     /// Closure / lambda: |params| -> ret { body }
     Closure {
+        /// Stable within the final linked AST; never derived from a byte span.
+        node_id: usize,
         params: Vec<Param>,
         return_type: Option<Spanned<TypeExpr>>,
         body: Box<Spanned<Expr>>,
@@ -479,6 +541,8 @@ pub enum Stmt {
     /// Let binding: `let [mut] name [: type] = expr`
     Let {
         mutable: bool,
+        /// Logical value mutation is distinct from rebinding in edition 2027.
+        value_mutable: bool,
         name: String,
         ty: Option<Spanned<TypeExpr>>,
         value: Spanned<Expr>,
@@ -492,6 +556,7 @@ pub enum Stmt {
     /// Struct destructuring: `let [mut] { field1, field2 } = struct_expr`
     LetDestructure {
         mutable: bool,
+        value_mutable: bool,
         fields: Vec<String>,
         value: Spanned<Expr>,
     },

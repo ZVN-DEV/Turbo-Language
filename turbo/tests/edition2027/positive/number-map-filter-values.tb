@@ -1,0 +1,9 @@
+function main(): void {
+  const values = [1, 2, 3, 4];
+  const doubled = values.map((x: number) => x * 2);
+  const evens = values.filter((x: number) => x % 2 === 0);
+  print(doubled[1]);
+  print(evens.length);
+  print(evens[0]);
+  print(evens[1]);
+}

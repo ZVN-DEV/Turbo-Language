@@ -1,0 +1,13 @@
+function show_inner(): void {
+  const values = [10];
+  values.push(20);
+  print(values[1]);
+}
+
+function main(): void {
+  const values = [1];
+  show_inner();
+  print(values[0]);
+  values.push(2);
+  print(values[1]);
+}

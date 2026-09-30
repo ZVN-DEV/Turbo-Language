@@ -1,0 +1,20 @@
+type A = {
+  name: string;
+  age: number;
+};
+
+type B = {
+  age: number;
+  name: string;
+};
+
+function take_a(user: A): string {
+  return user.name;
+}
+
+function main(): void {
+  const b: B = { age: 30, name: "Ava" };
+  const a: A = b;
+  print(take_a(b));
+  print(a.age);
+}

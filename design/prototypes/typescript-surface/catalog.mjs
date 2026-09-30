@@ -196,8 +196,9 @@ export const cases = [
   },
 ];
 
-// Reproduced problems discovered while verifying the catalogue. These are
-// evidence, NOT accepted language behavior or regression expectations to bless.
+// Historical baseline counterexamples from the prototype at c1ef31f. The
+// implementation fixes these; retain the original observations as evidence,
+// not current failures or accepted language behavior.
 export const observedGaps = [
   {
     id: "float-arrow-return", title: "Floating arrow return inference", scope: "body",

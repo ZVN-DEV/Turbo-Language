@@ -47,6 +47,16 @@ pub(crate) fn coerce_value<M: Module>(
         return (val, from.clone());
     }
     match (from, to) {
+        (from_ty, TurboTy::Optional(inner)) if from_ty == inner.as_ref() => {
+            let slot = value_to_i64_slot(cx, val, inner);
+            let fid = cx.rt_fns["rt_option_some"];
+            let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+            let call = cx.builder.ins().call(fref, &[slot]);
+            (
+                cx.builder.inst_results(call)[0],
+                TurboTy::Optional(inner.clone()),
+            )
+        }
         // Narrowing from Int (i64) to smaller types
         (TurboTy::Int, TurboTy::I8) | (TurboTy::Int, TurboTy::U8) => {
             (cx.builder.ins().ireduce(types::I8, val), to.clone())

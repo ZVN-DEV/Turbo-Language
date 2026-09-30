@@ -1,0 +1,3 @@
+function main(): void {
+  print(7 as i64 / 2 as i64);
+}

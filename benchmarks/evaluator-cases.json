@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
-  "suite_version": "g2.1-v6",
+  "suite_version": "g2.1-v7",
+  "revision_note": "v7 refreshes the JSON reference build's workspace provenance for the internal shared frontend crate. Workload sources, algorithms, oracles and qualification blockers are unchanged; historical v6 evidence is not rewritten or treated as a matched before/after baseline.",
   "cases": {
     "fib": {
       "category": "cpu",
@@ -43,9 +44,9 @@
         "turbo/benchmarks/bench_json_transform.tb": "54ba869c91eb669dc92a19600dc545af8f2ba0f790c987e0329b6213c6230ccb",
         "turbo/crates/turbo-cli/examples/bench_json_transform.rs": "2eff8ec42d50a7813f4cc593c46210a5551ffc4f4af03eeba8a34faeda4013c2",
         "turbo/benchmarks/gen_json_input.py": "7d37fa360745e1c12492e6d1a168a97633a627bbabe727784404457cd9dde95b",
-        "turbo/Cargo.toml": "b00b7e4a4a2c60f262acd0bfd7431ea240a1ce317c6cb4bb7ec7a9bc2a749cfd",
-        "turbo/Cargo.lock": "89aa7aeb4fd4d8a0cea0fe4f030a56b698934b989823390f7c63b96984449acf",
-        "turbo/crates/turbo-cli/Cargo.toml": "85620f0a7cac93ca994cd001225464e7a578d3445efaa5cd2f084f42bb9027c2"
+        "turbo/Cargo.toml": "cd829cc9dbca9901936a7d3402ce0f5d4dbdab51865fdf8fe0be7ec032ee871d",
+        "turbo/Cargo.lock": "3a3906f2304f9170cc8f78539dbc04bd30064c5da26ecd333baaf63f4d3a61e1",
+        "turbo/crates/turbo-cli/Cargo.toml": "6668c0d30be7a6fd589b4e3cbea032fe804f15f6b96b61150950b8bea531b1f8"
       },
       "environment": { "TURBO_BENCH_SIZE": "2048", "TURBO_BENCH_STEPS": "256" },
       "require_zero_live": true,

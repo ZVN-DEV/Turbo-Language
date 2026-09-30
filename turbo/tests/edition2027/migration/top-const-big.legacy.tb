@@ -1,0 +1,5 @@
+const BIG = 9007199254740993
+
+fn main() {
+    print(BIG)
+}

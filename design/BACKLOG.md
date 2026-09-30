@@ -25,6 +25,14 @@ defaults, record shapes and module visibility are a draft new-edition contract, 
 implemented or approved changes. Two floating arrow/callback counterexamples are
 retained separately as correctness prerequisites. The aggregate G1–G8 goal remains paused.
 
+- [ ] **TS-1 — Approved 25-case TypeScript-familiar edition. IN PROGRESS** on
+  `codex/typescript-edition` (authorized 2026-09-30). Implement one versioned 2027
+  contract across grammar, semantic/native lowering, CLI/LSP/import resolution,
+  formatting and AST-aware migration; preserve unversioned/2026 behavior and
+  explicit native precision. Acceptance fixtures and reproducible measurements
+  must pass before completion. Shared lane contract and test specification live
+  in `.omx/plans/*typescript-edition*.md`; no broader platform goal is resumed.
+
 The user authorized implementing the September 20 review findings. This is
 bounded corrective work, not resumption of the paused G1–G8 goal. Preserve the
 vision: familiar JS/TS-shaped code, native execution, and progressively explicit

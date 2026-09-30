@@ -1,0 +1,5 @@
+// Leading program comment.
+fn main() {
+    // Preserve the integer meaning, not only whitespace.
+    print(7 / 2) // trailing division comment
+}

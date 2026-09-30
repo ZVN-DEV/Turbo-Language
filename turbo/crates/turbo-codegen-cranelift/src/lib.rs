@@ -161,6 +161,7 @@ fn sqlite_walk_expr(e: &turbo_ast::Spanned<turbo_ast::Expr>) -> bool {
         | Expr::Unit
         | Expr::Ident(_)
         | Expr::EnumVariant { .. }
+        | Expr::Update { .. }
         | Expr::NoneExpr
         | Expr::Break
         | Expr::Continue => false,
@@ -181,6 +182,18 @@ fn sqlite_walk_expr(e: &turbo_ast::Spanned<turbo_ast::Expr>) -> bool {
         Expr::Index { object, index } => w(object) || w(index),
         Expr::While { condition, body } => w(condition) || w(body),
         Expr::ForIn { iterable, body, .. } => w(iterable) || w(body),
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            init.as_deref().is_some_and(sqlite_walk_stmt)
+                || w(condition)
+                || step.as_deref().is_some_and(w)
+                || w(body)
+        }
+        Expr::ArrayPush { value, .. } => w(value),
         Expr::NullCoalesce { value, default } => w(value) || w(default),
         Expr::FieldAssign { object, value, .. } => w(object) || w(value),
         // Three-child.

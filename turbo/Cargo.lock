@@ -1300,6 +1300,7 @@ dependencies = [
  "turbo-ast",
  "turbo-codegen-cranelift",
  "turbo-formatter",
+ "turbo-frontend",
  "turbo-lexer",
  "turbo-parser",
  "turbo-sema",
@@ -1336,6 +1337,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "turbo-frontend"
+version = "0.16.0"
+dependencies = [
+ "turbo-ast",
+ "turbo-lexer",
+ "turbo-parser",
+ "turbo-sema",
+]
+
+[[package]]
 name = "turbo-lexer"
 version = "0.16.0"
 dependencies = [
@@ -1351,6 +1362,7 @@ dependencies = [
  "serde_json",
  "turbo-ast",
  "turbo-formatter",
+ "turbo-frontend",
  "turbo-lexer",
  "turbo-parser",
  "turbo-sema",

@@ -37,6 +37,7 @@ use crate::{
 impl Checker {
     pub(crate) fn check_expr_inner(&mut self, expr: &Spanned<Expr>) -> Ty {
         match &expr.node {
+            Expr::IntLit(_) if self.edition == Edition::TypeScript2027 => Ty::F64,
             Expr::IntLit(_) => Ty::I64,
             Expr::FloatLit(_) => Ty::F64,
             Expr::BoolLit(_) => Ty::Bool,
@@ -60,6 +61,9 @@ impl Checker {
             Expr::Try(_) => self.check_try(expr),
             Expr::Range { .. } => self.check_range(expr),
             Expr::ForIn { .. } => self.check_for_in(expr),
+            Expr::ForClassic { .. } => self.check_for_classic(expr),
+            Expr::Update { .. } => self.check_update(expr),
+            Expr::ArrayPush { .. } => self.check_array_push(expr),
             Expr::ArrayLit(_) => self.check_array_lit(expr),
             Expr::Index { .. } => self.check_index(expr),
             Expr::StructLit { .. } => self.check_struct_lit(expr),
@@ -123,6 +127,136 @@ impl Checker {
             self.error(ErrorCode::E0300, msg, expr.span.clone());
             Ty::Error
         }
+    }
+
+    pub(crate) fn check_for_classic(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } = &expr.node
+        else {
+            self.error(
+                ErrorCode::E0300,
+                "internal semantic dispatch error: expected classic for expression".to_string(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+
+        self.push_scope();
+        if let Some(init) = init {
+            self.check_stmt(init);
+        }
+        let cond_ty = self.check_expr(condition);
+        if !cond_ty.is_error() && cond_ty != Ty::Bool {
+            self.error(
+                ErrorCode::E0120,
+                format!("for-loop condition must be bool, found `{cond_ty}`"),
+                condition.span.clone(),
+            );
+        }
+        self.loop_depth += 1;
+        self.check_expr(body);
+        if let Some(step) = step {
+            self.check_expr(step);
+        }
+        self.loop_depth -= 1;
+        self.pop_scope();
+        Ty::Unit
+    }
+
+    pub(crate) fn check_update(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let Expr::Update { target, .. } = &expr.node else {
+            self.error(
+                ErrorCode::E0300,
+                "internal semantic dispatch error: expected update expression".to_string(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        let Some(info) = self.lookup_var(target) else {
+            self.error(
+                ErrorCode::E0300,
+                format!("undefined variable `{target}`"),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        if !info.mutable {
+            self.error(
+                ErrorCode::E0501,
+                format!("cannot assign to immutable variable `{target}`"),
+                expr.span.clone(),
+            );
+        }
+        if !info.ty.is_numeric() && !info.ty.is_error() {
+            self.error(
+                ErrorCode::E0300,
+                format!(
+                    "update target `{target}` must be numeric, found `{}`",
+                    info.ty
+                ),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        }
+        info.ty
+    }
+
+    pub(crate) fn check_array_push(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let Expr::ArrayPush { target, value } = &expr.node else {
+            self.error(
+                ErrorCode::E0300,
+                "internal semantic dispatch error: expected array push expression".to_string(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        let Some(info) = self.lookup_var(target) else {
+            self.error(
+                ErrorCode::E0300,
+                format!("undefined variable `{target}`"),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        let Ty::Array(elem_ty) = &info.ty else {
+            if !info.ty.is_error() {
+                self.error(
+                    ErrorCode::E0133,
+                    format!(
+                        "push target `{target}` must be an array, found `{}`",
+                        info.ty
+                    ),
+                    expr.span.clone(),
+                );
+            }
+            return Ty::Error;
+        };
+        if !info.value_mutable {
+            self.error(
+                ErrorCode::E0501,
+                format!("cannot mutate readonly array `{target}`"),
+                expr.span.clone(),
+            );
+        }
+        let value_ty = self.check_expr(value);
+        if !value_ty.is_error()
+            && !elem_ty.contains_error()
+            && value_ty != **elem_ty
+            && !types_compatible(elem_ty, &value_ty)
+            && !literal_coerces_to(&value.node, elem_ty)
+        {
+            self.error(
+                ErrorCode::E0110,
+                format!("array element type `{elem_ty}` doesn't match pushed value `{value_ty}`"),
+                value.span.clone(),
+            );
+        }
+        self.increment_array_len(target);
+        Ty::F64
     }
 
     /// If `name` is a top-level user function usable as a first-class value,
@@ -869,6 +1003,7 @@ impl Checker {
                     VarInfo {
                         ty: inner_ty,
                         mutable: false,
+                        value_mutable: false,
                         span: 0..0,
                         from_let: false,
                     },
@@ -907,6 +1042,7 @@ impl Checker {
                     VarInfo {
                         ty: ok_ty,
                         mutable: false,
+                        value_mutable: false,
                         span: 0..0,
                         from_let: false,
                     },
@@ -935,6 +1071,7 @@ impl Checker {
                     VarInfo {
                         ty: err_ty,
                         mutable: false,
+                        value_mutable: false,
                         span: 0..0,
                         from_let: false,
                     },
@@ -997,7 +1134,7 @@ impl Checker {
         };
         let val_ty = self.check_expr(value);
 
-        if let Some(info) = self.lookup_var(target) {
+        let target_exists = if let Some(info) = self.lookup_var(target) {
             if !info.mutable {
                 self.error(
                     ErrorCode::E0501,
@@ -1019,12 +1156,21 @@ impl Checker {
                     value.span.clone(),
                 );
             }
+            true
         } else {
             self.error(
                 ErrorCode::E0300,
                 format!("undefined variable `{target}`"),
                 expr.span.clone(),
             );
+            false
+        };
+        if target_exists {
+            let array_len = match &value.node {
+                Expr::ArrayLit(elems) => Some(elems.len()),
+                _ => None,
+            };
+            self.set_array_len(target, array_len);
         }
 
         Ty::Unit
@@ -1107,7 +1253,12 @@ impl Checker {
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
             if let Some(info) = self.lookup_var(&root_name) {
-                if !info.mutable {
+                let can_mutate_value = if self.edition == Edition::TypeScript2027 {
+                    info.value_mutable
+                } else {
+                    info.mutable
+                };
+                if !can_mutate_value {
                     self.error(ErrorCode::E0502,
                                 format!("cannot assign to field `{field}` of immutable variable `{root_name}` (declare with `let mut` to make mutable)"),
                                 expr.span.clone(),
@@ -1169,7 +1320,12 @@ impl Checker {
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
             if let Some(info) = self.lookup_var(&root_name) {
-                if !info.mutable {
+                let can_mutate_value = if self.edition == Edition::TypeScript2027 {
+                    info.value_mutable
+                } else {
+                    info.mutable
+                };
+                if !can_mutate_value {
                     self.error(ErrorCode::E0503,
                                 format!("cannot assign to index of immutable variable `{root_name}` (declare with `let mut` to make mutable)"),
                                 expr.span.clone(),
@@ -1179,10 +1335,10 @@ impl Checker {
         }
 
         // Check index is integer
-        if !idx_ty.is_error() && !idx_ty.is_integer() {
+        if !idx_ty.is_error() && !idx_ty.is_integer() && !idx_ty.is_float() {
             self.error(
                 ErrorCode::E0123,
-                format!("array index must be an integer, found `{idx_ty}`"),
+                format!("array index must be an integer or number, found `{idx_ty}`"),
                 index.span.clone(),
             );
         }

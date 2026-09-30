@@ -484,6 +484,14 @@ fn compile_expr_inner<M: Module>(
             Ok(None)
         }
 
+        Expr::Update {
+            target,
+            increment,
+            prefix,
+        } => compile_update_expr(cx, target, *increment, *prefix),
+
+        Expr::ArrayPush { target, value } => compile_array_push_expr(cx, target, value),
+
         Expr::FieldAssign {
             object,
             field,
@@ -614,7 +622,31 @@ fn compile_expr_inner<M: Module>(
             })?;
             let idx = {
                 let idx_ty = cx.builder.func.dfg.value_type(idx);
-                if idx_ty.is_int() && idx_ty.bits() < 64 {
+                if idx_ty.is_float() {
+                    let idx_i64 = cx.builder.ins().fcvt_to_sint_sat(types::I64, idx);
+                    let roundtrip = cx.builder.ins().fcvt_from_sint(idx_ty, idx_i64);
+                    let is_integral = cx.builder.ins().fcmp(FloatCC::Equal, idx, roundtrip);
+                    let len = cx
+                        .builder
+                        .ins()
+                        .load(types::I64, MemFlags::trusted(), arr, 0i32);
+                    let bad_index_block = cx.builder.create_block();
+                    let ok_index_block = cx.builder.create_block();
+                    cx.builder
+                        .ins()
+                        .brif(is_integral, ok_index_block, &[], bad_index_block, &[]);
+
+                    cx.builder.switch_to_block(bad_index_block);
+                    cx.builder.seal_block(bad_index_block);
+                    let oob_fid = cx.rt_fns["rt_array_oob_exit"];
+                    let oob_ref = cx.module.declare_func_in_func(oob_fid, cx.builder.func);
+                    cx.builder.ins().call(oob_ref, &[idx_i64, len]);
+                    cx.builder.ins().trap(TrapCode::unwrap_user(1));
+
+                    cx.builder.switch_to_block(ok_index_block);
+                    cx.builder.seal_block(ok_index_block);
+                    idx_i64
+                } else if idx_ty.is_int() && idx_ty.bits() < 64 {
                     cx.builder.ins().uextend(types::I64, idx)
                 } else {
                     idx
@@ -720,6 +752,47 @@ fn compile_expr_inner<M: Module>(
                         let var = *var;
                         cx.builder.def_var(var, new_arr);
                     }
+                } else if let Expr::FieldAccess {
+                    object: base_object,
+                    field,
+                } = &object.node
+                {
+                    let (base_ptr, base_tty) =
+                        compile_expr(cx, base_object)?.ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message: "expected a value, but sub-expression has unit type"
+                                .to_string(),
+                        })?;
+                    let struct_name = match &base_tty {
+                        TurboTy::Struct(name) => name.clone(),
+                        _ => {
+                            return Err(CodegenError {
+                                code: ErrorCode::E0400,
+                                message: "index assignment through field on non-struct type"
+                                    .to_string(),
+                            })
+                        }
+                    };
+                    let struct_layout =
+                        cx.struct_fields
+                            .get(&struct_name)
+                            .ok_or_else(|| CodegenError {
+                                code: ErrorCode::E0400,
+                                message: format!("undefined struct: {struct_name}"),
+                            })?;
+                    let field_index = struct_layout
+                        .iter()
+                        .position(|(name, _)| name == field)
+                        .ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message: format!("struct `{struct_name}` has no field `{field}`"),
+                        })?;
+                    cx.builder.ins().store(
+                        MemFlags::new(),
+                        new_arr,
+                        base_ptr,
+                        (field_index * 8) as i32,
+                    );
                 }
             }
 
@@ -727,6 +800,13 @@ fn compile_expr_inner<M: Module>(
         }
 
         Expr::While { condition, body } => compile_while(cx, condition, body),
+
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => compile_for_classic(cx, init.as_deref(), condition, step.as_deref(), body),
 
         // Await: if the inner value is a Future (thread handle), join it.
         // Otherwise (direct function call), just pass through.
@@ -923,6 +1003,7 @@ fn compile_expr_inner<M: Module>(
             var_name,
             iterable,
             body,
+            ..
         } => compile_for_in(cx, var_name, iterable, body),
 
         Expr::Range { .. } => Err(CodegenError {
@@ -992,7 +1073,31 @@ fn compile_expr_inner<M: Module>(
             })?;
             let idx = {
                 let idx_ty = cx.builder.func.dfg.value_type(idx);
-                if idx_ty.is_int() && idx_ty.bits() < 64 {
+                if idx_ty.is_float() {
+                    let idx_i64 = cx.builder.ins().fcvt_to_sint_sat(types::I64, idx);
+                    let roundtrip = cx.builder.ins().fcvt_from_sint(idx_ty, idx_i64);
+                    let is_integral = cx.builder.ins().fcmp(FloatCC::Equal, idx, roundtrip);
+                    let len = cx
+                        .builder
+                        .ins()
+                        .load(types::I64, MemFlags::trusted(), arr, 0i32);
+                    let bad_index_block = cx.builder.create_block();
+                    let ok_index_block = cx.builder.create_block();
+                    cx.builder
+                        .ins()
+                        .brif(is_integral, ok_index_block, &[], bad_index_block, &[]);
+
+                    cx.builder.switch_to_block(bad_index_block);
+                    cx.builder.seal_block(bad_index_block);
+                    let oob_fid = cx.rt_fns["rt_array_oob_exit"];
+                    let oob_ref = cx.module.declare_func_in_func(oob_fid, cx.builder.func);
+                    cx.builder.ins().call(oob_ref, &[idx_i64, len]);
+                    cx.builder.ins().trap(TrapCode::unwrap_user(1));
+
+                    cx.builder.switch_to_block(ok_index_block);
+                    cx.builder.seal_block(ok_index_block);
+                    idx_i64
+                } else if idx_ty.is_int() && idx_ty.bits() < 64 {
                     cx.builder.ins().uextend(types::I64, idx)
                 } else {
                     idx
@@ -1239,13 +1344,12 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Interpolation(parts) => compile_interpolation(cx, parts),
 
-        Expr::Closure { params, .. } => {
-            // Look up the pre-declared closure function by span start
-            let span_start = expr.span.start;
-            let (closure_name, closure_ty, _free_vars) = cx
-                .closure_fns
-                .get(&span_start)
-                .ok_or_else(|| CodegenError {
+        Expr::Closure {
+            node_id, params, ..
+        } => {
+            // Look up the pre-declared closure function by stable AST node id.
+            let (closure_name, closure_ty, _free_vars) =
+                cx.closure_fns.get(node_id).ok_or_else(|| CodegenError {
                     code: ErrorCode::E0400,
                     message: "internal error: closure not found in pre-compiled map".to_string(),
                 })?;
@@ -1278,7 +1382,7 @@ fn compile_expr_inner<M: Module>(
 
             // Store capture info for the closure body compiler
             cx.closure_captures.insert(
-                span_start,
+                *node_id,
                 CaptureInfo {
                     captures: captures.clone(),
                 },
@@ -2222,6 +2326,121 @@ fn unify_int_tty(a: &TurboTy, b: &TurboTy) -> Option<TurboTy> {
     }
 }
 
+fn compile_update_expr<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    target: &str,
+    increment: bool,
+    prefix: bool,
+) -> Result<MaybeTyped, CodegenError> {
+    let (var, _cl_ty, tty) = cx.vars.get(target).ok_or_else(|| CodegenError {
+        code: ErrorCode::E0401,
+        message: format!("undefined variable: {target}"),
+    })?;
+    let var = *var;
+    let tty = tty.clone();
+    let current = cx.builder.use_var(var);
+    let current_cl_ty = cx.builder.func.dfg.value_type(current);
+
+    let mut updated = if current_cl_ty.is_float() {
+        let one = if current_cl_ty == types::F32 {
+            cx.builder.ins().f32const(1.0)
+        } else {
+            cx.builder.ins().f64const(1.0)
+        };
+        if increment {
+            cx.builder.ins().fadd(current, one)
+        } else {
+            cx.builder.ins().fsub(current, one)
+        }
+    } else if current_cl_ty.is_int() {
+        let one = cx.builder.ins().iconst(current_cl_ty, 1);
+        if increment {
+            cx.builder.ins().iadd(current, one)
+        } else {
+            cx.builder.ins().isub(current, one)
+        }
+    } else {
+        return Err(CodegenError {
+            code: ErrorCode::E0400,
+            message: format!("update target `{target}` is not numeric"),
+        });
+    };
+
+    if matches!(tty, TurboTy::U32) {
+        updated = normalize_u32(cx, updated);
+    }
+
+    cx.builder.def_var(var, updated);
+    let result = if prefix { updated } else { current };
+    Ok(Some((result, tty)))
+}
+
+fn compile_array_push_expr<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    target: &str,
+    value: &Spanned<Expr>,
+) -> Result<MaybeTyped, CodegenError> {
+    let (var, _cl_ty, arr_tty) = cx.vars.get(target).ok_or_else(|| CodegenError {
+        code: ErrorCode::E0401,
+        message: format!("undefined variable: {target}"),
+    })?;
+    let var = *var;
+    let arr_tty = arr_tty.clone();
+    let elem_tty = match &arr_tty {
+        TurboTy::Array(inner) => *inner.clone(),
+        _ => {
+            return Err(CodegenError {
+                code: ErrorCode::E0400,
+                message: format!("array push target `{target}` is not an array"),
+            })
+        }
+    };
+
+    let arr_val = cx.builder.use_var(var);
+    let old_len = cx
+        .builder
+        .ins()
+        .load(types::I64, MemFlags::new(), arr_val, 0);
+
+    let (elem_val, elem_val_tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message: "array push value produced no value during code generation".to_string(),
+    })?;
+    if expr_result_borrows_existing_rc(cx, value) {
+        retain_if_needed(cx, elem_val, &elem_val_tty);
+    }
+    let elem_slot = value_to_i64_slot(cx, elem_val, &elem_tty);
+
+    let push_fid = cx.rt_fns["rt_array_push"];
+    let push_ref = cx.module.declare_func_in_func(push_fid, cx.builder.func);
+    let call = cx.builder.ins().call(push_ref, &[arr_val, elem_slot]);
+    let new_arr = cx.builder.inst_results(call)[0];
+
+    let same_ptr = cx.builder.ins().icmp(IntCC::Equal, arr_val, new_arr);
+    let copied_block = cx.builder.create_block();
+    let done_block = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(same_ptr, done_block, &[], copied_block, &[]);
+
+    cx.builder.switch_to_block(copied_block);
+    cx.builder.seal_block(copied_block);
+    retain_array_prefix_if_needed(cx, new_arr, &elem_tty, old_len);
+    release_if_needed(cx, arr_val, &arr_tty);
+    cx.builder.ins().jump(done_block, &[]);
+
+    cx.builder.switch_to_block(done_block);
+    cx.builder.seal_block(done_block);
+    cx.builder.def_var(var, new_arr);
+
+    let new_len = cx
+        .builder
+        .ins()
+        .load(types::I64, MemFlags::new(), new_arr, 0);
+    let len_as_number = cx.builder.ins().fcvt_from_sint(types::F64, new_len);
+    Ok(Some((len_as_number, TurboTy::Float)))
+}
+
 fn normalize_u32<M: Module>(cx: &mut Ctx<'_, M>, val: Value) -> Value {
     let narrowed = cx.builder.ins().ireduce(types::I32, val);
     cx.builder.ins().uextend(types::I64, narrowed)
@@ -2242,6 +2461,12 @@ fn compile_binop<M: Module>(
             BinOp::Sub => cx.builder.ins().fsub(lhs, rhs),
             BinOp::Mul => cx.builder.ins().fmul(lhs, rhs),
             BinOp::Div => cx.builder.ins().fdiv(lhs, rhs),
+            BinOp::Mod => {
+                let fid = cx.rt_fns["rt_fmod"];
+                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+                let call = cx.builder.ins().call(fref, &[lhs, rhs]);
+                cx.builder.inst_results(call)[0]
+            }
             BinOp::Eq => cx.builder.ins().fcmp(FloatCC::Equal, lhs, rhs),
             BinOp::NotEq => cx.builder.ins().fcmp(FloatCC::NotEqual, lhs, rhs),
             BinOp::Less => cx.builder.ins().fcmp(FloatCC::LessThan, lhs, rhs),
@@ -2667,6 +2892,102 @@ fn compile_call<M: Module>(
             code: ErrorCode::E0400,
             message: "compile_call: `object` produced no value during code generation".to_string(),
         })?;
+        if field == "push" {
+            if let TurboTy::Array(elem_tty) = &obj_tty {
+                if args.len() != 1 {
+                    return Err(CodegenError {
+                        code: ErrorCode::E0400,
+                        message: "push() requires exactly 1 argument".to_string(),
+                    });
+                }
+                let old_len = cx
+                    .builder
+                    .ins()
+                    .load(types::I64, MemFlags::new(), obj_val, 0);
+                let (elem_val, elem_val_tty) =
+                    compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
+                        code: ErrorCode::E0400,
+                        message: "array push value produced no value during code generation"
+                            .to_string(),
+                    })?;
+                if expr_result_borrows_existing_rc(cx, &args[0]) {
+                    retain_if_needed(cx, elem_val, &elem_val_tty);
+                }
+                let elem_slot = value_to_i64_slot(cx, elem_val, elem_tty);
+                let push_fid = cx.rt_fns["rt_array_push"];
+                let push_ref = cx.module.declare_func_in_func(push_fid, cx.builder.func);
+                let call = cx.builder.ins().call(push_ref, &[obj_val, elem_slot]);
+                let new_arr = cx.builder.inst_results(call)[0];
+
+                let same_ptr = cx.builder.ins().icmp(IntCC::Equal, obj_val, new_arr);
+                let copied_block = cx.builder.create_block();
+                let done_block = cx.builder.create_block();
+                cx.builder
+                    .ins()
+                    .brif(same_ptr, done_block, &[], copied_block, &[]);
+
+                cx.builder.switch_to_block(copied_block);
+                cx.builder.seal_block(copied_block);
+                retain_array_prefix_if_needed(cx, new_arr, elem_tty, old_len);
+                release_if_needed(cx, obj_val, &obj_tty);
+                cx.builder.ins().jump(done_block, &[]);
+
+                cx.builder.switch_to_block(done_block);
+                cx.builder.seal_block(done_block);
+
+                if let Expr::Ident(name) = &object.node {
+                    if let Some((var, _cl_ty, _tty)) = cx.vars.get(name) {
+                        cx.builder.def_var(*var, new_arr);
+                    }
+                } else if let Expr::FieldAccess {
+                    object: base_object,
+                    field: receiver_field,
+                } = &object.node
+                {
+                    let (base_ptr, base_tty) =
+                        compile_expr(cx, base_object)?.ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message: "compile_call: field receiver base produced no value"
+                                .to_string(),
+                        })?;
+                    let TurboTy::Struct(struct_name) = &base_tty else {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0400,
+                            message: "array push field receiver base is not a struct".to_string(),
+                        });
+                    };
+                    let struct_layout =
+                        cx.struct_fields
+                            .get(struct_name)
+                            .ok_or_else(|| CodegenError {
+                                code: ErrorCode::E0400,
+                                message: format!("undefined struct: {struct_name}"),
+                            })?;
+                    let field_index = struct_layout
+                        .iter()
+                        .position(|(name, _)| name == receiver_field)
+                        .ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message: format!(
+                                "struct `{struct_name}` has no field `{receiver_field}`"
+                            ),
+                        })?;
+                    cx.builder.ins().store(
+                        MemFlags::new(),
+                        new_arr,
+                        base_ptr,
+                        (field_index * 8) as i32,
+                    );
+                }
+
+                let new_len = cx
+                    .builder
+                    .ins()
+                    .load(types::I64, MemFlags::new(), new_arr, 0);
+                let len_as_number = cx.builder.ins().fcvt_from_sint(types::F64, new_len);
+                return Ok(Some((len_as_number, TurboTy::Float)));
+            }
+        }
         if let TurboTy::Struct(ref type_name) = obj_tty {
             let mangled = format!("{}__{}", type_name, field);
             if let Some(&fid) = cx.user_fns.get(&mangled) {
@@ -3758,8 +4079,8 @@ fn infer_generic_return_origin<M: Module>(
 /// generic functions (type-parameter inference needs the normal call path),
 /// Result-returning functions (heap-allocated tagged unions need real
 /// call/return semantics), Optional-returning functions (Some/None lose inner
-/// type info), beyond `MAX_INLINE_DEPTH`, for callees containing `return`, and
-/// on arity mismatch. Returns `Ok(Some(..))` when the call was inlined,
+/// type info), beyond `MAX_INLINE_DEPTH`, for callees containing unsupported
+/// control flow, and on arity mismatch. Returns `Ok(Some(..))` when the call was inlined,
 /// `Ok(None)` to fall back to a normal call instruction.
 fn try_inline_fn_call<M: Module>(
     cx: &mut Ctx<'_, M>,
@@ -3782,40 +4103,131 @@ fn try_inline_fn_call<M: Module>(
         && !ret_is_optional
     {
         if let Some(callee_def) = cx.fn_asts.get(name).cloned() {
-            if !has_return(&callee_def.body.node) && callee_def.params.len() == arg_values.len() {
-                if callee_def.params.iter().any(|param| param.mutable) {
-                    return Ok(None);
+            if let Some(inline_body) = inlineable_return_body(&callee_def.body) {
+                if callee_def.params.len() == arg_values.len() {
+                    if callee_def.params.iter().any(|param| param.mutable) {
+                        return Ok(None);
+                    }
+                    // Save and restore outer variable scope so inlined
+                    // parameter bindings don't leak out.
+                    let saved_vars = cx.vars.clone();
+                    let saved_depth = cx.inline_depth;
+                    cx.inline_depth += 1;
+
+                    // Bind each parameter to the already-compiled argument value.
+                    for (i, param) in callee_def.params.iter().enumerate() {
+                        let cl_ty = resolve_cl_type(
+                            &param.ty.node,
+                            cx.ptr_type,
+                            cx.enum_variants,
+                            type_params,
+                        )?;
+                        let turbo_ty = turbo_ty_from_type_expr(&param.ty.node, cx.enum_variants);
+                        let var = cx.fresh_var(cl_ty, turbo_ty.clone());
+                        cx.builder.def_var(var, arg_values[i]);
+                        cx.vars.insert(param.name.clone(), (var, cl_ty, turbo_ty));
+                    }
+
+                    let result = compile_expr(cx, &inline_body)?;
+
+                    cx.vars = saved_vars;
+                    cx.inline_depth = saved_depth;
+
+                    return Ok(Some(result));
                 }
-                // Save and restore outer variable scope so inlined
-                // parameter bindings don't leak out.
-                let saved_vars = cx.vars.clone();
-                let saved_depth = cx.inline_depth;
-                cx.inline_depth += 1;
-
-                // Bind each parameter to the already-compiled argument value.
-                for (i, param) in callee_def.params.iter().enumerate() {
-                    let cl_ty = resolve_cl_type(
-                        &param.ty.node,
-                        cx.ptr_type,
-                        cx.enum_variants,
-                        type_params,
-                    )?;
-                    let turbo_ty = turbo_ty_from_type_expr(&param.ty.node, cx.enum_variants);
-                    let var = cx.fresh_var(cl_ty, turbo_ty.clone());
-                    cx.builder.def_var(var, arg_values[i]);
-                    cx.vars.insert(param.name.clone(), (var, cl_ty, turbo_ty));
-                }
-
-                let result = compile_expr(cx, &callee_def.body)?;
-
-                cx.vars = saved_vars;
-                cx.inline_depth = saved_depth;
-
-                return Ok(Some(result));
             }
         }
     }
     Ok(None)
+}
+
+fn inlineable_return_body(body: &Spanned<Expr>) -> Option<Spanned<Expr>> {
+    match &body.node {
+        Expr::Block { stmts, tail_expr } => {
+            if let Some(tail) = tail_expr {
+                if stmts.iter().all(stmt_has_no_return_or_defer) && !has_return(&tail.node) {
+                    return Some(body.clone());
+                }
+                return None;
+            }
+
+            let (last, prefix) = stmts.split_last()?;
+            if let Stmt::Return(Some(ret_expr)) = &last.node {
+                if prefix.iter().all(stmt_has_no_return_or_defer) && !has_return(&ret_expr.node) {
+                    return Some(Spanned::new(
+                        Expr::Block {
+                            stmts: prefix.to_vec(),
+                            tail_expr: Some(Box::new(ret_expr.clone())),
+                        },
+                        body.span.clone(),
+                    ));
+                }
+            }
+
+            if let [prefix @ .., guard_stmt, fallback_stmt] = stmts.as_slice() {
+                let Stmt::Expr(guard_expr) = &guard_stmt.node else {
+                    return None;
+                };
+                let Stmt::Return(Some(fallback)) = &fallback_stmt.node else {
+                    return None;
+                };
+                let Expr::If {
+                    condition,
+                    then_branch,
+                    else_branch: None,
+                } = &guard_expr.node
+                else {
+                    return None;
+                };
+                let then_value = single_return_block_value(then_branch)?;
+                if prefix.iter().all(stmt_has_no_return_or_defer)
+                    && !has_return(&condition.node)
+                    && !has_return(&then_value.node)
+                    && !has_return(&fallback.node)
+                {
+                    return Some(Spanned::new(
+                        Expr::Block {
+                            stmts: prefix.to_vec(),
+                            tail_expr: Some(Box::new(Spanned::new(
+                                Expr::If {
+                                    condition: condition.clone(),
+                                    then_branch: Box::new(then_value),
+                                    else_branch: Some(Box::new(fallback.clone())),
+                                },
+                                guard_expr.span.start..fallback.span.end,
+                            ))),
+                        },
+                        body.span.clone(),
+                    ));
+                }
+            }
+
+            None
+        }
+        _ if !has_return(&body.node) => Some(body.clone()),
+        _ => None,
+    }
+}
+
+fn stmt_has_no_return_or_defer(stmt: &Spanned<Stmt>) -> bool {
+    match &stmt.node {
+        Stmt::Let { value, .. } | Stmt::LetDestructure { value, .. } => !has_return(&value.node),
+        Stmt::Expr(expr) => !has_return(&expr.node),
+        Stmt::Return(_) | Stmt::Defer(_) => false,
+    }
+}
+
+fn single_return_block_value(expr: &Spanned<Expr>) -> Option<Spanned<Expr>> {
+    let Expr::Block { stmts, tail_expr } = &expr.node else {
+        return None;
+    };
+    if tail_expr.is_some() || stmts.len() != 1 {
+        return None;
+    }
+    let Stmt::Return(Some(value)) = &stmts[0].node else {
+        return None;
+    };
+    Some(value.clone())
 }
 
 /// Compile a plain call to a user-defined free function: resolve the function

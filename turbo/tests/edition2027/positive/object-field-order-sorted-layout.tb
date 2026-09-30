@@ -1,0 +1,14 @@
+function mark(label: string, value: number): number {
+  print(label);
+  return value;
+}
+
+type SortedLater = {
+  zed: number;
+  alpha: number;
+};
+
+function main(): void {
+  const value: SortedLater = { zed: mark("zed", 1), alpha: mark("alpha", 2) };
+  print(value.alpha);
+}

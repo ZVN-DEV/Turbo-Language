@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // THROWAWAY prototype: node design/prototypes/typescript-surface/prototype.mjs
-// --all prints the catalogue; --verify runs CURRENT Turbo, never proposed syntax.
-// The proposed spelling/meaning is a review draft, not a compiler or translator.
+// --all prints the catalogue; --verify runs legacy examples, not 2027 syntax.
+// This retains the design comparison. Executable 2027 acceptance fixtures live
+// in turbo/tests/edition2027; this viewer is not a compiler or translator.
 import { cases, rules, observedGaps, currentProgram } from "./catalog.mjs";
 import { createInterface } from "node:readline/promises";
 import { spawnSync } from "node:child_process";
@@ -14,11 +15,11 @@ function render(index) {
   const example = cases[index];
   return [
     `${index + 1}/${cases.length} ${example.title} [${example.kind}]`,
-    "CURRENT TURBO", example.before,
-    "PROPOSED NEW EDITION — NOT IMPLEMENTED", example.after,
+    "LEGACY 2026", example.before,
+    "EDITION 2027 TARGET", example.after,
     "CONTRACT", example.note,
-    "CURRENT EXPECTED OUTPUT", example.expected.trimEnd(),
-    ...(example.proposedOutput ? ["PROPOSED OUTPUT", example.proposedOutput] : []),
+    "LEGACY EXPECTED OUTPUT", example.expected.trimEnd(),
+    ...(example.proposedOutput ? ["2027 OUTPUT", example.proposedOutput] : []),
   ].join("\n\n");
 }
 
@@ -54,7 +55,7 @@ if (process.argv.includes("--verify")) {
     const current = jit.status === 0 && build.status === 0 && aot.status === 0 && jit.stdout === gap.observed && aot.stdout === gap.observed;
     console.log(`${current ? "REPRODUCED GAP" : "RE-CHECK GAP"} ${gap.id}: expected correct ${JSON.stringify(gap.expected)}, observed JIT ${JSON.stringify(jit.stdout)}, AOT ${JSON.stringify(aot.stdout)}`);
   }
-  console.log(`Current-program evidence retained in ${scratch}. Proposed syntax was not executed.`);
+  console.log(`Legacy-program evidence retained in ${scratch}. The 2027 targets were not executed by this viewer.`);
 } else if (process.argv.includes("--all")) {
   console.log(rules.join("\n") + "\n\n" + cases.map((_, index) => render(index)).join("\n\n---\n\n"));
 } else {
@@ -63,7 +64,7 @@ if (process.argv.includes("--verify")) {
   let showRules = false;
   while (true) {
     console.clear();
-    console.log(showRules ? "DRAFT CONTRACT\n\n" + rules.join("\n\n") + "\n\nCURRENT COMPILER GAPS\n" + observedGaps.map(gap => gap.title + ": expected " + JSON.stringify(gap.expected) + ", observed " + JSON.stringify(gap.observed)).join("\n") : render(index));
+    console.log(showRules ? "EDITION CONTRACT\n\n" + rules.join("\n\n") + "\n\nHISTORICAL BASELINE GAPS — FIXED IN IMPLEMENTATION\n" + observedGaps.map(gap => gap.title + ": expected " + JSON.stringify(gap.expected) + ", baseline observed " + JSON.stringify(gap.observed)).join("\n") : render(index));
     const action = await input.question("\n[n] next  [p] previous  [r] rules  [1–25] select  [q] quit: ");
     if (action === "q") break;
     if (action === "r") showRules = !showRules;

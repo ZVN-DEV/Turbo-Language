@@ -1,0 +1,5 @@
+import { show } from "./legacy_pkg/legacy_helpers.tb";
+
+function main(): void {
+  show();
+}

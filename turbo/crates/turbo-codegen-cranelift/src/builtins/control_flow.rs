@@ -7,7 +7,7 @@ use turbo_ast::*;
 
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
-    compile_expr, expr_produces_owned_rc_temp, generic_origin_for_value,
+    compile_expr, compile_stmt, expr_produces_owned_rc_temp, generic_origin_for_value,
     generic_return_retain_flag_for_value, is_rc_managed_type, mark_generic_value_origin,
     mark_generic_value_origin_with_retain_flag, release_if_needed, retain_if_needed, Ctx,
 };
@@ -469,6 +469,70 @@ pub(crate) fn compile_while<M: Module>(
 
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
+
+    Ok(None)
+}
+
+pub(crate) fn compile_for_classic<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    init: Option<&Spanned<Stmt>>,
+    condition: &Spanned<Expr>,
+    step: Option<&Spanned<Expr>>,
+    body: &Spanned<Expr>,
+) -> Result<MaybeTyped, CodegenError> {
+    let saved_vars = cx.vars.clone();
+    let saved_generic_var_origins = cx.generic_var_origins.clone();
+    let saved_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
+
+    if let Some(init) = init {
+        compile_stmt(cx, init)?;
+    }
+
+    let header_block = cx.builder.create_block();
+    let body_block = cx.builder.create_block();
+    let step_block = cx.builder.create_block();
+    let exit_block = cx.builder.create_block();
+
+    cx.builder.ins().jump(header_block, &[]);
+
+    cx.builder.switch_to_block(header_block);
+    let (cond, _) = compile_expr(cx, condition)?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message: "compile_for_classic: `condition` produced no value during code generation"
+            .to_string(),
+    })?;
+    let cond_bool = cx.to_bool(cond);
+    cx.builder
+        .ins()
+        .brif(cond_bool, body_block, &[], exit_block, &[]);
+
+    cx.builder.switch_to_block(body_block);
+    cx.builder.seal_block(body_block);
+    cx.loop_stack.push((step_block, exit_block));
+    compile_expr(cx, body)?;
+    cx.loop_stack.pop();
+
+    if !cx.builder.is_unreachable() {
+        cx.builder.ins().jump(step_block, &[]);
+    }
+
+    cx.builder.switch_to_block(step_block);
+    if let Some(step) = step {
+        compile_expr(cx, step)?;
+    }
+    if !cx.builder.is_unreachable() {
+        cx.builder.ins().jump(header_block, &[]);
+    }
+
+    cx.builder.seal_block(step_block);
+    cx.builder.seal_block(header_block);
+
+    cx.builder.switch_to_block(exit_block);
+    cx.builder.seal_block(exit_block);
+
+    cx.vars = saved_vars;
+    cx.generic_var_origins = saved_generic_var_origins;
+    cx.generic_struct_field_overrides = saved_generic_struct_field_overrides;
 
     Ok(None)
 }

@@ -786,6 +786,7 @@ impl CEmitter {
                 var_name,
                 iterable,
                 body,
+                ..
             } => {
                 let iter = self.emit_expr(&iterable.node);
                 let body_c = self.emit_expr(&body.node);
@@ -877,6 +878,7 @@ impl CEmitter {
                 params,
                 return_type,
                 body,
+                ..
             } => self.emit_closure(params, return_type, body),
             // Catch-all for unsupported expressions: record a hard compile
             // error (surfaced by generate_c) and emit a syntactically valid
@@ -1132,6 +1134,7 @@ impl CEmitter {
                 params,
                 return_type,
                 body,
+                ..
             } => Some(self.closure_sig_of(params, return_type, &body.node)),
             Expr::Ident(name) => self
                 .closure_sigs
@@ -1187,6 +1190,7 @@ impl CEmitter {
                 params,
                 return_type,
                 body,
+                ..
             } => {
                 let sig = self.closure_sig_of(params, return_type, &body.node);
                 self.closure_sigs.insert(name.to_string(), sig);
@@ -2582,6 +2586,7 @@ impl CEmitter {
                         var_name,
                         iterable,
                         body,
+                        ..
                     } => {
                         let len_tmp = self.fresh_tmp();
                         let i_tmp = self.fresh_tmp();

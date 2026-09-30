@@ -1,0 +1,8 @@
+type Counter = {
+  value: u32;
+};
+
+function main(): void {
+  const counter: Counter = { value: 7 as u32 };
+  print(counter.value / (2 as u32));
+}

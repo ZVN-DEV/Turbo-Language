@@ -1,0 +1,5 @@
+import { show_alias_named_structs } from "./legacy_pkg/legacy_alias_names.tb";
+
+function main(): void {
+  show_alias_named_structs();
+}

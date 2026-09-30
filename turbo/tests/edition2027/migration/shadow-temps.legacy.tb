@@ -1,0 +1,8 @@
+fn main() {
+    let upper = 2
+    for i in 0..upper {
+        let upper = i
+        print(upper)
+    }
+    print(upper)
+}

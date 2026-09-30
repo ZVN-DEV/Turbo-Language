@@ -1,0 +1,10 @@
+function limit(): number {
+  print("limit");
+  return 3;
+}
+
+function main(): void {
+  for (let i = 0; i < limit(); i++) {
+    print(i);
+  }
+}

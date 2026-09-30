@@ -172,6 +172,13 @@ pub(crate) fn compile_module<M: Module>(
     declare_rt_fn(module, &mut rt_fns, "rt_print_i64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_u64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_f64", &[types::F64], None)?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
+        "rt_fmod",
+        &[types::F64, types::F64],
+        Some(types::F64),
+    )?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_bool", &[types::I8], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_panic", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_assert_fail", &[ptr_type], None)?;
@@ -1357,9 +1364,13 @@ pub(crate) fn compile_module<M: Module>(
         }
         fn_param_cl_types.insert(f.name.clone(), param_cl_types);
         let ret_turbo = if let Some(ret_ty) = &f.return_type {
-            let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &type_params)?;
-            sig.returns.push(AbiParam::new(cl));
-            turbo_ty_from_type_expr_with_params(&ret_ty.node, &enum_variants, &type_params)
+            let turbo_ty =
+                turbo_ty_from_type_expr_with_params(&ret_ty.node, &enum_variants, &type_params);
+            if turbo_ty != TurboTy::Unit {
+                let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &type_params)?;
+                sig.returns.push(AbiParam::new(cl));
+            }
+            turbo_ty
         } else {
             TurboTy::Unit
         };
@@ -1466,9 +1477,12 @@ pub(crate) fn compile_module<M: Module>(
             }
 
             let ret_turbo = if let Some(ret_ty) = &method.return_type {
-                let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-                sig.returns.push(AbiParam::new(cl));
-                turbo_ty_from_type_expr(&ret_ty.node, &enum_variants)
+                let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+                if turbo_ty != TurboTy::Unit {
+                    let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                    sig.returns.push(AbiParam::new(cl));
+                }
+                turbo_ty
             } else {
                 TurboTy::Unit
             };
@@ -1520,9 +1534,12 @@ pub(crate) fn compile_module<M: Module>(
                         }
                     }
                     let ret_turbo = if let Some(ret_ty) = &trait_method.return_type {
-                        let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-                        sig.returns.push(AbiParam::new(cl));
-                        turbo_ty_from_type_expr(&ret_ty.node, &enum_variants)
+                        let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+                        if turbo_ty != TurboTy::Unit {
+                            let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                            sig.returns.push(AbiParam::new(cl));
+                        }
+                        turbo_ty
                     } else {
                         TurboTy::Unit
                     };
@@ -1597,9 +1614,12 @@ pub(crate) fn compile_module<M: Module>(
             Expr::Block { stmts, tail_expr: Some(_) } if stmts.is_empty()
         );
         let ret_turbo = if let Some(ret_ty) = closure.return_type {
-            let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-            sig.returns.push(AbiParam::new(cl));
-            turbo_ty_from_type_expr(&ret_ty.node, &enum_variants)
+            let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+            if turbo_ty != TurboTy::Unit {
+                let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                sig.returns.push(AbiParam::new(cl));
+            }
+            turbo_ty
         } else {
             let has_inferred_params = closure
                 .params
@@ -1625,7 +1645,7 @@ pub(crate) fn compile_module<M: Module>(
         user_fns.insert(closure.name.clone(), id);
         fn_ret_types.insert(closure.name.clone(), ret_turbo.clone());
         closure_fns_map.insert(
-            closure.span_start,
+            closure.node_id,
             (
                 closure.name.clone(),
                 TurboTy::Fn(param_turbo_tys, Box::new(ret_turbo)),
@@ -1701,12 +1721,15 @@ pub(crate) fn compile_module<M: Module>(
             )?));
         }
         if let Some(ret_ty) = &f.return_type {
-            sig.returns.push(AbiParam::new(resolve_cl_type(
-                &ret_ty.node,
-                ptr_type,
-                &enum_variants,
-                &[],
-            )?));
+            let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+            if turbo_ty != TurboTy::Unit {
+                sig.returns.push(AbiParam::new(resolve_cl_type(
+                    &ret_ty.node,
+                    ptr_type,
+                    &enum_variants,
+                    &[],
+                )?));
+            }
         }
         let id = module
             .declare_function(&adapter_name, Linkage::Local, &sig)
@@ -1774,16 +1797,20 @@ pub(crate) fn compile_module<M: Module>(
             cl_ctx.func.signature.params.push(AbiParam::new(types::I8));
         }
         if let Some(ret_ty) = &f.return_type {
-            cl_ctx
-                .func
-                .signature
-                .returns
-                .push(AbiParam::new(resolve_cl_type(
-                    &ret_ty.node,
-                    ptr_type,
-                    &enum_variants,
-                    &type_params,
-                )?));
+            let turbo_ty =
+                turbo_ty_from_type_expr_with_params(&ret_ty.node, &enum_variants, &type_params);
+            if turbo_ty != TurboTy::Unit {
+                cl_ctx
+                    .func
+                    .signature
+                    .returns
+                    .push(AbiParam::new(resolve_cl_type(
+                        &ret_ty.node,
+                        ptr_type,
+                        &enum_variants,
+                        &type_params,
+                    )?));
+            }
         }
 
         let mut fn_ctx = FunctionBuilderContext::new();
@@ -1877,14 +1904,17 @@ pub(crate) fn compile_module<M: Module>(
 
             if !cx.builder.is_unreachable() {
                 if let Some(ret_ty_expr) = &f.return_type {
-                    if let Some((val, val_tty)) = result {
+                    let ret_tty = turbo_ty_from_type_expr_with_params(
+                        &ret_ty_expr.node,
+                        &enum_variants,
+                        &type_params,
+                    );
+                    if ret_tty == TurboTy::Unit {
+                        release_mutable_param_vars(&mut cx);
+                        cx.builder.ins().return_(&[]);
+                    } else if let Some((val, val_tty)) = result {
                         retain_generic_return_if_needed(&mut cx, val);
                         // Coerce return value to match the declared return type
-                        let ret_tty = turbo_ty_from_type_expr_with_params(
-                            &ret_ty_expr.node,
-                            &enum_variants,
-                            &type_params,
-                        );
                         let (val, _) = coerce_value(&mut cx, val, &val_tty, &ret_tty);
                         release_mutable_param_vars(&mut cx);
                         cx.builder.ins().return_(&[val]);
@@ -2025,9 +2055,11 @@ pub(crate) fn compile_module<M: Module>(
 
                 if !cx.builder.is_unreachable() {
                     if let Some(ret_ty_expr) = &method.return_type {
-                        if let Some((val, val_tty)) = result {
-                            let ret_tty =
-                                turbo_ty_from_type_expr(&ret_ty_expr.node, &enum_variants);
+                        let ret_tty = turbo_ty_from_type_expr(&ret_ty_expr.node, &enum_variants);
+                        if ret_tty == TurboTy::Unit {
+                            release_mutable_param_vars(&mut cx);
+                            cx.builder.ins().return_(&[]);
+                        } else if let Some((val, val_tty)) = result {
                             let (val, _) = coerce_value(&mut cx, val, &val_tty, &ret_tty);
                             release_mutable_param_vars(&mut cx);
                             cx.builder.ins().return_(&[val]);
@@ -2163,7 +2195,15 @@ pub(crate) fn compile_module<M: Module>(
 
             if !cx.builder.is_unreachable() {
                 if trait_method.return_type.is_some() {
-                    if let Some((val, _)) = result {
+                    let ret_tty = trait_method
+                        .return_type
+                        .as_ref()
+                        .map(|ret| turbo_ty_from_type_expr(&ret.node, &enum_variants))
+                        .unwrap_or(TurboTy::Unit);
+                    if ret_tty == TurboTy::Unit {
+                        release_mutable_param_vars(&mut cx);
+                        cx.builder.ins().return_(&[]);
+                    } else if let Some((val, _)) = result {
                         release_mutable_param_vars(&mut cx);
                         cx.builder.ins().return_(&[val]);
                     } else {
@@ -2377,9 +2417,14 @@ pub(crate) fn compile_module<M: Module>(
         // signature declares I64 — malformed IR the Cranelift verifier rejects
         // (and which release builds, with the verifier off, would JIT unverified).
         let closure_ret_cl_ty: Option<types::Type> = if let Some(ret_ty) = closure.return_type {
-            let t = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-            cl_ctx.func.signature.returns.push(AbiParam::new(t));
-            Some(t)
+            let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+            if turbo_ty == TurboTy::Unit {
+                None
+            } else {
+                let t = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                cl_ctx.func.signature.returns.push(AbiParam::new(t));
+                Some(t)
+            }
         } else {
             // For closures with inferred params or expression bodies, infer the
             // expression result when it is obvious from annotated params/literals.
@@ -2457,7 +2502,7 @@ pub(crate) fn compile_module<M: Module>(
             let env_ptr_val = cx.builder.block_params(entry)[0];
 
             // Load captured variables from the environment struct
-            let capture_info = cx.closure_captures.get(&closure.span_start).cloned();
+            let capture_info = cx.closure_captures.get(&closure.node_id).cloned();
             if let Some(ref info) = capture_info {
                 for (cap_idx, (cap_name, cap_tty)) in info.captures.iter().enumerate() {
                     let cl_ty = turbo_ty_to_cl_type(cap_tty, ptr_type);
@@ -2711,18 +2756,24 @@ pub(crate) fn compile_module<M: Module>(
                     &[],
                 )?));
         }
-        let has_return = f.return_type.is_some();
+        let has_return = f
+            .return_type
+            .as_ref()
+            .map(|ret_ty| turbo_ty_from_type_expr(&ret_ty.node, &enum_variants) != TurboTy::Unit)
+            .unwrap_or(false);
         if let Some(ret_ty) = &f.return_type {
-            cl_ctx
-                .func
-                .signature
-                .returns
-                .push(AbiParam::new(resolve_cl_type(
-                    &ret_ty.node,
-                    ptr_type,
-                    &enum_variants,
-                    &[],
-                )?));
+            if has_return {
+                cl_ctx
+                    .func
+                    .signature
+                    .returns
+                    .push(AbiParam::new(resolve_cl_type(
+                        &ret_ty.node,
+                        ptr_type,
+                        &enum_variants,
+                        &[],
+                    )?));
+            }
         }
 
         let mut fn_ctx = FunctionBuilderContext::new();

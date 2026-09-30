@@ -73,6 +73,8 @@ pub fn aot_compile(
     target: Option<&str>,
     link_libs: &[String],
 ) -> Result<(), CodegenError> {
+    let mut ast_with_ids = ast_module.clone();
+    turbo_ast::assign_closure_ids(&mut ast_with_ids);
     let mut flag_builder = settings::builder();
     flag_builder.set("use_colocated_libcalls", "false").unwrap();
     // PIC is required for AOT linking on macOS/Linux. On Windows, executables
@@ -132,7 +134,7 @@ pub fn aot_compile(
     })?;
 
     let mut module = ObjectModule::new(obj_builder);
-    compile_module(&mut module, ast_module, ptr_type, Linkage::Export, true)?;
+    compile_module(&mut module, &ast_with_ids, ptr_type, Linkage::Export, true)?;
 
     let product = module.finish();
     let obj_bytes = product.emit().map_err(|e| CodegenError {
@@ -543,6 +545,8 @@ pub fn wasm_compile(
     output_path: &Path,
     use_wasi: bool,
 ) -> Result<(), CodegenError> {
+    let mut ast_with_ids = ast_module.clone();
+    turbo_ast::assign_closure_ids(&mut ast_with_ids);
     // Discover external tools
     let wasm_ld = find_wasm_ld()?;
     let wasm_clang = find_wasm_clang()?;
@@ -551,7 +555,7 @@ pub fn wasm_compile(
     // Generate C source from the AST. Returns Err if the program uses a
     // construct the WASM backend does not support (fail loud instead of
     // silently emitting a literal 0).
-    let c_source = wasm_codegen::generate_c(ast_module)?;
+    let c_source = wasm_codegen::generate_c(&ast_with_ids)?;
 
     // Write C source, runtime, and stub to temp dir
     let preserve_tmp = std::env::var("TURBO_DEBUG").is_ok();

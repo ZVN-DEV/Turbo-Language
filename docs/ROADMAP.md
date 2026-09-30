@@ -33,6 +33,10 @@ package has not been published yet, treat the same scope as release-candidate
 documentation rather than a published availability claim. Platform support still
 follows [COMPATIBILITY.md](COMPATIBILITY.md).
 
+The experimental 2027 TypeScript-familiar surface is source-checkout work, not a
+published release guarantee. Do not assume Homebrew, signed binaries, Docker
+images, or other release artifacts include it until a release entry says so.
+
 - Native JIT and AOT compilation through Cranelift.
 - Static type checking with structs, enums, pattern matching, generics, traits,
   optionals, results, closures, and first-class function values.
@@ -59,24 +63,43 @@ blanket "Rust speed" claim.
 These are the near-term release-closeout and correctness lanes already supported
 by committed evidence or active work:
 
-1. **Truthful release posture.** Public claims must match committed evidence.
+1. **Unreleased 2027 edition transition.** Current source now implements the
+   scoped TypeScript-familiar surface behind `edition = "2027"` or
+   `--edition 2027`, and `turbolang init` scaffolds new projects with that
+   edition. The source implementation is covered by the edition contract
+   fixture suite for the first 25 syntax/semantics examples: `function`,
+   `const`/`let`, `: type` annotations, `string`/`boolean`/`number`, `T[]`,
+   explicit `return`, arrow callbacks, parenthesized control flow, template
+   strings, `for...of`, classic `for`, records, named imports/exports,
+   nullables, native integer escape hatches, and COW mutation differences.
+   Remaining work is release hardening and broadening evidence, not proving that
+   these scoped forms exist. It is not a promise that every G1-G8 language layer
+   has resumed or shipped.
+2. **Edition compatibility and migration hardening.** Unversioned standalone
+   source remains legacy 2026. Migration is dry-run by default and must preserve
+   legacy integer division, once-evaluated ranges, and legacy COW statement
+   behavior, while refusing ambiguous cases such as value-position `push`.
+   Success means parser, formatter, sema, JIT, AOT, LSP, migration, fixtures,
+   and docs continue to move together.
+
+3. **Truthful release posture.** Public claims must match committed evidence.
    Success means the README, roadmap, performance page, safety docs, changelog,
    package copy, and website say the same thing.
-2. **Performance evaluator hardening.** The evaluator must keep raw commands,
+4. **Performance evaluator hardening.** The evaluator must keep raw commands,
    hardware/toolchain/source provenance, randomized paired samples, output
    equality, confidence intervals, and qualification status. Success means a
    benchmark can fail without being hidden.
-3. **JSON workload parity API closure.** The current balanced JSON fixture is
+5. **JSON workload parity API closure.** The current balanced JSON fixture is
    useful diagnostic evidence, but the Rust comparison is explicitly not yet
    algorithmically equivalent because Turbo lacks the same parse-once and
    counter-entry path. Success means the comparison remains labeled diagnostic
    until equivalent APIs exist, then graduates only through the normal evaluator
    qualification rules.
-4. **Managed memory correctness.** ARC/COW release paths must continue expanding
+6. **Managed memory correctness.** ARC/COW release paths must continue expanding
    across structs, enums, results, optionals, recursive values, closures, and
    containers. Success means sanitizer runs, profile counters, and native parity
    all agree.
-5. **Benchmarked workload coverage.** Current evidence now reaches beyond fib
+7. **Benchmarked workload coverage.** Current evidence now reaches beyond fib
    and word count, but the full catalog is not qualified. JSON parse/transform,
    string/token processing, hashmap churn, buffer scan, packed particles, and
    tree traversal all need reproducible fixtures, fair comparators, enough sample
@@ -87,17 +110,31 @@ by committed evidence or active work:
 These are the product and language layers that turn Turbo from promising into
 credible for larger markets.
 
-### Predictable JavaScript-familiar semantics
+### Predictable TypeScript-familiar semantics
 
-Turbo should keep the JS/TS on-ramp while removing semantic surprises. Planned
-work includes editions/migrations, record updates, contextual arrows, clearer
-mutation rules, and compatibility tests for old examples.
+Turbo should keep the TypeScript on-ramp while removing semantic surprises. The
+first scoped source implementation exists; planned work here is to harden the
+edition boundary for release, expand compatibility and migration coverage, keep
+formatter/parser/sema/JIT/AOT/LSP behavior aligned, and document the remaining
+semantic differences clearly.
+
+Non-goals for this layer:
+
+- no JavaScript global environment such as `console`;
+- no `any`;
+- no truthy/falsy conditions;
+- no npm compatibility layer;
+- no claim that `const` deeply freezes values.
 
 Acceptance:
 
 - Existing examples keep their behavior or fail with migration diagnostics.
-- New syntax is introduced through an edition or explicit compatibility boundary.
+- New syntax remains behind an edition or explicit compatibility boundary.
 - Formatter, parser, semantic analysis, JIT, AOT, and docs move together.
+- Imports and exports stay explicit and module-scoped in edition 2027.
+- Turbo COW alias isolation is documented as different from JavaScript shared
+  object mutation.
+- Native integer and floating-point precision differences stay explicit.
 
 ### Rust-class performance and memory control
 

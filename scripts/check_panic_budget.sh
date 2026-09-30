@@ -52,6 +52,7 @@ CRATE_NAMES=(
   turbo-sema
   turbo-codegen-cranelift
   turbo-formatter
+  turbo-frontend
   turbo-cli
   turbo-lsp
 )
@@ -61,7 +62,8 @@ CRATE_BUDGETS=(
   10   # turbo-parser   (all documented internal invariants — see backlog doc)
   34   # turbo-sema     (next cycle)
   271  # turbo-codegen-cranelift (next cycle — largest surface)
-  1    # turbo-formatter
+  0    # turbo-formatter
+  0    # turbo-frontend
   4    # turbo-cli
   0    # turbo-lsp
 )

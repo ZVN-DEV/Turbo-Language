@@ -1,0 +1,19 @@
+type User = {
+  name: string;
+  age: number;
+};
+
+function label(score: number): string {
+  if (score >= 60) {
+    return "pass";
+  } else {
+    return "retry";
+  }
+}
+
+function main(): void {
+  const user: User = { name: "Ava", age: 30 };
+  for (let i = 0; i < 2; i++) {
+    print(`${user.name}:${label(i)}`);
+  }
+}

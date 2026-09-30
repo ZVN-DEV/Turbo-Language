@@ -1,0 +1,3 @@
+fn legacy_half(value: int) -> int {
+    value / 2
+}

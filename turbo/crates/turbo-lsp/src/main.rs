@@ -28,6 +28,7 @@
 use lsp_server::{Connection, ErrorCode, Message, Notification, Request, Response};
 use lsp_types::*;
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 
 /// JSON-RPC 2.0 standard error codes we surface to clients. Kept as local
 /// constants so handler sites read as "return `invalid_params(...)`" rather
@@ -276,7 +277,7 @@ fn handle_hover(
     let uri = &params.text_document_position_params.text_document.uri;
     let pos = params.text_document_position_params.position;
     let hover = match documents.get(uri) {
-        Some(text) => compute_hover(text, pos),
+        Some(text) => compute_hover_with_edition(text, pos, edition_for_uri(uri)),
         None => None,
     };
     serde_json::to_value(hover).map_err(serialize_error)
@@ -307,9 +308,13 @@ fn handle_completion(
         serde_json::from_value(params).map_err(|e| invalid_params("textDocument/completion", e))?;
     let uri = &params.text_document_position.text_document.uri;
     let pos = params.text_document_position.position;
-    let result = documents
-        .get(uri)
-        .map(|text| CompletionResponse::Array(compute_completion_items(text, pos)));
+    let result = documents.get(uri).map(|text| {
+        CompletionResponse::Array(compute_completion_items_with_edition(
+            text,
+            pos,
+            edition_for_uri(uri),
+        ))
+    });
     serde_json::to_value(result).map_err(serialize_error)
 }
 
@@ -339,7 +344,7 @@ fn handle_document_highlight(
     let pos = params.text_document_position_params.position;
     let highlights = documents
         .get(uri)
-        .map(|text| compute_document_highlights(text, pos));
+        .map(|text| compute_document_highlights(text, pos, edition_for_uri(uri)));
     serde_json::to_value(highlights).map_err(serialize_error)
 }
 
@@ -351,9 +356,12 @@ fn handle_document_symbol(
     let params: DocumentSymbolParams = serde_json::from_value(params)
         .map_err(|e| invalid_params("textDocument/documentSymbol", e))?;
     let uri = &params.text_document.uri;
-    let result = documents
-        .get(uri)
-        .map(|text| DocumentSymbolResponse::Nested(compute_document_symbols(text)));
+    let result = documents.get(uri).map(|text| {
+        DocumentSymbolResponse::Nested(compute_document_symbols_with_edition(
+            text,
+            edition_for_uri(uri),
+        ))
+    });
     serde_json::to_value(result).map_err(serialize_error)
 }
 
@@ -417,16 +425,17 @@ fn handle_formatting(
     let uri = &params.text_document.uri;
     let edits = documents
         .get(uri)
-        .and_then(|source| compute_formatting_edits(source));
+        .and_then(|source| compute_formatting_edits(source, uri));
     serde_json::to_value(edits).map_err(serialize_error)
 }
 
-fn compute_formatting_edits(source: &str) -> Option<Vec<TextEdit>> {
-    if has_syntax_errors(source) {
+fn compute_formatting_edits(source: &str, uri: &Uri) -> Option<Vec<TextEdit>> {
+    let edition = edition_for_uri(uri);
+    if has_syntax_errors(source, edition) {
         return None;
     }
 
-    let formatted = turbo_formatter::format_source(source);
+    let formatted = turbo_formatter::format_source_with_edition(source, edition);
     if formatted == source {
         return Some(Vec::new());
     }
@@ -437,13 +446,52 @@ fn compute_formatting_edits(source: &str) -> Option<Vec<TextEdit>> {
     }])
 }
 
-fn has_syntax_errors(source: &str) -> bool {
+fn has_syntax_errors(source: &str, edition: turbo_frontend::Edition) -> bool {
     let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     if !lex_errors.is_empty() {
         return true;
     }
-    let (_, parse_errors) = turbo_parser::parse(tokens);
+    let (_, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     !parse_errors.is_empty()
+}
+
+fn edition_for_uri(uri: &Uri) -> turbo_frontend::Edition {
+    uri_to_file_path(uri)
+        .and_then(|path| turbo_frontend::source_edition(&path, None).ok())
+        .unwrap_or_default()
+}
+
+fn uri_to_file_path(uri: &Uri) -> Option<PathBuf> {
+    let raw = uri.as_str();
+    let path = raw.strip_prefix("file://")?;
+    Some(PathBuf::from(percent_decode_uri_path(path)))
+}
+
+fn percent_decode_uri_path(path: &str) -> String {
+    let bytes = path.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut idx = 0;
+    while idx < bytes.len() {
+        if bytes[idx] == b'%' && idx + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex(bytes[idx + 1]), hex(bytes[idx + 2])) {
+                out.push((hi << 4) | lo);
+                idx += 3;
+                continue;
+            }
+        }
+        out.push(bytes[idx]);
+        idx += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn full_document_range(source: &str) -> Range {
@@ -476,48 +524,89 @@ fn handle_semantic_tokens(
 // ---------------------------------------------------------------------------
 
 fn publish_diagnostics(connection: &Connection, uri: &Uri, source: &str) {
-    let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     let mut diagnostics = Vec::new();
 
-    for span in &lex_errors {
-        let snippet = source.get(span.clone()).unwrap_or("?");
-        diagnostics.push(Diagnostic {
-            range: span_to_range(source, span),
-            severity: Some(DiagnosticSeverity::ERROR),
-            message: format!("unexpected character `{snippet}`"),
-            ..Default::default()
-        });
-    }
-
-    if lex_errors.is_empty() {
-        let (module, parse_errors) = turbo_parser::parse(tokens);
-        for err in &parse_errors {
+    if let Some(path) = uri_to_file_path(uri) {
+        match turbo_frontend::load_source_text(
+            &path,
+            source.to_string(),
+            turbo_frontend::SourceOptions {
+                edition_override: None,
+                resolve_imports: true,
+                library: false,
+            },
+        ) {
+            Ok(load) => {
+                for err in &load.sema.errors {
+                    diagnostics.push(Diagnostic {
+                        range: span_to_range(source, &err.span),
+                        severity: Some(DiagnosticSeverity::ERROR),
+                        code: Some(NumberOrString::String(err.code.as_str().to_string())),
+                        message: err.message.clone(),
+                        ..Default::default()
+                    });
+                }
+                for w in &load.sema.warnings {
+                    diagnostics.push(Diagnostic {
+                        range: span_to_range(source, &w.span),
+                        severity: Some(DiagnosticSeverity::WARNING),
+                        code: Some(NumberOrString::String(w.code.as_str().to_string())),
+                        message: w.message.clone(),
+                        ..Default::default()
+                    });
+                }
+            }
+            Err(turbo_frontend::FrontendError::Lex { spans }) => {
+                for span in &spans {
+                    let snippet = source.get(span.clone()).unwrap_or("?");
+                    diagnostics.push(Diagnostic {
+                        range: span_to_range(source, span),
+                        severity: Some(DiagnosticSeverity::ERROR),
+                        message: format!("unexpected character `{snippet}`"),
+                        ..Default::default()
+                    });
+                }
+            }
+            Err(turbo_frontend::FrontendError::Parse { errors }) => {
+                for err in &errors {
+                    diagnostics.push(Diagnostic {
+                        range: span_to_range(source, &err.span),
+                        severity: Some(DiagnosticSeverity::ERROR),
+                        code: Some(NumberOrString::String(err.code.as_str().to_string())),
+                        message: err.message.clone(),
+                        ..Default::default()
+                    });
+                }
+            }
+            Err(err) => {
+                diagnostics.push(Diagnostic {
+                    range: full_document_range(source),
+                    severity: Some(DiagnosticSeverity::ERROR),
+                    message: err.to_string(),
+                    ..Default::default()
+                });
+            }
+        }
+    } else {
+        let edition = turbo_frontend::Edition::Legacy2026;
+        let (tokens, lex_errors) = turbo_lexer::tokenize(source);
+        for span in &lex_errors {
+            let snippet = source.get(span.clone()).unwrap_or("?");
             diagnostics.push(Diagnostic {
-                range: span_to_range(source, &err.span),
+                range: span_to_range(source, span),
                 severity: Some(DiagnosticSeverity::ERROR),
-                code: Some(NumberOrString::String(err.code.as_str().to_string())),
-                message: err.message.clone(),
+                message: format!("unexpected character `{snippet}`"),
                 ..Default::default()
             });
         }
-
-        if parse_errors.is_empty() {
-            let sema_result = turbo_sema::check(&module);
-            for err in &sema_result.errors {
+        if lex_errors.is_empty() {
+            let (_, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
+            for err in &parse_errors {
                 diagnostics.push(Diagnostic {
                     range: span_to_range(source, &err.span),
                     severity: Some(DiagnosticSeverity::ERROR),
                     code: Some(NumberOrString::String(err.code.as_str().to_string())),
                     message: err.message.clone(),
-                    ..Default::default()
-                });
-            }
-            for w in &sema_result.warnings {
-                diagnostics.push(Diagnostic {
-                    range: span_to_range(source, &w.span),
-                    severity: Some(DiagnosticSeverity::WARNING),
-                    code: Some(NumberOrString::String(w.code.as_str().to_string())),
-                    message: w.message.clone(),
                     ..Default::default()
                 });
             }
@@ -550,7 +639,16 @@ fn publish_diagnostics(connection: &Connection, uri: &Uri, source: &str) {
 // Hover
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
 fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
+    compute_hover_with_edition(source, pos, turbo_frontend::Edition::Legacy2026)
+}
+
+fn compute_hover_with_edition(
+    source: &str,
+    pos: Position,
+    edition: turbo_frontend::Edition,
+) -> Option<Hover> {
     let offset = position_to_offset(source, pos)?;
     let (tokens, _) = turbo_lexer::tokenize(source);
 
@@ -562,9 +660,9 @@ fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
                     // local/param/pattern binding, show that binding (and its
                     // declared type when the source spelled one out). Otherwise
                     // fall back to top-level item info, then a bare identifier.
-                    if let Some(local) = local_hover(source, &tok.span) {
+                    if let Some(local) = local_hover(source, &tok.span, edition) {
                         local
-                    } else if let Some(info) = identifier_info(source, name) {
+                    } else if let Some(info) = identifier_info_with_edition(source, name, edition) {
                         info
                     } else {
                         format!("identifier: `{name}`")
@@ -574,6 +672,9 @@ fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
                 turbo_lexer::Token::Float(f) => format!("float literal: `{f}`"),
                 turbo_lexer::Token::String(s) => format!("string literal: `\"{s}\"`"),
                 turbo_lexer::Token::Fn => "keyword: `fn` -- function definition".to_string(),
+                turbo_lexer::Token::Function => {
+                    "keyword: `function` -- function definition".to_string()
+                }
                 turbo_lexer::Token::Let => "keyword: `let` -- variable binding".to_string(),
                 turbo_lexer::Token::Mut => "keyword: `mut` -- mutable binding".to_string(),
                 turbo_lexer::Token::Const => "keyword: `const` -- constant binding".to_string(),
@@ -582,6 +683,7 @@ fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
                 turbo_lexer::Token::While => "keyword: `while` -- loop".to_string(),
                 turbo_lexer::Token::For => "keyword: `for` -- for-in loop".to_string(),
                 turbo_lexer::Token::In => "keyword: `in` -- iterator binding".to_string(),
+                turbo_lexer::Token::Of => "keyword: `of` -- iterator binding".to_string(),
                 turbo_lexer::Token::Return => "keyword: `return` -- early return".to_string(),
                 turbo_lexer::Token::Match => "keyword: `match` -- pattern matching".to_string(),
                 turbo_lexer::Token::Struct => "keyword: `struct` -- struct definition".to_string(),
@@ -591,6 +693,9 @@ fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
                 turbo_lexer::Token::Pub => "keyword: `pub` -- public visibility".to_string(),
                 turbo_lexer::Token::Import => "keyword: `import` -- import declaration".to_string(),
                 turbo_lexer::Token::From => "keyword: `from` -- import source".to_string(),
+                turbo_lexer::Token::Export => {
+                    "keyword: `export` -- exported declaration".to_string()
+                }
                 turbo_lexer::Token::Async => {
                     "keyword: `async` -- asynchronous function".to_string()
                 }
@@ -601,6 +706,7 @@ fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
                 turbo_lexer::Token::Defer => "keyword: `defer` -- deferred execution".to_string(),
                 turbo_lexer::Token::True => "boolean literal: `true`".to_string(),
                 turbo_lexer::Token::False => "boolean literal: `false`".to_string(),
+                turbo_lexer::Token::Null => "null literal: `null`".to_string(),
                 turbo_lexer::Token::None => "keyword: `none` -- absent optional value".to_string(),
                 turbo_lexer::Token::Some => "keyword: `some` -- present optional value".to_string(),
                 turbo_lexer::Token::Ok => "keyword: `ok` -- success result constructor".to_string(),
@@ -620,12 +726,16 @@ fn compute_hover(source: &str, pos: Position) -> Option<Hover> {
 
 /// Try to get richer info for an identifier by parsing the source and inspecting
 /// top-level definitions for a matching name.
-fn identifier_info(source: &str, name: &str) -> Option<String> {
+fn identifier_info_with_edition(
+    source: &str,
+    name: &str,
+    edition: turbo_frontend::Edition,
+) -> Option<String> {
     let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     if !lex_errors.is_empty() {
         return None;
     }
-    let (module, parse_errors) = turbo_parser::parse(tokens);
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     if !parse_errors.is_empty() {
         return None;
     }
@@ -636,18 +746,16 @@ fn identifier_info(source: &str, name: &str) -> Option<String> {
                 let params: Vec<String> = f
                     .params
                     .iter()
-                    .map(|p| format!("{}: {}", p.name, format_type(&p.ty.node)))
+                    .map(|p| {
+                        format!(
+                            "{}: {}",
+                            p.name,
+                            format_type_with_edition(&p.ty.node, edition)
+                        )
+                    })
                     .collect();
-                let ret = f
-                    .return_type
-                    .as_ref()
-                    .map(|t| format!(" -> {}", format_type(&t.node)))
-                    .unwrap_or_default();
-                let declaration_prefix = if f.is_async {
-                    "async fn ".to_string()
-                } else {
-                    "fn ".to_string()
-                };
+                let ret = function_return_suffix(f.return_type.as_ref(), edition);
+                let declaration_prefix = function_decl_prefix(f.is_async, edition);
                 return Some(format!(
                     "{}{}({}){ret}",
                     declaration_prefix,
@@ -659,7 +767,13 @@ fn identifier_info(source: &str, name: &str) -> Option<String> {
                 let fields: Vec<String> = s
                     .fields
                     .iter()
-                    .map(|fd| format!("    {}: {}", fd.name, format_type(&fd.ty.node)))
+                    .map(|fd| {
+                        format!(
+                            "    {}: {}",
+                            fd.name,
+                            format_type_with_edition(&fd.ty.node, edition)
+                        )
+                    })
                     .collect();
                 let type_params = if s.type_params.is_empty() {
                     String::new()
@@ -683,8 +797,11 @@ fn identifier_info(source: &str, name: &str) -> Option<String> {
                         if v.fields.is_empty() {
                             format!("    {}", v.name)
                         } else {
-                            let tys: Vec<String> =
-                                v.fields.iter().map(|f| format_type(&f.node)).collect();
+                            let tys: Vec<String> = v
+                                .fields
+                                .iter()
+                                .map(|f| format_type_with_edition(&f.node, edition))
+                                .collect();
                             format!("    {}({})", v.name, tys.join(", "))
                         }
                     })
@@ -715,16 +832,20 @@ fn identifier_info(source: &str, name: &str) -> Option<String> {
 /// binding kind, name, and declared type if the source annotated it. Returns
 /// `None` when the span is not a local occurrence so the caller falls back to
 /// top-level item info.
-fn local_hover(source: &str, span: &std::ops::Range<usize>) -> Option<String> {
+fn local_hover(
+    source: &str,
+    span: &std::ops::Range<usize>,
+    edition: turbo_frontend::Edition,
+) -> Option<String> {
     let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     if !lex_errors.is_empty() {
         return None;
     }
-    let (module, parse_errors) = turbo_parser::parse(tokens.clone());
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens.clone(), edition);
     if !parse_errors.is_empty() {
         return None;
     }
-    let resolution = resolve::resolve_module(&module, &tokens);
+    let resolution = resolve::resolve_module_with_edition(&module, &tokens, edition);
     let decl = resolution.local_at(span)?;
     let ty = decl
         .ty
@@ -734,38 +855,109 @@ fn local_hover(source: &str, span: &std::ops::Range<usize>) -> Option<String> {
     Some(format!("{}: `{}`{ty}", decl.kind.label(), decl.name))
 }
 
+fn function_decl_prefix(is_async: bool, edition: turbo_frontend::Edition) -> &'static str {
+    match (is_async, edition) {
+        (true, turbo_frontend::Edition::TypeScript2027) => "async function ",
+        (false, turbo_frontend::Edition::TypeScript2027) => "function ",
+        (true, turbo_frontend::Edition::Legacy2026) => "async fn ",
+        (false, turbo_frontend::Edition::Legacy2026) => "fn ",
+    }
+}
+
+fn function_return_suffix(
+    return_type: Option<&turbo_ast::Spanned<turbo_ast::TypeExpr>>,
+    edition: turbo_frontend::Edition,
+) -> String {
+    let Some(return_type) = return_type else {
+        return String::new();
+    };
+    let ty = format_type_with_edition(&return_type.node, edition);
+    match edition {
+        turbo_frontend::Edition::Legacy2026 => format!(" -> {ty}"),
+        turbo_frontend::Edition::TypeScript2027 => format!(": {ty}"),
+    }
+}
+
 /// Format a TypeExpr into a human-readable string.
+#[cfg(test)]
 fn format_type(ty: &turbo_ast::TypeExpr) -> String {
+    format_type_with_edition(ty, turbo_frontend::Edition::Legacy2026)
+}
+
+pub(crate) fn format_type_with_edition(
+    ty: &turbo_ast::TypeExpr,
+    edition: turbo_frontend::Edition,
+) -> String {
     match ty {
-        turbo_ast::TypeExpr::Named(n) => n.clone(),
-        turbo_ast::TypeExpr::Unit => "()".to_string(),
-        turbo_ast::TypeExpr::Array(inner) => format!("[{}]", format_type(&inner.node)),
+        turbo_ast::TypeExpr::Named(n) => format_named_type(n, edition),
+        turbo_ast::TypeExpr::Unit => match edition {
+            turbo_frontend::Edition::Legacy2026 => "()".to_string(),
+            turbo_frontend::Edition::TypeScript2027 => "void".to_string(),
+        },
+        turbo_ast::TypeExpr::Array(inner) => match edition {
+            turbo_frontend::Edition::Legacy2026 => {
+                format!("[{}]", format_type_with_edition(&inner.node, edition))
+            }
+            turbo_frontend::Edition::TypeScript2027 => {
+                format!("{}[]", format_type_with_edition(&inner.node, edition))
+            }
+        },
         turbo_ast::TypeExpr::FnType { params, ret } => {
-            let ps: Vec<String> = params.iter().map(|p| format_type(&p.node)).collect();
-            format!("fn({}) -> {}", ps.join(", "), format_type(&ret.node))
+            let ps: Vec<String> = params
+                .iter()
+                .map(|p| format_type_with_edition(&p.node, edition))
+                .collect();
+            match edition {
+                turbo_frontend::Edition::Legacy2026 => {
+                    format!(
+                        "fn({}) -> {}",
+                        ps.join(", "),
+                        format_type_with_edition(&ret.node, edition)
+                    )
+                }
+                turbo_frontend::Edition::TypeScript2027 => {
+                    format!(
+                        "({}) => {}",
+                        ps.join(", "),
+                        format_type_with_edition(&ret.node, edition)
+                    )
+                }
+            }
         }
         turbo_ast::TypeExpr::Result { ok_type, err_type } => {
             format!(
                 "{} ! {}",
-                format_type(&ok_type.node),
-                format_type(&err_type.node)
+                format_type_with_edition(&ok_type.node, edition),
+                format_type_with_edition(&err_type.node, edition)
             )
         }
         turbo_ast::TypeExpr::Optional(inner) => {
-            format!("{}?", format_type(&inner.node))
+            format!("{}?", format_type_with_edition(&inner.node, edition))
         }
         turbo_ast::TypeExpr::Future(inner) => {
-            format!("Future<{}>", format_type(&inner.node))
+            format!("Future<{}>", format_type_with_edition(&inner.node, edition))
         }
         turbo_ast::TypeExpr::HashMap(k, v) => {
             format!(
                 "HashMap<{}, {}>",
-                format_type(&k.node),
-                format_type(&v.node)
+                format_type_with_edition(&k.node, edition),
+                format_type_with_edition(&v.node, edition)
             )
         }
         turbo_ast::TypeExpr::Inferred => "_".to_string(),
     }
+}
+
+fn format_named_type(name: &str, edition: turbo_frontend::Edition) -> String {
+    if edition == turbo_frontend::Edition::TypeScript2027 {
+        match name {
+            "float" => return "number".to_string(),
+            "str" => return "string".to_string(),
+            "bool" => return "boolean".to_string(),
+            _ => {}
+        }
+    }
+    name.to_string()
 }
 
 // ---------------------------------------------------------------------------
@@ -790,14 +982,15 @@ fn compute_definition(source: &str, pos: Position, uri: &Uri) -> Option<Location
     })?;
 
     // Parse to find definitions
-    let (module, parse_errors) = turbo_parser::parse(tokens.clone());
+    let edition = edition_for_uri(uri);
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens.clone(), edition);
     if !parse_errors.is_empty() {
         return None;
     }
 
     // Scope-aware resolution first: a local/param/pattern binding jumps to its
     // exact declaration span rather than the first textual match.
-    let resolution = resolve::resolve_module(&module, &tokens);
+    let resolution = resolve::resolve_module_with_edition(&module, &tokens, edition);
     if let Some(decl) = resolution.local_at(&target_span) {
         return Some(Location {
             uri: uri.clone(),
@@ -835,7 +1028,82 @@ fn compute_definition(source: &str, pos: Position, uri: &Uri) -> Option<Location
         }
     }
 
+    imported_definition_location(&module, &target_name, uri, edition)
+}
+
+fn imported_definition_location(
+    module: &turbo_ast::Module,
+    target_name: &str,
+    uri: &Uri,
+    parent_edition: turbo_frontend::Edition,
+) -> Option<Location> {
+    let base_dir = uri_to_file_path(uri)?
+        .parent()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+
+    for item in &module.items {
+        let turbo_ast::Item::Import { names, path } = &item.node else {
+            continue;
+        };
+        if !names.iter().any(|name| name == target_name) {
+            continue;
+        }
+        if turbo_ast::stdlib_modules::is_stdlib_path(path) {
+            return None;
+        }
+
+        let imported_path = turbo_frontend::resolve_import_path(&base_dir, path);
+        let imported_source = std::fs::read_to_string(&imported_path).ok()?;
+        let imported_edition = imported_lsp_edition(&base_dir, &imported_path, parent_edition);
+        let (tokens, lex_errors) = turbo_lexer::tokenize(&imported_source);
+        if !lex_errors.is_empty() {
+            return None;
+        }
+        let (imported_module, parse_errors) =
+            turbo_parser::parse_with_edition(tokens, imported_edition);
+        if !parse_errors.is_empty() {
+            return None;
+        }
+        let imported_item = imported_module
+            .items
+            .iter()
+            .find(|item| item_name(&item.node) == Some(target_name))?;
+        let imported_uri = format!("file://{}", imported_path.to_string_lossy())
+            .parse::<Uri>()
+            .ok()?;
+        return Some(Location {
+            uri: imported_uri,
+            range: span_to_range(&imported_source, &imported_item.span),
+        });
+    }
+
     None
+}
+
+fn imported_lsp_edition(
+    base_dir: &std::path::Path,
+    imported_path: &std::path::Path,
+    parent_edition: turbo_frontend::Edition,
+) -> turbo_frontend::Edition {
+    let importing_root = turbo_frontend::find_project_root(base_dir);
+    match turbo_frontend::read_project_config_for_path(imported_path) {
+        Ok(Some(project)) if importing_root.as_ref() != Some(&project.root) => project.edition,
+        Ok(Some(_)) => parent_edition,
+        _ => parent_edition,
+    }
+}
+
+fn item_name(item: &turbo_ast::Item) -> Option<&str> {
+    match item {
+        turbo_ast::Item::Function(f) => Some(&f.name),
+        turbo_ast::Item::Struct(s) => Some(&s.name),
+        turbo_ast::Item::Enum(e) => Some(&e.name),
+        turbo_ast::Item::Trait(t) => Some(&t.name),
+        turbo_ast::Item::Const(c) => Some(&c.name),
+        turbo_ast::Item::Impl(imp) => Some(&imp.type_name),
+        turbo_ast::Item::Import { .. } | turbo_ast::Item::Extern(_) => None,
+    }
 }
 
 fn identifier_at_position(source: &str, pos: Position) -> Option<String> {
@@ -864,7 +1132,8 @@ fn compute_references(
         return Vec::new();
     };
 
-    let symbol = symbol_occurrences(source, &target_span, &target_name);
+    let symbol =
+        symbol_occurrences_with_edition(source, &target_span, &target_name, edition_for_uri(uri));
     symbol
         .occurrences
         .into_iter()
@@ -879,12 +1148,16 @@ fn compute_references(
 /// `textDocument/documentHighlight` — like references, but scoped to one file
 /// and tagged as read/write/text. We reuse the same binding-precise occurrence
 /// set so a highlighted `x` never bleeds into a shadowed/unrelated `x`.
-fn compute_document_highlights(source: &str, pos: Position) -> Vec<DocumentHighlight> {
+fn compute_document_highlights(
+    source: &str,
+    pos: Position,
+    edition: turbo_frontend::Edition,
+) -> Vec<DocumentHighlight> {
     let Some((target_span, target_name)) = ident_token_at(source, pos) else {
         return Vec::new();
     };
 
-    let symbol = symbol_occurrences(source, &target_span, &target_name);
+    let symbol = symbol_occurrences_with_edition(source, &target_span, &target_name, edition);
     symbol
         .occurrences
         .into_iter()
@@ -948,6 +1221,20 @@ pub(crate) fn symbol_occurrences(
     target_span: &std::ops::Range<usize>,
     target_name: &str,
 ) -> SymbolSpans {
+    symbol_occurrences_with_edition(
+        source,
+        target_span,
+        target_name,
+        turbo_frontend::Edition::Legacy2026,
+    )
+}
+
+pub(crate) fn symbol_occurrences_with_edition(
+    source: &str,
+    target_span: &std::ops::Range<usize>,
+    target_name: &str,
+    edition: turbo_frontend::Edition,
+) -> SymbolSpans {
     let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     if !lex_errors.is_empty() {
         return SymbolSpans {
@@ -956,9 +1243,9 @@ pub(crate) fn symbol_occurrences(
         };
     }
 
-    let (module, parse_errors) = turbo_parser::parse(tokens.clone());
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens.clone(), edition);
     if parse_errors.is_empty() {
-        let resolution = resolve::resolve_module(&module, &tokens);
+        let resolution = resolve::resolve_module_with_edition(&module, &tokens, edition);
 
         // Local binding: precise, scope-aware occurrence set.
         if let Some(decl) = resolution.local_at(target_span) {
@@ -1003,47 +1290,85 @@ pub(crate) fn symbol_occurrences(
     }
 }
 
+#[cfg(test)]
 fn compute_completion_items(source: &str, pos: Position) -> Vec<CompletionItem> {
+    compute_completion_items_with_edition(source, pos, turbo_frontend::Edition::Legacy2026)
+}
+
+fn compute_completion_items_with_edition(
+    source: &str,
+    pos: Position,
+    edition: turbo_frontend::Edition,
+) -> Vec<CompletionItem> {
     let mut seen = HashSet::new();
     let prefix = completion_prefix(source, pos).unwrap_or_default();
     let mut items = Vec::new();
 
-    let keywords = [
-        ("fn", CompletionItemKind::KEYWORD),
-        ("let", CompletionItemKind::KEYWORD),
-        ("mut", CompletionItemKind::KEYWORD),
-        ("const", CompletionItemKind::KEYWORD),
-        ("if", CompletionItemKind::KEYWORD),
-        ("else", CompletionItemKind::KEYWORD),
-        ("while", CompletionItemKind::KEYWORD),
-        ("for", CompletionItemKind::KEYWORD),
-        ("in", CompletionItemKind::KEYWORD),
-        ("return", CompletionItemKind::KEYWORD),
-        ("match", CompletionItemKind::KEYWORD),
-        ("struct", CompletionItemKind::KEYWORD),
-        ("type", CompletionItemKind::KEYWORD),
-        ("trait", CompletionItemKind::KEYWORD),
-        ("impl", CompletionItemKind::KEYWORD),
-        ("async", CompletionItemKind::KEYWORD),
-        ("await", CompletionItemKind::KEYWORD),
-        ("spawn", CompletionItemKind::KEYWORD),
-        ("defer", CompletionItemKind::KEYWORD),
-        ("import", CompletionItemKind::KEYWORD),
-        ("true", CompletionItemKind::VALUE),
-        ("false", CompletionItemKind::VALUE),
-        ("none", CompletionItemKind::VALUE),
-        ("some", CompletionItemKind::VALUE),
-        ("ok", CompletionItemKind::VALUE),
-        ("err", CompletionItemKind::VALUE),
-    ];
+    let keywords: &[(&str, CompletionItemKind)] = match edition {
+        turbo_frontend::Edition::Legacy2026 => &[
+            ("fn", CompletionItemKind::KEYWORD),
+            ("let", CompletionItemKind::KEYWORD),
+            ("mut", CompletionItemKind::KEYWORD),
+            ("const", CompletionItemKind::KEYWORD),
+            ("if", CompletionItemKind::KEYWORD),
+            ("else", CompletionItemKind::KEYWORD),
+            ("while", CompletionItemKind::KEYWORD),
+            ("for", CompletionItemKind::KEYWORD),
+            ("in", CompletionItemKind::KEYWORD),
+            ("return", CompletionItemKind::KEYWORD),
+            ("match", CompletionItemKind::KEYWORD),
+            ("struct", CompletionItemKind::KEYWORD),
+            ("type", CompletionItemKind::KEYWORD),
+            ("trait", CompletionItemKind::KEYWORD),
+            ("impl", CompletionItemKind::KEYWORD),
+            ("async", CompletionItemKind::KEYWORD),
+            ("await", CompletionItemKind::KEYWORD),
+            ("spawn", CompletionItemKind::KEYWORD),
+            ("defer", CompletionItemKind::KEYWORD),
+            ("import", CompletionItemKind::KEYWORD),
+            ("true", CompletionItemKind::VALUE),
+            ("false", CompletionItemKind::VALUE),
+            ("none", CompletionItemKind::VALUE),
+            ("some", CompletionItemKind::VALUE),
+            ("ok", CompletionItemKind::VALUE),
+            ("err", CompletionItemKind::VALUE),
+        ],
+        turbo_frontend::Edition::TypeScript2027 => &[
+            ("function", CompletionItemKind::KEYWORD),
+            ("let", CompletionItemKind::KEYWORD),
+            ("const", CompletionItemKind::KEYWORD),
+            ("if", CompletionItemKind::KEYWORD),
+            ("else", CompletionItemKind::KEYWORD),
+            ("while", CompletionItemKind::KEYWORD),
+            ("for", CompletionItemKind::KEYWORD),
+            ("of", CompletionItemKind::KEYWORD),
+            ("return", CompletionItemKind::KEYWORD),
+            ("export", CompletionItemKind::KEYWORD),
+            ("import", CompletionItemKind::KEYWORD),
+            ("from", CompletionItemKind::KEYWORD),
+            ("async", CompletionItemKind::KEYWORD),
+            ("await", CompletionItemKind::KEYWORD),
+            ("break", CompletionItemKind::KEYWORD),
+            ("continue", CompletionItemKind::KEYWORD),
+            ("struct", CompletionItemKind::KEYWORD),
+            ("type", CompletionItemKind::KEYWORD),
+            ("number", CompletionItemKind::TYPE_PARAMETER),
+            ("string", CompletionItemKind::TYPE_PARAMETER),
+            ("boolean", CompletionItemKind::TYPE_PARAMETER),
+            ("void", CompletionItemKind::TYPE_PARAMETER),
+            ("true", CompletionItemKind::VALUE),
+            ("false", CompletionItemKind::VALUE),
+            ("null", CompletionItemKind::VALUE),
+        ],
+    };
 
     for (label, kind) in keywords {
-        push_completion_item(&mut items, &mut seen, &prefix, label, kind, None);
+        push_completion_item(&mut items, &mut seen, &prefix, label, *kind, None);
     }
 
     let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     if lex_errors.is_empty() {
-        let (module, parse_errors) = turbo_parser::parse(tokens);
+        let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
         if parse_errors.is_empty() {
             for item in &module.items {
                 match &item.node {
@@ -1121,12 +1446,21 @@ fn completion_prefix(source: &str, pos: Position) -> Option<String> {
 }
 
 #[allow(deprecated)]
+#[cfg(test)]
 fn compute_document_symbols(source: &str) -> Vec<DocumentSymbol> {
+    compute_document_symbols_with_edition(source, turbo_frontend::Edition::Legacy2026)
+}
+
+#[allow(deprecated)]
+fn compute_document_symbols_with_edition(
+    source: &str,
+    edition: turbo_frontend::Edition,
+) -> Vec<DocumentSymbol> {
     let (tokens, lex_errors) = turbo_lexer::tokenize(source);
     if !lex_errors.is_empty() {
         return Vec::new();
     }
-    let (module, parse_errors) = turbo_parser::parse(tokens);
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     if !parse_errors.is_empty() {
         return Vec::new();
     }
@@ -1136,11 +1470,7 @@ fn compute_document_symbols(source: &str) -> Vec<DocumentSymbol> {
         match &item.node {
             turbo_ast::Item::Function(f) => out.push(DocumentSymbol {
                 name: f.name.clone(),
-                detail: Some(if f.is_async {
-                    "async fn".to_string()
-                } else {
-                    "fn".to_string()
-                }),
+                detail: Some(function_decl_prefix(f.is_async, edition).trim().to_string()),
                 kind: SymbolKind::FUNCTION,
                 tags: None,
                 deprecated: None,
@@ -1154,7 +1484,7 @@ fn compute_document_symbols(source: &str) -> Vec<DocumentSymbol> {
                     .iter()
                     .map(|field| DocumentSymbol {
                         name: field.name.clone(),
-                        detail: Some(format_type(&field.ty.node)),
+                        detail: Some(format_type_with_edition(&field.ty.node, edition)),
                         kind: SymbolKind::FIELD,
                         tags: None,
                         deprecated: None,
@@ -1415,6 +1745,40 @@ mod tests {
     }
 
     #[test]
+    fn edition2027_hover_uses_typescript_function_surface() {
+        let src = "function add(a: number, b: number): number {\n  return a + b;\n}\n";
+        let hover = compute_hover_with_edition(
+            src,
+            pos_of_nth(src, "add", 0),
+            turbo_frontend::Edition::TypeScript2027,
+        )
+        .expect("hover present");
+        let content = match hover.contents {
+            HoverContents::Scalar(MarkedString::String(s)) => s,
+            _ => panic!("unexpected hover contents"),
+        };
+        assert_eq!(content, "function add(a: number, b: number): number");
+        assert!(!content.contains("fn "), "got: {content}");
+        assert!(!content.contains("->"), "got: {content}");
+    }
+
+    #[test]
+    fn edition2027_local_hover_uses_typescript_type_names() {
+        let src = "function log(count: number): void {\n  print(count);\n}\n";
+        let hover = compute_hover_with_edition(
+            src,
+            pos_of_nth(src, "count", 1),
+            turbo_frontend::Edition::TypeScript2027,
+        )
+        .expect("hover present");
+        let content = match hover.contents {
+            HoverContents::Scalar(MarkedString::String(s)) => s,
+            _ => panic!("unexpected hover contents"),
+        };
+        assert_eq!(content, "parameter: `count`: number");
+    }
+
+    #[test]
     fn test_compute_hover_integer() {
         let src = "let x = 42";
         // "42" starts at character 8
@@ -1482,6 +1846,42 @@ mod tests {
         assert!(loc.is_some(), "should find definition of Point");
         let loc = loc.unwrap();
         assert_eq!(loc.range.start.line, 0);
+    }
+
+    #[test]
+    fn definition_on_imported_symbol_resolves_to_imported_file() {
+        let root =
+            std::env::temp_dir().join(format!("turbo-lsp-import-def-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("turbo.toml"),
+            "[package]\nname = \"lsp-import-def\"\nedition = \"2027\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("math.tb"),
+            "export function add(a: number, b: number): number {\n  return a + b;\n}\n",
+        )
+        .unwrap();
+        let src = "import { add } from \"./math.tb\";\n\nfunction main(): void {\n  print(add(1, 2));\n}\n";
+        let main_path = root.join("main.tb");
+        std::fs::write(&main_path, src).unwrap();
+
+        let uri = format!("file://{}", main_path.to_string_lossy())
+            .parse::<Uri>()
+            .unwrap();
+        let loc = compute_definition(src, pos_of_nth(src, "add", 1), &uri)
+            .expect("imported definition resolves");
+
+        assert!(
+            loc.uri.as_str().ends_with("/math.tb"),
+            "expected imported URI, got {}",
+            loc.uri.as_str()
+        );
+        assert_eq!(loc.range.start.line, 0);
+
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -1625,7 +2025,7 @@ mod tests {
     fn document_highlights_mark_declaration_as_write() {
         let src = "fn main() {\n    let x = 1\n    print(x)\n}";
         let pos = pos_of_nth(src, "x", 1); // the use
-        let highlights = compute_document_highlights(src, pos);
+        let highlights = compute_document_highlights(src, pos, turbo_frontend::Edition::Legacy2026);
         assert_eq!(highlights.len(), 2);
         let decl_offset = src.match_indices("x").next().unwrap().0;
         let decl = highlights
@@ -1678,12 +2078,58 @@ mod tests {
     }
 
     #[test]
+    fn edition2027_completion_prefers_function_keyword() {
+        let src = "fu";
+        let items = compute_completion_items_with_edition(
+            src,
+            Position {
+                line: 0,
+                character: 2,
+            },
+            turbo_frontend::Edition::TypeScript2027,
+        );
+        assert!(items.iter().any(|item| item.label == "function"));
+        assert!(!items.iter().any(|item| item.label == "fn"));
+    }
+
+    #[test]
+    fn edition2027_completion_includes_friendly_type_keywords() {
+        let src = "bo";
+        let items = compute_completion_items_with_edition(
+            src,
+            Position {
+                line: 0,
+                character: 2,
+            },
+            turbo_frontend::Edition::TypeScript2027,
+        );
+        assert!(items.iter().any(|item| item.label == "boolean"));
+    }
+
+    #[test]
     fn test_compute_document_symbols() {
         let src = "struct Point { x: i32, y: i32 }\nfn main() {}";
         let symbols = compute_document_symbols(src);
         assert_eq!(symbols.len(), 2);
         assert_eq!(symbols[0].name, "Point");
         assert_eq!(symbols[1].name, "main");
+    }
+
+    #[test]
+    fn edition2027_document_symbols_use_typescript_details() {
+        let src = "struct Point { x: number, y: string }\nfunction main(): void {}";
+        let symbols =
+            compute_document_symbols_with_edition(src, turbo_frontend::Edition::TypeScript2027);
+        assert_eq!(symbols.len(), 2);
+        assert_eq!(
+            symbols[0].children.as_ref().unwrap()[0].detail.as_deref(),
+            Some("number")
+        );
+        assert_eq!(
+            symbols[0].children.as_ref().unwrap()[1].detail.as_deref(),
+            Some("string")
+        );
+        assert_eq!(symbols[1].detail.as_deref(), Some("function"));
     }
 
     #[test]
@@ -1709,6 +2155,25 @@ mod tests {
         assert_eq!(
             format_type(&turbo_ast::TypeExpr::Array(Box::new(inner))),
             "[i32]"
+        );
+    }
+
+    #[test]
+    fn edition2027_format_type_uses_friendly_aliases_and_array_suffix() {
+        let inner = turbo_ast::Spanned::new(turbo_ast::TypeExpr::Named("float".to_string()), 0..5);
+        assert_eq!(
+            format_type_with_edition(
+                &turbo_ast::TypeExpr::Array(Box::new(inner)),
+                turbo_frontend::Edition::TypeScript2027,
+            ),
+            "number[]"
+        );
+        assert_eq!(
+            format_type_with_edition(
+                &turbo_ast::TypeExpr::Named("bool".to_string()),
+                turbo_frontend::Edition::TypeScript2027,
+            ),
+            "boolean"
         );
     }
 

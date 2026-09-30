@@ -1,0 +1,6 @@
+function main(): void {
+  let value: u32 = 3 as u32;
+  while (value) {
+    value -= 1 as u32;
+  }
+}

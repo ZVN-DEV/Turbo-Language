@@ -1243,6 +1243,10 @@ double rt_sqrt(double x) {
     return sqrt(x);
 }
 
+double rt_fmod(double lhs, double rhs) {
+    return fmod(lhs, rhs);
+}
+
 /* ── Math builtins ───────────────────────────────────────────────── */
 
 long long rt_floor(double x) { return (long long)floor(x); }

@@ -1,0 +1,5 @@
+function main(): void {
+  let count = 0;
+  count += 1;
+  print(count);
+}

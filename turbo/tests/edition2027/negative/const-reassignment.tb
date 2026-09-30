@@ -1,0 +1,4 @@
+function main(): void {
+  const count = 0;
+  count = 1;
+}

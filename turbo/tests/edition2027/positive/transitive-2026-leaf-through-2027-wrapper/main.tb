@@ -1,0 +1,5 @@
+import { wrapper_value } from "./wrapper2027/wrapper.tb";
+
+function main(): void {
+  print(wrapper_value());
+}

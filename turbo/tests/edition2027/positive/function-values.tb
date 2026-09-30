@@ -1,0 +1,7 @@
+function apply(f: (value: number) => number, value: number): number {
+  return f(value);
+}
+
+function main(): void {
+  print(apply((x: number) => x * 2, 3));
+}

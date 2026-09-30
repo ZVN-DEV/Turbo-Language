@@ -1,0 +1,6 @@
+import { call_private_helper, local_shadow_value } from "./library.tb";
+
+function main(): void {
+  print(local_shadow_value());
+  print(call_private_helper());
+}

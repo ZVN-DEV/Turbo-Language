@@ -1,0 +1,13 @@
+struct Nominal {
+  value: number;
+}
+
+type Record = {
+  value: number;
+};
+
+function main(): void {
+  const nominal: Nominal = Nominal { value: 1 };
+  const record: Record = nominal;
+  print(record.value);
+}

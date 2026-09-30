@@ -23,13 +23,9 @@ collector; performance claims are measured and scoped, not assumed.
 
 ## Quick Start
 
-### Installation
+### Install the current source build
 
 ```bash
-# Homebrew (recommended)
-brew tap ZVN-DEV/turbo && brew install turbo-lang
-
-# Or build from source
 git clone https://github.com/ZVN-DEV/Turbo-Language.git
 cd Turbo-Language/turbo
 cargo build --release -p turbo-cli -p turbo-lsp
@@ -40,22 +36,35 @@ turbolang --version
 command -v turbo-lsp
 ```
 
+The TypeScript-familiar 2027 edition described below is **unreleased and
+experimental**. Use the source build from this checkout to try it. Published
+release artifacts, package managers, and signed installers may still expose only
+the stable 2026 surface until a release note says otherwise.
+
 > **Prerequisite:** `turbolang build` (AOT) links the C runtime, so it needs a C compiler (`cc`) on your `PATH` — Xcode Command Line Tools on macOS, `gcc`/`clang` on Linux. `turbolang run` (JIT) has no such requirement.
 
 ### Hello, World
 
+New projects created by `turbolang init` now opt into the experimental 2027
+edition in `turbo.toml`.
+
 ```turbo
-fn main() {
-    let name = "Turbo"
-    print("Hello, {name}!")
+function main(): void {
+  const name: string = "Turbo";
+  print(`Hello, ${name}!`);
 }
 ```
 
 ```bash
-turbolang run hello.tb        # JIT — compile and run in one step
-turbolang build hello.tb      # AOT — produce a native binary
+turbolang --edition 2027 run hello.tb        # JIT — compile and run in one step
+turbolang --edition 2027 build hello.tb      # AOT — produce a native binary
 ./hello
 ```
+
+Standalone files still default to the legacy 2026 edition unless you pass
+`--edition 2027` or place them in a project whose `turbo.toml` says
+`edition = "2027"`. Legacy 2026 code continues to use `fn`, `let mut`, `str`,
+`bool`, `[T]`, and expression-tail returns.
 
 ### Known Limitations
 
@@ -72,32 +81,37 @@ Turbo compiles code to native binaries or runs it via JIT -- both execute with f
 ### A Taste of Turbo
 
 ```turbo
-struct Counter { value: i64 }
+type User = {
+  name: string;
+  scores: number[];
+};
 
-impl Counter {
-    fn get(self) -> i64 { self.value }
+function label(score: number): string {
+  if (score >= 60) {
+    return "pass";
+  }
+  return "retry";
 }
 
-fn fib(n: i64) -> i64 {
-    if n <= 1 { n }
-    else { fib(n - 1) + fib(n - 2) }
-}
+function main(): void {
+  const user: User = { name: "Ava", scores: [72, 91, 58] };
 
-async fn delayed_value(ms: i64, val: i64) -> i64 {
-    await sleep(ms)
-    val
-}
+  for (const score of user.scores) {
+    print(`${user.name}: ${score} -> ${label(score)}`);
+  }
 
-async fn main() {
-    let c = Counter { value: 42 }
-    print("counter: {c.get()}")
-    print("fib(10): {fib(10)}")
-
-    let a = spawn delayed_value(10, 100)
-    let b = spawn delayed_value(10, 200)
-    print("async sum: {await a + await b}")
+  for (let i = 0; i < user.scores.length; i++) {
+    print(user.scores[i]);
+  }
 }
 ```
+
+Edition 2027 deliberately feels familiar if you know TypeScript, but it is not
+JavaScript in disguise. There is no `console` global, no `any`, no npm
+compatibility layer, and no truthy/falsy control flow: conditions must be
+`boolean`. `const` means the binding cannot be rebound; it does not freeze the
+value. Turbo arrays still keep Turbo's copy-on-write alias isolation, so alias
+behavior can differ from JavaScript objects and arrays.
 
 ## What Turbo is for
 
@@ -155,6 +169,55 @@ Current caveats:
   current Turbo program.
 
 ## Features
+
+Unless a section says "edition 2027", the reference snippets below use the
+stable 2026 surface. The experimental 2027 surface is described in
+[Getting Started](docs/GETTING-STARTED.md) and can be selected with
+`edition = "2027"` in `turbo.toml` or `--edition 2027` on the CLI.
+
+### Experimental 2027 Surface
+
+Edition 2027 is the in-progress TypeScript-familiar source layer:
+
+`math.tb`:
+
+```turbo
+export function add(a: number, b: number): number {
+  return a + b;
+}
+```
+
+`main.tb`:
+
+```turbo
+import { add } from "./math.tb";
+
+type User = {
+  name: string;
+  active: boolean;
+};
+
+function greet(user: User): string {
+  return `Hello, ${user.name}!`;
+}
+
+function main(): void {
+  const user: User = { name: "Ava", active: true };
+  let displayed: number = 0;
+
+  if (user.active) {
+    print(greet(user));
+    displayed += add(1, 1);
+  }
+
+  print(displayed);
+}
+```
+
+This surface is checked by edition fixtures in the source tree, but it remains
+unreleased and experimental. Advanced memory-control features such as borrowed
+views, regions, and no-allocation kernels are roadmap items, not current 2027
+syntax.
 
 ### Native Compilation
 
@@ -416,6 +479,8 @@ See [`examples/speed-server/main.tb`](examples/speed-server/main.tb)
 | `turbolang test <file.tb>` | Run `@test` functions |
 | `turbolang bench <file.tb>` | Benchmark with timing |
 | `turbolang check <file.tb>` | Type-check without compiling |
+| `turbolang --edition 2027 <command> <file.tb>` | Select the experimental 2027 source edition for standalone files |
+| `turbolang migrate --to 2027 <file.tb>` | Dry-run a legacy 2026 to 2027 source migration |
 | `turbolang search <query>` | Search the package registry ([turbolang.dev/packages](https://turbolang.dev/packages)) |
 | `turbolang install` | Install `path` and `github` dependencies from `turbo.toml` |
 | `turbolang update` | Update pinned GitHub dependencies and refresh `turbo.lock` |
@@ -520,7 +585,7 @@ The test suite spans Rust unit tests, integration fixtures, and parity coverage;
 |------|----------------|
 | **VS Code Extension** | `zvndev.turbo-lang` -- syntax highlighting, 25 snippets, LSP client (diagnostics, hover, go-to-definition, completions) |
 | **Tree-sitter Grammar** | [ZVN-DEV/tree-sitter-turbo](https://github.com/ZVN-DEV/tree-sitter-turbo) |
-| **Homebrew** | `brew tap ZVN-DEV/turbo && brew install turbo-lang` |
+| **Homebrew** | `brew tap ZVN-DEV/turbo && brew install turbo-lang` (published stable releases; not proof that experimental 2027 is included) |
 | **Docker** | [`distribution/Dockerfile`](distribution/Dockerfile) |
 | **LSP Server** | `turbo-lsp` -- diagnostics, hover, completions, references, document symbols, go-to-definition. `turbolang lsp` remains available for older editor integrations. |
 | **Install Script** | `curl -fsSL https://raw.githubusercontent.com/ZVN-DEV/Turbo-Language/master/distribution/install.sh \| bash` |

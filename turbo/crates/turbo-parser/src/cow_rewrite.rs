@@ -187,10 +187,27 @@ fn rewrite_expr(expr: &mut Expr, value_ctx: bool, fn_value_ctx: bool) {
         }
         Expr::ForIn {
             var_name: _,
+            mutable: _,
+            value_mutable: _,
             iterable,
             body,
         } => {
             rewrite_expr(&mut iterable.node, true, fn_value_ctx);
+            rewrite_expr(&mut body.node, false, fn_value_ctx);
+        }
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            if let Some(init) = init {
+                rewrite_stmt(&mut init.node, fn_value_ctx);
+            }
+            rewrite_expr(&mut condition.node, true, fn_value_ctx);
+            if let Some(step) = step {
+                rewrite_expr(&mut step.node, false, fn_value_ctx);
+            }
             rewrite_expr(&mut body.node, false, fn_value_ctx);
         }
         Expr::Call { callee, args } => {
@@ -294,6 +311,9 @@ fn rewrite_expr(expr: &mut Expr, value_ctx: bool, fn_value_ctx: bool) {
                 rewrite_expr(&mut v.node, true, fn_value_ctx);
             }
         }
+        Expr::ArrayPush { value, .. } => {
+            rewrite_expr(&mut value.node, true, fn_value_ctx);
+        }
         // Leaf nodes — no sub-expressions to walk.
         Expr::IntLit(_)
         | Expr::FloatLit(_)
@@ -302,6 +322,7 @@ fn rewrite_expr(expr: &mut Expr, value_ctx: bool, fn_value_ctx: bool) {
         | Expr::Unit
         | Expr::Ident(_)
         | Expr::EnumVariant { .. }
+        | Expr::Update { .. }
         | Expr::NoneExpr
         | Expr::Break
         | Expr::Continue => {}

@@ -24,6 +24,9 @@ use crate::{Checker, SemaWarning, Ty};
 pub(crate) struct VarInfo {
     pub(crate) ty: Ty,
     pub(crate) mutable: bool,
+    /// Whether the binding's referent may be logically mutated (edition 2027
+    /// separates `const` rebinding from value mutation).
+    pub(crate) value_mutable: bool,
     /// Span of the let binding (for unused variable warnings)
     pub(crate) span: Span,
     /// Whether this variable was introduced by a `let` statement (as opposed to
@@ -47,9 +50,11 @@ impl Checker {
             vars: HashMap::new(),
             used_vars: HashSet::new(),
         });
+        self.array_lengths.push(HashMap::new());
     }
 
     pub(crate) fn pop_scope(&mut self) {
+        self.array_lengths.pop();
         if let Some(popped) = self.scopes.pop() {
             // Emit unused variable warnings for let bindings in this scope
             for (name, info) in &popped.vars {
@@ -110,5 +115,47 @@ impl Checker {
             }
         }
         found
+    }
+
+    pub(crate) fn set_array_len(&mut self, name: &str, len: Option<usize>) {
+        let target_index = self
+            .scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, scope)| scope.vars.contains_key(name))
+            .map(|(idx, _)| idx)
+            .or_else(|| self.array_lengths.len().checked_sub(1));
+
+        if let Some(idx) = target_index {
+            if let Some(scope) = self.array_lengths.get_mut(idx) {
+                match len {
+                    Some(len) => {
+                        scope.insert(name.to_string(), len);
+                    }
+                    None => {
+                        scope.remove(name);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn increment_array_len(&mut self, name: &str) {
+        for scope in self.array_lengths.iter_mut().rev() {
+            if let Some(len) = scope.get_mut(name) {
+                *len += 1;
+                return;
+            }
+        }
+    }
+
+    pub(crate) fn lookup_array_len(&self, name: &str) -> Option<usize> {
+        for scope in self.array_lengths.iter().rev() {
+            if let Some(len) = scope.get(name) {
+                return Some(*len);
+            }
+        }
+        None
     }
 }

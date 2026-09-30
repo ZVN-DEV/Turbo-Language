@@ -1,0 +1,10 @@
+fn range_limit() -> int {
+    print("upper")
+    3
+}
+
+fn main() {
+    for i in 0..range_limit() {
+        print(i)
+    }
+}

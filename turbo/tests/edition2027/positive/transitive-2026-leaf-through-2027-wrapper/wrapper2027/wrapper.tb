@@ -1,0 +1,5 @@
+import { leaf_value } from "../leaf2026/leaf.tb";
+
+export function wrapper_value(): i64 {
+  return leaf_value();
+}

@@ -1,0 +1,6 @@
+function main(): void {
+  const value = 7 / 2;
+  const whole = 1;
+  print(value);
+  print(whole);
+}
