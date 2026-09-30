@@ -1,0 +1,112 @@
+// AS3 unsigned JIT/AOT parity: high-bit u64 and u32 values must use unsigned
+// div/rem/comparison after flowing through calls, aggregates, Optional/Result,
+// and function values.
+struct Word {
+    value: u64,
+}
+
+fn half_u64(x: u64) -> u64 {
+    x / 2
+}
+
+fn half_u32(x: u32) -> u32 {
+    x / 2
+}
+
+fn rem7_u64(x: u64) -> u64 {
+    let seven: u64 = 7
+    x % seven
+}
+
+fn cast_i32_to_u64(x: i32) -> u64 {
+    x as u64
+}
+
+fn pass_result(x: u64) -> u64 ! str {
+    ok(x)
+}
+
+fn apply_u64(f: fn(u64) -> u64, x: u64) -> u64 {
+    f(x)
+}
+
+fn apply_u32(f: fn(u32) -> u32, x: u32) -> u32 {
+    f(x)
+}
+
+fn id<T>(x: T) -> T {
+    x
+}
+
+fn main() {
+    let all_bits: u64 = -1 as u64
+    let high_u32: u32 = 4000000000.0 as u32
+    let byte: u8 = 200
+    let wide: u16 = 40000
+
+    print(all_bits / 2)
+    print(rem7_u64(all_bits))
+    print(all_bits > (0 as u64))
+    print(all_bits)
+    print(to_str(all_bits))
+    print("bits={all_bits}")
+    print(cast_i32_to_u64(-1 as i32))
+    print(high_u32 / 2)
+    print(half_u32(high_u32))
+    print(apply_u32(half_u32, high_u32))
+    let three32: u32 = 3
+    print(high_u32 % three32)
+    print(byte / (2 as u8))
+    print(byte > (100 as u8))
+    print(byte > 100)
+    print(2 < byte)
+    print((2 as u8) < byte)
+    print((200 as u8) == byte)
+    print(200 == byte)
+    print(wide >= (32768 as u16))
+    print(id(byte))
+    print(id(byte) / (2 as u8))
+    print(id(wide))
+    print(id(wide) / (2 as u16))
+    print(id(200 as u8) + 100)
+    print(id(60000 as u16) / 3)
+    print((0 as u64) < all_bits)
+    print(0 < all_bits)
+    print((high_u32 + (294967296 as u32)) == (0 as u32))
+    let mut wrap32: u32 = -1 as u32
+    wrap32 += 1
+    print(wrap32)
+    wrap32 -= 1
+    print(wrap32)
+    wrap32 *= 2
+    print(wrap32)
+    wrap32 /= 2
+    print(wrap32)
+    print(wrap32 % (1000 as u32))
+    print(type_of(wrap32))
+
+    let words: [u64] = [all_bits]
+    print(words[0] / 2)
+
+    let boxed = Word { value: all_bits }
+    print(boxed.value % 7)
+
+    print(apply_u64(half_u64, all_bits))
+    let plus_one = |x: u64| -> u64 { x + 1 }
+    print(apply_u64(plus_one, all_bits))
+
+    let maybe: u64? = some(all_bits)
+    print(maybe ?? (0 as u64))
+
+    match pass_result(all_bits) {
+        ok(v) => print(v % 7)
+        err(e) => print(e)
+    }
+
+    print(-9 / 2)
+    print(-9 % 2)
+    print(-9 / -3)
+    print((-9 as i8) / (2 as i8))
+    print((-9 as i8) % (2 as i8))
+    print((all_bits as float) > 18446744073709550000.0)
+}

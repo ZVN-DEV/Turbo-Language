@@ -396,6 +396,10 @@ void rt_print_i64(long long n) {
     printf("%lld\n", n);
 }
 
+void rt_print_u64(unsigned long long n) {
+    printf("%llu\n", n);
+}
+
 void rt_print_f64(double n) {
     char buf[64];
     rt_format_f64(buf, sizeof(buf), n);
@@ -808,6 +812,18 @@ const char* rt_i64_to_str(long long n) {
     if (v == 0) { *--p = '0'; }
     else { while (v) { *--p = '0' + (char)(v % 10); v /= 10; } }
     if (n < 0) *--p = '-';
+    size_t len = (size_t)(tmp + 20 - p);
+    char *buf = rt_str_alloc(len);
+    memcpy(buf, p, len + 1);
+    return buf;
+}
+
+const char* rt_u64_to_str(unsigned long long n) {
+    char tmp[21];
+    char *p = tmp + 20;
+    *p = '\0';
+    if (n == 0) { *--p = '0'; }
+    else { while (n) { *--p = '0' + (char)(n % 10); n /= 10; } }
     size_t len = (size_t)(tmp + 20 - p);
     char *buf = rt_str_alloc(len);
     memcpy(buf, p, len + 1);

@@ -259,6 +259,10 @@ impl Checker {
             | BinOp::Greater
             | BinOp::GreaterEq => {
                 if lhs != rhs {
+                    if literal_coerces_to(&right.node, &lhs) || literal_coerces_to(&left.node, &rhs)
+                    {
+                        return Ty::Bool;
+                    }
                     self.error(
                         ErrorCode::E0103,
                         format!("cannot compare `{lhs}` with `{rhs}`"),
@@ -1060,6 +1064,7 @@ impl Checker {
                 && !info.ty.contains_error()
                 && !types_compatible(&info.ty, &val_ty)
                 && val_ty != info.ty
+                && !literal_coerces_to(&value.node, &info.ty)
             {
                 self.error(ErrorCode::E0130,
                             format!(

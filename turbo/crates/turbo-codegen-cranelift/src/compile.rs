@@ -76,6 +76,7 @@ pub(crate) fn compile_module<M: Module>(
     let mut rt_fns: HashMap<String, FuncId> = HashMap::new();
     declare_rt_fn(module, &mut rt_fns, "rt_print_str", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_i64", &[types::I64], None)?;
+    declare_rt_fn(module, &mut rt_fns, "rt_print_u64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_f64", &[types::F64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_bool", &[types::I8], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_panic", &[ptr_type], None)?;
@@ -184,6 +185,13 @@ pub(crate) fn compile_module<M: Module>(
         module,
         &mut rt_fns,
         "rt_i64_to_str",
+        &[types::I64],
+        Some(ptr_type),
+    )?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
+        "rt_u64_to_str",
         &[types::I64],
         Some(ptr_type),
     )?;
@@ -2178,6 +2186,12 @@ pub(crate) fn compile_module<M: Module>(
                 let field_str = match field_ty {
                     TurboTy::Int => {
                         let fid = cx.rt_fns["rt_i64_to_str"];
+                        let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+                        let call = cx.builder.ins().call(fref, &[raw_val]);
+                        cx.builder.inst_results(call)[0]
+                    }
+                    TurboTy::U32 | TurboTy::U64 => {
+                        let fid = cx.rt_fns["rt_u64_to_str"];
                         let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
                         let call = cx.builder.ins().call(fref, &[raw_val]);
                         cx.builder.inst_results(call)[0]

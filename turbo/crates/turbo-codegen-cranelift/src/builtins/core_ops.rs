@@ -59,6 +59,7 @@ pub(crate) fn compile_print<M: Module>(
                 };
                 cx.rt_call("rt_print_i64", &[v]);
             }
+            TurboTy::U32 | TurboTy::U64 => cx.rt_call("rt_print_u64", &[v]),
             TurboTy::Int => {
                 let ty = cx.builder.func.dfg.value_type(v);
                 let v = if ty.bits() < 64 {
@@ -359,7 +360,7 @@ pub(crate) fn compile_min<M: Module>(
         let result = cx.builder.ins().fmin(a, b);
         Ok(Some((result, TurboTy::Float)))
     } else {
-        let cc = if a_tty == TurboTy::U8 || a_tty == TurboTy::U16 {
+        let cc = if crate::is_unsigned_int_tty(&a_tty) {
             IntCC::UnsignedLessThan
         } else {
             IntCC::SignedLessThan
@@ -386,7 +387,7 @@ pub(crate) fn compile_max<M: Module>(
         let result = cx.builder.ins().fmax(a, b);
         Ok(Some((result, TurboTy::Float)))
     } else {
-        let cc = if a_tty == TurboTy::U8 || a_tty == TurboTy::U16 {
+        let cc = if crate::is_unsigned_int_tty(&a_tty) {
             IntCC::UnsignedGreaterThan
         } else {
             IntCC::SignedGreaterThan
@@ -554,6 +555,8 @@ pub(crate) fn compile_type_of<M: Module>(
             TurboTy::Int => "i64",
             TurboTy::U8 => "u8",
             TurboTy::U16 => "u16",
+            TurboTy::U32 => "u32",
+            TurboTy::U64 => "u64",
             TurboTy::Float => "f64",
             TurboTy::Bool => "bool",
             TurboTy::Str => "str",

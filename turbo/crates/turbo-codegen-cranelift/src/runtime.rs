@@ -327,6 +327,10 @@ pub(crate) extern "C" fn rt_print_i64(n: i64) {
     println!("{}", n);
 }
 
+pub(crate) extern "C" fn rt_print_u64(n: u64) {
+    println!("{}", n);
+}
+
 pub(crate) extern "C" fn rt_print_f64(n: f64) {
     println!("{}", format_f64(n));
 }
@@ -762,6 +766,11 @@ fn fast_i64_to_string(n: i64) -> String {
 pub(crate) extern "C" fn rt_i64_to_str(n: i64) -> *const u8 {
     let s = fast_i64_to_string(n);
     let c = cstring_or_empty(s);
+    arena_str(c)
+}
+
+pub(crate) extern "C" fn rt_u64_to_str(n: u64) -> *const u8 {
+    let c = cstring_or_empty(n.to_string());
     arena_str(c)
 }
 

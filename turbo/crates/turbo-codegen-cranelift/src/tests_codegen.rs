@@ -79,6 +79,21 @@ fn test_max_codegen_depth_constant_is_256() {
 }
 
 #[test]
+fn u32_uses_internal_i64_slot_but_real_i32_ffi_abi() {
+    let ty = TypeExpr::Named("u32".to_string());
+    let enum_variants = HashMap::new();
+
+    assert_eq!(
+        resolve_cl_type(&ty, types::I64, &enum_variants, &[]).unwrap(),
+        types::I64
+    );
+    assert_eq!(
+        resolve_cl_type_ffi(&ty, types::I64, &enum_variants, &[]).unwrap(),
+        types::I32
+    );
+}
+
+#[test]
 fn test_codegen_rejects_pathologically_deep_ast() {
     // Build an AST directly (bypassing the parser) with >256 levels
     // of nested unary `-` on an int literal, and feed it straight
@@ -1659,7 +1674,7 @@ fn test_turbo_ty_nested_array() {
 #[test]
 fn test_turbo_ty_all_int_aliases() {
     let empty_enum: HashMap<String, Vec<String>> = HashMap::new();
-    for name in &["int", "i32", "i64", "u32", "u64", "usize"] {
+    for name in &["int", "i32", "i64"] {
         let ty = turbo_ty_from_type_expr(&TypeExpr::Named(name.to_string()), &empty_enum);
         assert_eq!(ty, TurboTy::Int, "{} should map to TurboTy::Int", name);
     }
@@ -1685,6 +1700,12 @@ fn test_turbo_ty_narrow_types() {
     assert_eq!(u8_ty, TurboTy::U8, "u8 should map to TurboTy::U8");
     let u16_ty = turbo_ty_from_type_expr(&TypeExpr::Named("u16".to_string()), &empty_enum);
     assert_eq!(u16_ty, TurboTy::U16, "u16 should map to TurboTy::U16");
+    let u32_ty = turbo_ty_from_type_expr(&TypeExpr::Named("u32".to_string()), &empty_enum);
+    assert_eq!(u32_ty, TurboTy::U32, "u32 should map to TurboTy::U32");
+    let u64_ty = turbo_ty_from_type_expr(&TypeExpr::Named("u64".to_string()), &empty_enum);
+    assert_eq!(u64_ty, TurboTy::U64, "u64 should map to TurboTy::U64");
+    let usize_ty = turbo_ty_from_type_expr(&TypeExpr::Named("usize".to_string()), &empty_enum);
+    assert_eq!(usize_ty, TurboTy::U64, "usize should map to TurboTy::U64");
 }
 
 #[test]

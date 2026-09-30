@@ -40,7 +40,7 @@ backlog remains the tracking surface.
   and final-file truncation, not hostile parent-directory replacement or a fully
   transactional rollback of later I/O failures. Arbitrary quote/backslash project
   names remain an existing limitation.
-- [x] **AS-2 — Destructuring type and ownership correctness. DONE (this change).** Preserve field
+- [x] **AS-2 — Destructuring type and ownership correctness. DONE** in `0beaa7c` / PR #81. Preserve field
   types, retain managed bindings, and release owned temporary inputs. Regressions
   cover float/narrow fields, alias isolation, scope escape and JIT/AOT allocation
   balance before extracting shared field-projection helpers.
@@ -55,7 +55,7 @@ backlog remains the tracking surface.
   Independent code APPROVE and architecture CLEAR after the reordered-field
   correction. CI now includes this allocation suite. Broader generic parameter
   layouts, closure capture and unsigned arithmetic remain separate work.
-- [ ] **AS-3 — Unsigned numeric semantics.** Correct extension, division,
+- [ ] **AS-3 — Unsigned numeric semantics. IN PROGRESS** on `codex/astra-unsigned`. Correct extension, division,
   remainder and comparisons across scalar/container/call/optional boundaries;
   compare against independent expected values, not merely backend agreement.
 - [ ] **AS-4 — Closure capture lifetimes and nested COW assignment.** Separate

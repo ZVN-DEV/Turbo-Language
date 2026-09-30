@@ -641,6 +641,12 @@ pub(crate) fn convert_to_str<M: Module>(
             let call = cx.builder.ins().call(fref, &[val]);
             Ok(cx.builder.inst_results(call)[0])
         }
+        TurboTy::U32 | TurboTy::U64 => {
+            let fid = cx.rt_fns["rt_u64_to_str"];
+            let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+            let call = cx.builder.ins().call(fref, &[val]);
+            Ok(cx.builder.inst_results(call)[0])
+        }
         TurboTy::Int => {
             let ty = cx.builder.func.dfg.value_type(val);
             let val = if ty.bits() < 64 {
@@ -773,7 +779,8 @@ fn render_slot<M: Module>(
         // Narrow ints are sign/zero-extended into the full i64 slot on store,
         // so render them as a plain integer (avoids `convert_to_str`'s
         // sextend, which would reject the already-64-bit value).
-        TurboTy::I8 | TurboTy::I16 | TurboTy::U8 | TurboTy::U16 => (raw, TurboTy::Int),
+        TurboTy::I8 | TurboTy::I16 => (raw, TurboTy::Int),
+        TurboTy::U8 | TurboTy::U16 | TurboTy::U32 | TurboTy::U64 => (raw, tty.clone()),
         other => (raw, other.clone()),
     };
     convert_to_str(cx, val, &render_tty)

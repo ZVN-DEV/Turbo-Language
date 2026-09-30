@@ -29,7 +29,10 @@ fn no_value(what: &str) -> CodegenError {
 fn value_to_slot<M: Module>(cx: &mut Ctx<'_, M>, val: Value, tty: &TurboTy) -> Value {
     let vt = cx.builder.func.dfg.value_type(val);
     if vt.is_int() && vt.bits() < 64 {
-        if matches!(tty, TurboTy::U8 | TurboTy::U16 | TurboTy::Bool) {
+        if matches!(
+            tty,
+            TurboTy::U8 | TurboTy::U16 | TurboTy::U32 | TurboTy::U64 | TurboTy::Bool
+        ) {
             cx.builder.ins().uextend(types::I64, val)
         } else {
             cx.builder.ins().sextend(types::I64, val)

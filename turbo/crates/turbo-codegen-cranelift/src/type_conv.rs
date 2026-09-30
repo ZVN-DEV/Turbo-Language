@@ -19,7 +19,7 @@ pub(crate) fn turbo_ty_to_cl_type(tty: &TurboTy, ptr_type: types::Type) -> types
     match tty {
         TurboTy::I8 | TurboTy::U8 => types::I8,
         TurboTy::I16 | TurboTy::U16 => types::I16,
-        TurboTy::Int => types::I64,
+        TurboTy::Int | TurboTy::U32 | TurboTy::U64 => types::I64,
         TurboTy::Float => types::F64,
         TurboTy::Bool => types::I8,
         TurboTy::Str => ptr_type,
@@ -54,6 +54,26 @@ pub(crate) fn coerce_value<M: Module>(
         (TurboTy::Int, TurboTy::I16) | (TurboTy::Int, TurboTy::U16) => {
             (cx.builder.ins().ireduce(types::I16, val), to.clone())
         }
+        (TurboTy::Int, TurboTy::U32) => {
+            let narrowed = cx.builder.ins().ireduce(types::I32, val);
+            (cx.builder.ins().uextend(types::I64, narrowed), to.clone())
+        }
+        (TurboTy::Int, TurboTy::U64) => (val, to.clone()),
+        (TurboTy::U32, TurboTy::U64) | (TurboTy::U32, TurboTy::Int) => (val, to.clone()),
+        (TurboTy::U64, TurboTy::Int) | (TurboTy::U64, TurboTy::U32) => {
+            if matches!(to, TurboTy::U32) {
+                let narrowed = cx.builder.ins().ireduce(types::I32, val);
+                (cx.builder.ins().uextend(types::I64, narrowed), to.clone())
+            } else {
+                (val, to.clone())
+            }
+        }
+        (TurboTy::U32 | TurboTy::U64, TurboTy::I8 | TurboTy::U8) => {
+            (cx.builder.ins().ireduce(types::I8, val), to.clone())
+        }
+        (TurboTy::U32 | TurboTy::U64, TurboTy::I16 | TurboTy::U16) => {
+            (cx.builder.ins().ireduce(types::I16, val), to.clone())
+        }
         // Widening from smaller types to Int (i64) - sign-extend for signed
         (TurboTy::I8, TurboTy::Int) | (TurboTy::I16, TurboTy::Int) => {
             (cx.builder.ins().sextend(types::I64, val), TurboTy::Int)
@@ -61,6 +81,12 @@ pub(crate) fn coerce_value<M: Module>(
         // Widening from smaller types to Int (i64) - zero-extend for unsigned
         (TurboTy::U8, TurboTy::Int) | (TurboTy::U16, TurboTy::Int) => {
             (cx.builder.ins().uextend(types::I64, val), TurboTy::Int)
+        }
+        (TurboTy::I8 | TurboTy::I16, TurboTy::U32 | TurboTy::U64) => {
+            (cx.builder.ins().sextend(types::I64, val), to.clone())
+        }
+        (TurboTy::U8 | TurboTy::U16, TurboTy::U32 | TurboTy::U64) => {
+            (cx.builder.ins().uextend(types::I64, val), to.clone())
         }
         // Array-to-Array: runtime representation is identical (pointer to a
         // length-prefixed heap block of 8-byte slots). Trust the declared
@@ -79,7 +105,21 @@ pub(crate) fn coerce_value<M: Module>(
 pub(crate) fn is_numeric_tty(tty: &TurboTy) -> bool {
     matches!(
         tty,
-        TurboTy::I8 | TurboTy::I16 | TurboTy::U8 | TurboTy::U16 | TurboTy::Int | TurboTy::Float
+        TurboTy::I8
+            | TurboTy::I16
+            | TurboTy::U8
+            | TurboTy::U16
+            | TurboTy::U32
+            | TurboTy::U64
+            | TurboTy::Int
+            | TurboTy::Float
+    )
+}
+
+pub(crate) fn is_unsigned_int_tty(tty: &TurboTy) -> bool {
+    matches!(
+        tty,
+        TurboTy::U8 | TurboTy::U16 | TurboTy::U32 | TurboTy::U64
     )
 }
 
@@ -102,12 +142,11 @@ pub(crate) fn type_expr_is_unsigned(te: &TypeExpr) -> bool {
 /// * **int → int**: normalise the source to a 64-bit value (sign/zero-extending
 ///   per the source's signedness) then narrow to the target. Narrowing to
 ///   `i8`/`i16`/`u8`/`u16` wraps via `ireduce` (two's-complement truncation, so
-///   `300 as u8 == 44`). `i32`/`u32`/`u64`/`i64` all share one 64-bit slot
-///   internally (`TurboTy::Int`), so casts among them are identity at the IR
-///   level — only the 8/16-bit types have a distinct width that can wrap.
-/// * **int → float**: widen to i64 then `fcvt_from_sint` (unsigned narrow
-///   sources are zero-extended first, so they convert correctly; only `u64`
-///   values ≥ 2⁶³ would differ, an accepted edge of the uniform-i64 model).
+///   `300 as u8 == 44`). `u32` is kept in a 64-bit ABI slot but normalized
+///   through 32 bits, while `u64` preserves all 64 bits and carries an unsigned
+///   tag for later operations.
+/// * **int → float**: widen to i64 then use signed or unsigned conversion from
+///   the source tag, so high-bit `u64` values convert as unsigned.
 /// * **float → int**: saturating `fcvt_to_{s,u}int_sat` (NaN → 0, out-of-range
 ///   clamps) then narrow to the target width. Truncates toward zero, so
 ///   `3.9 as i64 == 3`.
@@ -125,13 +164,17 @@ pub(crate) fn numeric_cast<M: Module>(
     match (from_is_float, to_is_float) {
         (false, false) => {
             // int -> int: widen to i64, then narrow to the target width.
-            let (i64v, _) = coerce_value(cx, val, from, &TurboTy::Int);
+            let i64v = value_to_i64_slot(cx, val, from);
             coerce_value(cx, i64v, &TurboTy::Int, to)
         }
         (false, true) => {
             // int -> float
-            let (i64v, _) = coerce_value(cx, val, from, &TurboTy::Int);
-            let f = cx.builder.ins().fcvt_from_sint(types::F64, i64v);
+            let i64v = value_to_i64_slot(cx, val, from);
+            let f = if is_unsigned_int_tty(from) {
+                cx.builder.ins().fcvt_from_uint(types::F64, i64v)
+            } else {
+                cx.builder.ins().fcvt_from_sint(types::F64, i64v)
+            };
             (f, TurboTy::Float)
         }
         (true, false) => {
@@ -144,6 +187,32 @@ pub(crate) fn numeric_cast<M: Module>(
             coerce_value(cx, i64v, &TurboTy::Int, to)
         }
         (true, true) => (val, TurboTy::Float),
+    }
+}
+
+/// Encode a typed value in the uniform 64-bit storage/call slot. Preserve the
+/// source's signedness before changing its tag or crossing a numeric boundary.
+pub(crate) fn value_to_i64_slot<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    val: Value,
+    tty: &TurboTy,
+) -> Value {
+    let actual = cx.builder.func.dfg.value_type(val);
+    if actual.is_float() {
+        let val = if actual.bits() == 32 {
+            cx.builder.ins().fpromote(types::F64, val)
+        } else {
+            val
+        };
+        cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
+    } else if actual.is_int() && actual.bits() < 64 {
+        if is_unsigned_int_tty(tty) || matches!(tty, TurboTy::Bool) {
+            cx.builder.ins().uextend(types::I64, val)
+        } else {
+            cx.builder.ins().sextend(types::I64, val)
+        }
+    } else {
+        val
     }
 }
 
@@ -218,7 +287,7 @@ fn resolve_cl_type_inner(
                 "int" | "i64" => Ok(types::I64),
                 "u8" => Ok(types::I8),
                 "u16" => Ok(types::I16),
-                "u32" => Ok(types::I32),
+                "u32" => Ok(if ffi { types::I32 } else { types::I64 }),
                 "u64" | "usize" => Ok(types::I64),
                 // Internally `f32` rides the uniform 64-bit float slot; only the
                 // C FFI boundary needs a real 32-bit register class.
