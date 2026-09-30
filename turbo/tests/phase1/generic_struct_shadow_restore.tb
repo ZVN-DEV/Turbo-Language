@@ -1,0 +1,15 @@
+struct Box<T> {
+    item: T,
+}
+
+fn main() {
+    let box = Box { item: "outer" + "" }
+    print(box.item)
+
+    {
+        let box = Box { item: 7 }
+        print(box.item)
+    }
+
+    print(box.item)
+}

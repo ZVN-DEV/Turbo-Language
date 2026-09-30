@@ -83,14 +83,14 @@ fn u32_uses_internal_i64_slot_but_real_i32_ffi_abi() {
     let ty = TypeExpr::Named("u32".to_string());
     let enum_variants = HashMap::new();
 
-    assert_eq!(
-        resolve_cl_type(&ty, types::I64, &enum_variants, &[]).unwrap(),
-        types::I64
-    );
-    assert_eq!(
-        resolve_cl_type_ffi(&ty, types::I64, &enum_variants, &[]).unwrap(),
-        types::I32
-    );
+    assert!(matches!(
+        resolve_cl_type(&ty, types::I64, &enum_variants, &[]),
+        Ok(resolved) if resolved == types::I64
+    ));
+    assert!(matches!(
+        resolve_cl_type_ffi(&ty, types::I64, &enum_variants, &[]),
+        Ok(resolved) if resolved == types::I32
+    ));
 }
 
 #[test]

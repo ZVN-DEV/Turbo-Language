@@ -1,0 +1,34 @@
+// Generic struct field metadata is local compiler state used to reinterpret
+// erased type-parameter slots. Aliases, reassignments, destructures, and
+// shadowing must keep JIT and AOT on the same concrete field types.
+struct Box<T> {
+    item: T,
+}
+
+fn main() {
+    let a = Box { item: "x" + "y" }
+    let b = a
+    print(b.item)
+
+    let { item } = b
+    print(item)
+
+    let mut c = Box { item: "old" + "" }
+    c = Box { item: "fresh" + "" }
+    print(c.item)
+    c = b
+    print(c.item)
+
+    {
+        let b = Box { item: 7 }
+        print(b.item)
+    }
+
+    print(b.item)
+
+    let mut d = Box { item: "old" + "" }
+    {
+        d = Box { item: 42 }
+    }
+    print(d.item)
+}

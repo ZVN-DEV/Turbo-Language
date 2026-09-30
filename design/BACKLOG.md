@@ -55,9 +55,33 @@ backlog remains the tracking surface.
   Independent code APPROVE and architecture CLEAR after the reordered-field
   correction. CI now includes this allocation suite. Broader generic parameter
   layouts, closure capture and unsigned arithmetic remain separate work.
-- [ ] **AS-3 — Unsigned numeric semantics. IN PROGRESS** on `codex/astra-unsigned`. Correct extension, division,
+- [x] **AS-2 follow-up — Generic binding field metadata. DONE** on
+  `codex/astra-generic-bindings`, commit `7e05ea0`.
+  Post-landing review reproduced pointer output after generic struct aliasing
+  and a stale-type crash after shadowing or assignment within a block. Concrete
+  field metadata now follows direct literals/identifier bindings and restores
+  scope by variable identity; unrelated call arguments cannot supply metadata.
+  Four expected-output regressions pass independently in JIT/AOT, plus workspace,
+  368 integration/10 helper skips, 38 parity, strict Clippy and fmt. Independent
+  code APPROVE and architecture CLEAR. Generic parameter/return layouts,
+  dynamic heterogeneous conditional assignments and existing generic managed-child
+  leaks remain unqualified; this closes binding projections, not all generic ownership.
+- [x] **AS-3 — Unsigned numeric semantics. DONE (native)** in `39f8883` on
+  `codex/astra-unsigned`. Correct extension, division,
   remainder and comparisons across scalar/container/call/optional boundaries;
   compare against independent expected values, not merely backend agreement.
+  Distinct unsigned tags preserve high bits; one typed slot encoder handles
+  source extension before casts, stores and calls. Generic narrow returns decode
+  to their canonical widths, `u32` ordinary/compound arithmetic wraps uniformly,
+  and C `u32` retains its 32-bit ABI with zero-extended native return values.
+  Permanent JIT/AOT expected-output tests cover all unsigned widths, containers,
+  destructuring, named/generic/function-value/closure calls, Optional/Result,
+  casts, unsigned formatting, signed controls and POSIX C high-bit round trips.
+  Combined checkpoint: workspace, 369 integration/10 helper skips, 39 parity,
+  normal/profile strict all-target Clippy, six allocation suites, fmt, C ASan/
+  observer UBSan, 43 evaluator tests and unchanged panic budget pass. Independent
+  code APPROVE and architecture CLEAR. WASM numeric semantics, Windows C ABI
+  qualification and broader generic ownership remain separate work.
 - [ ] **AS-4 — Closure capture lifetimes and nested COW assignment.** Separate
   fixes by invariant; test escaping managed captures and full parent-path update
   semantics. Do not conceal them in a broad ownership refactor.

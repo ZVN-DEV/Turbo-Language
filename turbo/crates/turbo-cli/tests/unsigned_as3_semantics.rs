@@ -37,6 +37,8 @@ fn unsigned_as3_fixture_matches_oracle_in_native_modes() {
     }
 }
 
+// POSIX libc symbols; Windows needs a separate WinSock linkage smoke.
+#[cfg(unix)]
 #[test]
 fn unsigned_u32_extern_uses_real_c_abi_then_returns_internal_u64_slot() {
     let dir = tempfile::tempdir().unwrap();
