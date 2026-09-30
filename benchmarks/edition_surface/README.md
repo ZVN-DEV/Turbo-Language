@@ -21,7 +21,7 @@ Example:
 ```bash
 python3 benchmarks/edition_surface/run.py \
   --baseline /path/to/pinned/baseline/turbolang \
-  --baseline-ref <baseline-commit> \
+  --baseline-ref BASELINE_COMMIT \
   --candidate /path/to/candidate/turbolang \
   --samples 11
 ```
@@ -37,3 +37,28 @@ Interpretation rules:
 - Record the baseline build's actual source revision with `--baseline-ref`;
   candidate source provenance is the collector checkout's Git revision and diff.
   Build and pin the candidate from that same checkout before collecting samples.
+
+## Recorded edition delivery evidence
+
+The final [2026-09-30 run](results/20260930T194751Z/metadata.json) compares
+baseline `c1ef31f` with the reviewed compiler source at `5257038`, on one arm64
+macOS host. Nine samples per label (36 total) passed independent output oracles.
+These are elapsed native-process timings, not isolated kernel timings.
+
+| Matched workload | Baseline median | 2027 median | Median paired ratio |
+| --- | ---: | ---: | ---: |
+| Native `u32` arithmetic | 38.845 ms | 38.904 ms | 1.0001 |
+| Legacy `float` / 2027 `number` | 51.763 ms | 51.808 ms | 0.9990 |
+
+These two workloads are near baseline in this bounded measurement. No confidence
+interval, cross-host/platform qualification, startup/compile-time claim, or
+comparison with Rust is implied. [Raw samples](results/20260930T194751Z/samples.jsonl)
+and compiler/fixture hashes remain inspectable.
+
+The [initial run](results/20260930T191402Z/metadata.json) is retained: it exposed
+a roughly 60% Number regression caused by explicit returns disabling inlining.
+Safe final-return/terminal-guard lowering recovered that workload; unsupported
+early-return/defer shapes conservatively use ordinary calls. The
+[intermediate run](results/20260930T193742Z/metadata.json) measured that recovery
+before the final nested-return safety review fix; it is not the final source
+qualification.

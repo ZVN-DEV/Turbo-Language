@@ -17,21 +17,28 @@ busywork. It was seeded from the 2026-06-28 product review + 0.9.2 hardening spr
 
 ### Astra corrective slices (authorized 2026-09-25)
 
-User-directed surface exploration (2026-09-30): the throwaway branch
+Historical user-directed surface exploration (2026-09-30): the throwaway branch
 `codex/prototype-typescript-surface` contains one [25-example catalogue](prototypes/typescript-surface/catalog.mjs)
-and [interactive viewer](prototypes/typescript-surface/prototype.mjs). Current snippets
-are probed against independent JIT/AOT expectations; proposed syntax, number/mutation
-defaults, record shapes and module visibility are a draft new-edition contract, not
-implemented or approved changes. Two floating arrow/callback counterexamples are
-retained separately as correctness prerequisites. The aggregate G1–G8 goal remains paused.
+and [interactive viewer](prototypes/typescript-surface/prototype.mjs). Its legacy
+snippets were probed against independent JIT/AOT expectations; the user then
+approved implementing the 25-case edition contract below. Two original floating
+arrow/callback counterexamples remain as historical evidence; both are fixed.
+The aggregate G1–G8 goal remains paused.
 
-- [ ] **TS-1 — Approved 25-case TypeScript-familiar edition. IN PROGRESS** on
-  `codex/typescript-edition` (authorized 2026-09-30). Implement one versioned 2027
+- [x] **TS-1 — Approved 25-case TypeScript-familiar edition. DONE** in `5257038`
+  on `codex/typescript-edition` (authorized 2026-09-30). Implemented one versioned 2027
   contract across grammar, semantic/native lowering, CLI/LSP/import resolution,
-  formatting and AST-aware migration; preserve unversioned/2026 behavior and
-  explicit native precision. Acceptance fixtures and reproducible measurements
-  must pass before completion. Shared lane contract and test specification live
-  in `.omx/plans/*typescript-edition*.md`; no broader platform goal is resumed.
+  formatting, edition-labelled editor assets and AST-aware migration; preserved
+  unversioned/2026 behavior and explicit native precision. Fresh workspace,
+  101 edition contracts (normal/profile),370 integration cases,39 JIT/AOT parity
+  cases, normal/profile all-target Clippy,fmt, C ASan/UBSan, allocation balance,
+  evaluator43,release consistency,panic budget and editor smoke passed. Independent
+  architecture/code reviews are clear after regression-driven fixes.
+  [Matched native evidence](../benchmarks/edition_surface/README.md) retains the
+  initial Number slowdown and final recovery: both measured kernels are near
+  baseline on one host, not a general speed/Rust-parity claim. The edition is
+  experimental and unreleased; COW aliases still differ from JS references.
+  No broader platform goal is resumed.
 
 The user authorized implementing the September 20 review findings. This is
 bounded corrective work, not resumption of the paused G1–G8 goal. Preserve the

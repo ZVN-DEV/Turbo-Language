@@ -583,7 +583,7 @@ The test suite spans Rust unit tests, integration fixtures, and parity coverage;
 
 | Tool | Install / Link |
 |------|----------------|
-| **VS Code Extension** | `zvndev.turbo-lang` -- syntax highlighting, 25 snippets, LSP client (diagnostics, hover, go-to-definition, completions) |
+| **VS Code Extension** | `zvndev.turbo-lang` -- dual-edition syntax highlighting, edition-labelled snippets, LSP client (diagnostics, hover, go-to-definition, completions) |
 | **Tree-sitter Grammar** | [ZVN-DEV/tree-sitter-turbo](https://github.com/ZVN-DEV/tree-sitter-turbo) |
 | **Homebrew** | `brew tap ZVN-DEV/turbo && brew install turbo-lang` (published stable releases; not proof that experimental 2027 is included) |
 | **Docker** | [`distribution/Dockerfile`](distribution/Dockerfile) |
