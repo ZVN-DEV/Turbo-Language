@@ -23,6 +23,100 @@ use crate::turbo_types::*;
 use crate::type_conv::{coerce_value, resolve_cl_type, resolve_cl_type_ffi, turbo_ty_to_cl_type};
 use crate::Ctx;
 
+fn closure_param_turbo_tys(
+    params: &[Param],
+    enum_variants: &HashMap<String, Vec<String>>,
+) -> Vec<TurboTy> {
+    params
+        .iter()
+        .map(|param| turbo_ty_from_type_expr(&param.ty.node, enum_variants))
+        .collect()
+}
+
+fn infer_closure_expr_turbo_ty(
+    expr: &Spanned<Expr>,
+    locals: &HashMap<String, TurboTy>,
+    enum_variants: &HashMap<String, Vec<String>>,
+) -> Option<TurboTy> {
+    match &expr.node {
+        Expr::IntLit(_) => Some(TurboTy::Int),
+        Expr::FloatLit(_) => Some(TurboTy::Float),
+        Expr::StringLit(_) => Some(TurboTy::Str),
+        Expr::BoolLit(_) => Some(TurboTy::Bool),
+        Expr::Unit => Some(TurboTy::Unit),
+        Expr::Ident(name) => locals.get(name).cloned(),
+        Expr::Cast { ty, .. } => Some(turbo_ty_from_type_expr(&ty.node, enum_variants)),
+        Expr::UnaryOp { op, expr } => match op {
+            UnaryOp::Not => Some(TurboTy::Bool),
+            UnaryOp::Neg => infer_closure_expr_turbo_ty(expr, locals, enum_variants),
+        },
+        Expr::BinaryOp { left, op, right } => match op {
+            BinOp::Eq
+            | BinOp::NotEq
+            | BinOp::Less
+            | BinOp::LessEq
+            | BinOp::Greater
+            | BinOp::GreaterEq
+            | BinOp::And
+            | BinOp::Or => Some(TurboTy::Bool),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                let lhs = infer_closure_expr_turbo_ty(left, locals, enum_variants)?;
+                let rhs = infer_closure_expr_turbo_ty(right, locals, enum_variants)?;
+                if matches!(op, BinOp::Add)
+                    && (matches!(lhs, TurboTy::Str) || matches!(rhs, TurboTy::Str))
+                {
+                    Some(TurboTy::Str)
+                } else if matches!(lhs, TurboTy::Float) || matches!(rhs, TurboTy::Float) {
+                    Some(TurboTy::Float)
+                } else if lhs == rhs {
+                    Some(lhs)
+                } else {
+                    Some(TurboTy::Int)
+                }
+            }
+        },
+        Expr::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let then_ty = infer_closure_expr_turbo_ty(then_branch, locals, enum_variants)?;
+            let else_ty = else_branch
+                .as_ref()
+                .and_then(|branch| infer_closure_expr_turbo_ty(branch, locals, enum_variants))?;
+            (then_ty == else_ty).then_some(then_ty)
+        }
+        Expr::Match { arms, .. } => {
+            let mut arm_tys = arms
+                .iter()
+                .map(|arm| infer_closure_expr_turbo_ty(&arm.body, locals, enum_variants));
+            let first_ty = arm_tys.next()??;
+            arm_tys
+                .all(|arm_ty| arm_ty.as_ref() == Some(&first_ty))
+                .then_some(first_ty)
+        }
+        Expr::Block {
+            tail_expr: Some(tail),
+            ..
+        } => infer_closure_expr_turbo_ty(tail, locals, enum_variants),
+        _ => None,
+    }
+}
+
+fn infer_closure_return_turbo_ty(
+    closure: &crate::closures::ExtractedClosure<'_>,
+    param_turbo_tys: &[TurboTy],
+    enum_variants: &HashMap<String, Vec<String>>,
+) -> Option<TurboTy> {
+    let locals: HashMap<String, TurboTy> = closure
+        .params
+        .iter()
+        .zip(param_turbo_tys.iter())
+        .map(|(param, tty)| (param.name.clone(), tty.clone()))
+        .collect();
+    infer_closure_expr_turbo_ty(closure.body, &locals, enum_variants)
+}
+
 // ── Runtime function declaration helper ─────────────────────────────
 
 pub(crate) fn declare_rt_fn<M: Module>(
@@ -1483,7 +1577,7 @@ pub(crate) fn compile_module<M: Module>(
         sig.call_conv = CallConv::Fast;
         // First parameter is always the env pointer (hidden from user)
         sig.params.push(AbiParam::new(ptr_type));
-        let mut param_turbo_tys = Vec::new();
+        let param_turbo_tys = closure_param_turbo_tys(closure.params, &enum_variants);
         for param in closure.params.iter() {
             sig.params.push(AbiParam::new(resolve_cl_type(
                 &param.ty.node,
@@ -1491,7 +1585,6 @@ pub(crate) fn compile_module<M: Module>(
                 &enum_variants,
                 &[],
             )?));
-            param_turbo_tys.push(turbo_ty_from_type_expr(&param.ty.node, &enum_variants));
         }
         // Determine whether this closure returns a value.
         // - Explicit return type: use it.
@@ -1513,8 +1606,12 @@ pub(crate) fn compile_module<M: Module>(
                 .iter()
                 .any(|p| matches!(p.ty.node, TypeExpr::Inferred));
             if has_inferred_params || is_expression_body {
-                sig.returns.push(AbiParam::new(types::I64));
-                TurboTy::Int
+                let inferred_ret =
+                    infer_closure_return_turbo_ty(closure, &param_turbo_tys, &enum_variants)
+                        .unwrap_or(TurboTy::Int);
+                sig.returns
+                    .push(AbiParam::new(turbo_ty_to_cl_type(&inferred_ret, ptr_type)));
+                inferred_ret
             } else {
                 TurboTy::Unit
             }
@@ -2284,18 +2381,20 @@ pub(crate) fn compile_module<M: Module>(
             cl_ctx.func.signature.returns.push(AbiParam::new(t));
             Some(t)
         } else {
-            // For closures with inferred params or expression bodies, add i64 return
+            // For closures with inferred params or expression bodies, infer the
+            // expression result when it is obvious from annotated params/literals.
             let has_inferred_params = closure
                 .params
                 .iter()
                 .any(|p| matches!(p.ty.node, TypeExpr::Inferred));
             if has_inferred_params || is_expression_body {
-                cl_ctx
-                    .func
-                    .signature
-                    .returns
-                    .push(AbiParam::new(types::I64));
-                Some(types::I64)
+                let param_turbo_tys = closure_param_turbo_tys(closure.params, &enum_variants);
+                let inferred_ret =
+                    infer_closure_return_turbo_ty(closure, &param_turbo_tys, &enum_variants)
+                        .unwrap_or(TurboTy::Int);
+                let ret_ty = turbo_ty_to_cl_type(&inferred_ret, ptr_type);
+                cl_ctx.func.signature.returns.push(AbiParam::new(ret_ty));
+                Some(ret_ty)
             } else {
                 None
             }

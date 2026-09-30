@@ -1,0 +1,50 @@
+fn apply_float(f: fn(float) -> float, x: float) -> float {
+    f(x)
+}
+
+fn apply_bool(f: fn(int) -> bool, x: int) -> bool {
+    f(x)
+}
+
+fn apply_i8(f: fn(i8) -> i8, x: i8) -> i8 {
+    f(x)
+}
+
+fn apply_int(f: fn(int) -> int, x: int) -> int {
+    f(x)
+}
+
+fn apply_str(f: fn(str) -> str, x: str) -> str {
+    f(x)
+}
+
+fn main() {
+    let inferred_double = (x: float) => x * 2.0
+    print(inferred_double(3.0))
+    print(apply_float(inferred_double, 3.0))
+    print(apply_float((x: float) => x * 2.0, 3.0))
+
+    let is_even = (x: int) => x % 2 == 0
+    print(is_even(4))
+    print(apply_bool(is_even, 5))
+
+    let bump_i8 = (x: i8) => x + (1 as i8)
+    print(bump_i8(41 as i8))
+    print(apply_i8(bump_i8, 9 as i8))
+
+    let add_one = (x: int) => x + 1
+    print(apply_int(add_one, 41))
+
+    let suffix = (s: str) => s + "!"
+    print(suffix("hi"))
+    print(apply_str(suffix, "ok"))
+
+    let values = [1.5, 2.0, 3.25]
+    let doubled = values.map((x: float) => x * 2.0)
+    print(doubled[0])
+    print(doubled[2])
+
+    let big = values.filter((x: float) => x > 1.75)
+    print(len(big))
+    print(big[0])
+}
