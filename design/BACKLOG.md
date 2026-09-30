@@ -17,6 +17,14 @@ busywork. It was seeded from the 2026-06-28 product review + 0.9.2 hardening spr
 
 ### Astra corrective slices (authorized 2026-09-25)
 
+User-directed surface exploration (2026-09-30): the throwaway branch
+`codex/prototype-typescript-surface` contains one [25-example catalogue](prototypes/typescript-surface/catalog.mjs)
+and [interactive viewer](prototypes/typescript-surface/prototype.mjs). Current snippets
+are probed against independent JIT/AOT expectations; proposed syntax, number/mutation
+defaults, record shapes and module visibility are a draft new-edition contract, not
+implemented or approved changes. Two floating arrow/callback counterexamples are
+retained separately as correctness prerequisites. The aggregate G1–G8 goal remains paused.
+
 The user authorized implementing the September 20 review findings. This is
 bounded corrective work, not resumption of the paused G1–G8 goal. Preserve the
 vision: familiar JS/TS-shaped code, native execution, and progressively explicit
