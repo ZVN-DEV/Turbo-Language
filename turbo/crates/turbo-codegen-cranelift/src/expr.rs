@@ -49,6 +49,540 @@ pub(crate) fn lower_generic_struct_field_overrides<M: Module>(
     }
 }
 
+enum LValueStep<'a> {
+    Field(&'a str),
+    Index(&'a Spanned<Expr>),
+}
+
+enum CompiledLValueStep {
+    Field {
+        parent: Value,
+        parent_tty: TurboTy,
+        field_index: usize,
+        field_tty: TurboTy,
+    },
+    ArrayIndex {
+        parent: Value,
+        parent_tty: TurboTy,
+        index: Value,
+        elem_tty: TurboTy,
+    },
+}
+
+struct CompiledLValue {
+    root_name: String,
+    root_value: Value,
+    value: Value,
+    tty: TurboTy,
+    steps: Vec<CompiledLValueStep>,
+}
+
+impl CompiledLValue {
+    fn is_direct_root(&self) -> bool {
+        self.steps.is_empty()
+    }
+}
+
+fn lvalue_path<'a>(expr: &'a Spanned<Expr>, steps: &mut Vec<LValueStep<'a>>) -> Option<&'a str> {
+    match &expr.node {
+        Expr::Ident(name) => Some(name.as_str()),
+        Expr::FieldAccess { object, field } => {
+            let root = lvalue_path(object, steps)?;
+            steps.push(LValueStep::Field(field.as_str()));
+            Some(root)
+        }
+        Expr::Index { object, index } => {
+            let root = lvalue_path(object, steps)?;
+            steps.push(LValueStep::Index(index));
+            Some(root)
+        }
+        _ => None,
+    }
+}
+
+fn release_pin_if_unchanged<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    original: Value,
+    target: Value,
+    ty: &TurboTy,
+) {
+    if !is_rc_managed_type(cx, ty) {
+        return;
+    }
+    let same = cx.builder.ins().icmp(IntCC::Equal, original, target);
+    let release_block = cx.builder.create_block();
+    let done_block = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(same, release_block, &[], done_block, &[]);
+
+    cx.builder.switch_to_block(release_block);
+    cx.builder.seal_block(release_block);
+    release_if_needed(cx, original, ty);
+    cx.builder.ins().jump(done_block, &[]);
+
+    cx.builder.switch_to_block(done_block);
+    cx.builder.seal_block(done_block);
+}
+
+fn release_slot_if_replaced<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    old_value: Value,
+    new_value: Value,
+    ty: &TurboTy,
+) {
+    if !is_rc_managed_type(cx, ty) {
+        return;
+    }
+    let same = cx.builder.ins().icmp(IntCC::Equal, old_value, new_value);
+    let done_block = cx.builder.create_block();
+    let release_block = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(same, done_block, &[], release_block, &[]);
+
+    cx.builder.switch_to_block(release_block);
+    cx.builder.seal_block(release_block);
+    release_if_needed(cx, old_value, ty);
+    cx.builder.ins().jump(done_block, &[]);
+
+    cx.builder.switch_to_block(done_block);
+    cx.builder.seal_block(done_block);
+}
+
+fn compile_index_as_i64<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    arr: Value,
+    index: &Spanned<Expr>,
+) -> Result<Value, CodegenError> {
+    let (idx, _) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message: "expected a value, but sub-expression has unit type".to_string(),
+    })?;
+    let idx_ty = cx.builder.func.dfg.value_type(idx);
+    if idx_ty.is_float() {
+        let idx_i64 = cx.builder.ins().fcvt_to_sint_sat(types::I64, idx);
+        let roundtrip = cx.builder.ins().fcvt_from_sint(idx_ty, idx_i64);
+        let is_integral = cx.builder.ins().fcmp(FloatCC::Equal, idx, roundtrip);
+        let len = cx
+            .builder
+            .ins()
+            .load(types::I64, MemFlags::trusted(), arr, 0i32);
+        let bad_index_block = cx.builder.create_block();
+        let ok_index_block = cx.builder.create_block();
+        cx.builder
+            .ins()
+            .brif(is_integral, ok_index_block, &[], bad_index_block, &[]);
+
+        cx.builder.switch_to_block(bad_index_block);
+        cx.builder.seal_block(bad_index_block);
+        let oob_fid = cx.rt_fns["rt_array_oob_exit"];
+        let oob_ref = cx.module.declare_func_in_func(oob_fid, cx.builder.func);
+        cx.builder.ins().call(oob_ref, &[idx_i64, len]);
+        cx.builder.ins().trap(TrapCode::unwrap_user(1));
+
+        cx.builder.switch_to_block(ok_index_block);
+        cx.builder.seal_block(ok_index_block);
+        Ok(idx_i64)
+    } else if idx_ty.is_int() && idx_ty.bits() < 64 {
+        Ok(cx.builder.ins().uextend(types::I64, idx))
+    } else {
+        Ok(idx)
+    }
+}
+
+fn cow_struct_for_lvalue<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    obj_ptr: Value,
+    struct_name: &str,
+) -> Result<Value, CodegenError> {
+    let struct_layout = cx
+        .struct_fields
+        .get(struct_name)
+        .ok_or_else(|| CodegenError {
+            code: ErrorCode::E0400,
+            message: format!("undefined struct: {struct_name}"),
+        })?
+        .clone();
+    let num_fields = cx
+        .builder
+        .ins()
+        .iconst(types::I64, struct_layout.len() as i64);
+    let cow_fid = cx.rt_fns["rt_struct_cow"];
+    let cow_ref = cx.module.declare_func_in_func(cow_fid, cx.builder.func);
+    let cow_call = cx.builder.ins().call(cow_ref, &[obj_ptr, num_fields]);
+    let target = cx.builder.inst_results(cow_call)[0];
+    let same_struct = cx.builder.ins().icmp(IntCC::Equal, obj_ptr, target);
+    let copied_block = cx.builder.create_block();
+    let cow_done_block = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(same_struct, cow_done_block, &[], copied_block, &[]);
+
+    cx.builder.switch_to_block(copied_block);
+    cx.builder.seal_block(copied_block);
+    for (index, (_name, copied_field_ty)) in struct_layout.iter().enumerate() {
+        if is_rc_managed_type(cx, copied_field_ty) {
+            let copied_field =
+                cx.builder
+                    .ins()
+                    .load(cx.ptr_type, MemFlags::new(), target, (index * 8) as i32);
+            retain_if_needed(cx, copied_field, copied_field_ty);
+        }
+    }
+    cx.builder.ins().jump(cow_done_block, &[]);
+
+    cx.builder.switch_to_block(cow_done_block);
+    cx.builder.seal_block(cow_done_block);
+    Ok(target)
+}
+
+fn load_array_element_for_lvalue<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    arr: Value,
+    index: Value,
+    elem_tty: &TurboTy,
+) -> (Value, Value) {
+    let get_fid = cx.rt_fns["rt_array_get"];
+    let get_ref = cx.module.declare_func_in_func(get_fid, cx.builder.func);
+    let get_call = cx.builder.ins().call(get_ref, &[arr, index]);
+    let raw_child = cx.builder.inst_results(get_call)[0];
+    let child = slot_to_typed_value(cx, raw_child, elem_tty).0;
+    (raw_child, child)
+}
+
+fn cow_array_for_lvalue_writeback<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    arr: Value,
+    index: Value,
+    value: Value,
+    elem_tty: &TurboTy,
+) -> Value {
+    let value = value_to_i64_slot(cx, value, elem_tty);
+    let set_fid = cx.rt_fns["rt_array_set"];
+    let set_ref = cx.module.declare_func_in_func(set_fid, cx.builder.func);
+    let call = cx.builder.ins().call(set_ref, &[arr, index, value]);
+    let target = cx.builder.inst_results(call)[0];
+    let same_array = cx.builder.ins().icmp(IntCC::Equal, arr, target);
+    let copied_block = cx.builder.create_block();
+    let done_block = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(same_array, done_block, &[], copied_block, &[]);
+
+    cx.builder.switch_to_block(copied_block);
+    cx.builder.seal_block(copied_block);
+    retain_array_elements_except_index_if_needed(cx, target, elem_tty, index);
+    cx.builder.ins().jump(done_block, &[]);
+
+    cx.builder.switch_to_block(done_block);
+    cx.builder.seal_block(done_block);
+    target
+}
+
+fn lvalue_still_attached<M: Module>(cx: &mut Ctx<'_, M>, lvalue: &CompiledLValue) -> Value {
+    let Some((root_var, _cl_ty, _tty)) = cx.vars.get(&lvalue.root_name) else {
+        return cx.builder.ins().iconst(types::I8, 0);
+    };
+    let root_now = cx.builder.use_var(*root_var);
+    let mut attached = cx
+        .builder
+        .ins()
+        .icmp(IntCC::Equal, root_now, lvalue.root_value);
+
+    for (index, step) in lvalue.steps.iter().enumerate() {
+        let expected_child = lvalue
+            .steps
+            .get(index + 1)
+            .map(|next_step| match next_step {
+                CompiledLValueStep::Field { parent, .. }
+                | CompiledLValueStep::ArrayIndex { parent, .. } => *parent,
+            })
+            .unwrap_or(lvalue.value);
+        let (actual_child, expected_child) = match step {
+            CompiledLValueStep::Field {
+                parent,
+                field_index,
+                field_tty,
+                ..
+            } => {
+                let actual = cx.builder.ins().load(
+                    types::I64,
+                    MemFlags::new(),
+                    *parent,
+                    (*field_index * 8) as i32,
+                );
+                let expected = value_to_i64_slot(cx, expected_child, field_tty);
+                (actual, expected)
+            }
+            CompiledLValueStep::ArrayIndex {
+                parent,
+                index,
+                elem_tty,
+                ..
+            } => {
+                let get_fid = cx.rt_fns["rt_array_get"];
+                let get_ref = cx.module.declare_func_in_func(get_fid, cx.builder.func);
+                let get_call = cx.builder.ins().call(get_ref, &[*parent, *index]);
+                let actual = cx.builder.inst_results(get_call)[0];
+                let expected = value_to_i64_slot(cx, expected_child, elem_tty);
+                (actual, expected)
+            }
+        };
+        let step_attached = cx
+            .builder
+            .ins()
+            .icmp(IntCC::Equal, actual_child, expected_child);
+        attached = cx.builder.ins().band(attached, step_attached);
+    }
+
+    attached
+}
+
+fn release_lvalue_pins<M: Module>(cx: &mut Ctx<'_, M>, lvalue: &CompiledLValue) {
+    release_if_needed(cx, lvalue.root_value, &root_lvalue_tty(lvalue));
+    for (index, step) in lvalue.steps.iter().enumerate() {
+        let (value, ty) = if let Some(next_step) = lvalue.steps.get(index + 1) {
+            match next_step {
+                CompiledLValueStep::Field {
+                    parent, parent_tty, ..
+                }
+                | CompiledLValueStep::ArrayIndex {
+                    parent, parent_tty, ..
+                } => (*parent, parent_tty.clone()),
+            }
+        } else {
+            (lvalue.value, lvalue.tty.clone())
+        };
+        release_if_needed(cx, value, &ty);
+        let _ = step;
+    }
+}
+
+fn root_lvalue_tty(lvalue: &CompiledLValue) -> TurboTy {
+    lvalue
+        .steps
+        .first()
+        .map(|step| match step {
+            CompiledLValueStep::Field { parent_tty, .. }
+            | CompiledLValueStep::ArrayIndex { parent_tty, .. } => parent_tty.clone(),
+        })
+        .unwrap_or_else(|| lvalue.tty.clone())
+}
+
+fn release_detached_assignment_rhs<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    value: Value,
+    ty: &TurboTy,
+    expr: &Spanned<Expr>,
+    retained_borrow: bool,
+) {
+    if !is_rc_managed_type(cx, ty) {
+        return;
+    }
+    if retained_borrow || expr_produces_owned_rc_temp_or_fn_value(cx, expr) {
+        release_if_needed(cx, value, ty);
+    }
+}
+
+fn release_direct_lvalue_pin_if_only_artificial_share<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    lvalue: &CompiledLValue,
+) {
+    if !lvalue.is_direct_root() || !is_rc_managed_type(cx, &lvalue.tty) {
+        return;
+    }
+    let rc = cx
+        .builder
+        .ins()
+        .load(types::I64, MemFlags::new(), lvalue.root_value, -8i32);
+    let only_artificial_share = cx.builder.ins().icmp_imm(IntCC::Equal, rc, 2);
+    let release_block = cx.builder.create_block();
+    let done_block = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(only_artificial_share, release_block, &[], done_block, &[]);
+
+    cx.builder.switch_to_block(release_block);
+    cx.builder.seal_block(release_block);
+    release_if_needed(cx, lvalue.root_value, &lvalue.tty);
+    cx.builder.ins().jump(done_block, &[]);
+
+    cx.builder.switch_to_block(done_block);
+    cx.builder.seal_block(done_block);
+}
+
+fn compile_lvalue_for_mutation<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    expr: &Spanned<Expr>,
+) -> Result<Option<CompiledLValue>, CodegenError> {
+    let mut steps = Vec::new();
+    let Some(root_name) = lvalue_path(expr, &mut steps) else {
+        return Ok(None);
+    };
+    let Some((root_var, _root_cl_ty, root_tty)) = cx.vars.get(root_name).cloned() else {
+        return Err(CodegenError {
+            code: ErrorCode::E0400,
+            message: format!("undefined variable `{root_name}`"),
+        });
+    };
+    if cx.captured_env_vars.contains(&root_var) {
+        return Err(CodegenError {
+            code: ErrorCode::E0400,
+            message: format!(
+                "cannot assign to captured variable `{root_name}`; closure captures are immutable snapshots"
+            ),
+        });
+    }
+
+    let mut current = cx.builder.use_var(root_var);
+    let root_value = current;
+    let mut current_tty = root_tty;
+    if is_rc_managed_type(cx, &current_tty) {
+        retain_if_needed(cx, current, &current_tty);
+    }
+    let mut compiled_steps = Vec::new();
+
+    for step in steps {
+        match step {
+            LValueStep::Field(field) => {
+                let struct_name = match &current_tty {
+                    TurboTy::Struct(name) => name.clone(),
+                    _ => {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0400,
+                            message: "field assignment through non-struct path".to_string(),
+                        })
+                    }
+                };
+                let struct_layout = cx
+                    .struct_fields
+                    .get(&struct_name)
+                    .ok_or_else(|| CodegenError {
+                        code: ErrorCode::E0400,
+                        message: format!("undefined struct: {struct_name}"),
+                    })?
+                    .clone();
+                let field_index = struct_layout
+                    .iter()
+                    .position(|(name, _)| name == field)
+                    .ok_or_else(|| CodegenError {
+                        code: ErrorCode::E0400,
+                        message: format!("struct `{struct_name}` has no field `{field}`"),
+                    })?;
+                let field_tty = struct_layout[field_index].1.clone();
+                let (field_value, loaded_tty) =
+                    load_struct_field_slot(cx, current, (field_index * 8) as i32, &field_tty);
+                compiled_steps.push(CompiledLValueStep::Field {
+                    parent: current,
+                    parent_tty: current_tty.clone(),
+                    field_index,
+                    field_tty: field_tty.clone(),
+                });
+                current = field_value;
+                current_tty = loaded_tty;
+                if is_rc_managed_type(cx, &current_tty) {
+                    retain_if_needed(cx, current, &current_tty);
+                }
+            }
+            LValueStep::Index(index_expr) => {
+                let elem_tty = match &current_tty {
+                    TurboTy::Array(inner) => *inner.clone(),
+                    _ => {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0400,
+                            message: "index assignment through non-array path".to_string(),
+                        })
+                    }
+                };
+                let idx = compile_index_as_i64(cx, current, index_expr)?;
+                let (raw_child, child) = load_array_element_for_lvalue(cx, current, idx, &elem_tty);
+                let _ = raw_child;
+                compiled_steps.push(CompiledLValueStep::ArrayIndex {
+                    parent: current,
+                    parent_tty: current_tty.clone(),
+                    index: idx,
+                    elem_tty: elem_tty.clone(),
+                });
+                current = child;
+                current_tty = elem_tty;
+                if is_rc_managed_type(cx, &current_tty) {
+                    retain_if_needed(cx, current, &current_tty);
+                }
+            }
+        }
+    }
+
+    Ok(Some(CompiledLValue {
+        root_name: root_name.to_string(),
+        root_value,
+        value: current,
+        tty: current_tty,
+        steps: compiled_steps,
+    }))
+}
+
+fn writeback_lvalue<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    lvalue: &CompiledLValue,
+    mut current: Value,
+    mut current_tty: TurboTy,
+) -> Result<(), CodegenError> {
+    for step in lvalue.steps.iter().rev() {
+        match step {
+            CompiledLValueStep::Field {
+                parent,
+                parent_tty,
+                field_index,
+                field_tty,
+            } => {
+                let struct_name = match parent_tty {
+                    TurboTy::Struct(name) => name.as_str(),
+                    _ => {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0400,
+                            message: "field assignment through non-struct path".to_string(),
+                        })
+                    }
+                };
+                let target = cow_struct_for_lvalue(cx, *parent, struct_name)?;
+                release_pin_if_unchanged(cx, *parent, target, parent_tty);
+                let old_value = cx.builder.ins().load(
+                    cx.ptr_type,
+                    MemFlags::new(),
+                    target,
+                    (*field_index * 8) as i32,
+                );
+                let stored = value_to_i64_slot(cx, current, &current_tty);
+                release_slot_if_replaced(cx, old_value, stored, field_tty);
+                cx.builder
+                    .ins()
+                    .store(MemFlags::new(), stored, target, (*field_index * 8) as i32);
+                current = target;
+                current_tty = parent_tty.clone();
+            }
+            CompiledLValueStep::ArrayIndex {
+                parent,
+                parent_tty,
+                index,
+                elem_tty,
+            } => {
+                let target = cow_array_for_lvalue_writeback(cx, *parent, *index, current, elem_tty);
+                release_pin_if_unchanged(cx, *parent, target, parent_tty);
+                current = target;
+                current_tty = parent_tty.clone();
+            }
+        }
+    }
+
+    if let Some((var, _cl_ty, _tty)) = cx.vars.get(&lvalue.root_name) {
+        let var = *var;
+        release_slot_if_replaced(cx, lvalue.root_value, current, &root_lvalue_tty(lvalue));
+        cx.builder.def_var(var, current);
+    }
+    Ok(())
+}
+
 fn compile_expr_inner<M: Module>(
     cx: &mut Ctx<'_, M>,
     expr: &Spanned<Expr>,
@@ -284,7 +818,7 @@ fn compile_expr_inner<M: Module>(
             } else if let Some(tail) = tail_expr {
                 let result = compile_expr(cx, tail)?;
                 if let Some((value, tty)) = result.as_ref() {
-                    if !expr_produces_owned_rc_temp(cx, tail) {
+                    if !expr_produces_owned_rc_temp_or_fn_value(cx, tail) {
                         retain_if_needed(cx, *value, tty);
                     }
                 }
@@ -355,6 +889,14 @@ fn compile_expr_inner<M: Module>(
                     if name == target {
                         if let Some((var, _, TurboTy::Str)) = cx.vars.get(target) {
                             let var = *var;
+                            if cx.captured_env_vars.contains(&var) {
+                                return Err(CodegenError {
+                                    code: ErrorCode::E0400,
+                                    message: format!(
+                                        "cannot assign to captured variable `{target}`; closure captures are immutable snapshots"
+                                    ),
+                                });
+                            }
                             let current = cx.builder.use_var(var);
                             let (rhs, rhs_tty) =
                                 compile_expr(cx, right)?.ok_or_else(|| CodegenError {
@@ -400,6 +942,14 @@ fn compile_expr_inner<M: Module>(
             })?;
             let var = *var;
             let prev_tty = prev_tty.clone();
+            if cx.captured_env_vars.contains(&var) {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: format!(
+                        "cannot assign to captured variable `{target}`; closure captures are immutable snapshots"
+                    ),
+                });
+            }
 
             if is_rc_managed_type(cx, &prev_tty) && is_rc_managed_type(cx, &tty) {
                 // Assignment to refcounted values must handle aliasing as:
@@ -470,6 +1020,14 @@ fn compile_expr_inner<M: Module>(
             })?;
             let var = *var;
             let tty = tty.clone();
+            if cx.captured_env_vars.contains(&var) {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: format!(
+                        "cannot assign to captured variable `{target}`; closure captures are immutable snapshots"
+                    ),
+                });
+            }
             let lhs = cx.builder.use_var(var);
             let mut result = compile_binop(cx, lhs, *op, rhs, &tty)?;
             if matches!(tty, TurboTy::U32)
@@ -497,11 +1055,17 @@ fn compile_expr_inner<M: Module>(
             field,
             value,
         } => {
-            let (obj_ptr, obj_tty) = compile_expr(cx, object)?.ok_or_else(|| CodegenError {
-                code: ErrorCode::E0400,
-                message: "expected a value, but sub-expression has unit type".to_string(),
-            })?;
-            let (val, _) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
+            let compiled_lvalue = compile_lvalue_for_mutation(cx, object)?;
+            let (obj_ptr, obj_tty) = if let Some(lvalue) = &compiled_lvalue {
+                (lvalue.value, lvalue.tty.clone())
+            } else {
+                let (obj_ptr, obj_tty) = compile_expr(cx, object)?.ok_or_else(|| CodegenError {
+                    code: ErrorCode::E0400,
+                    message: "expected a value, but sub-expression has unit type".to_string(),
+                })?;
+                (obj_ptr, obj_tty)
+            };
+            let (val, val_tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
@@ -532,9 +1096,80 @@ fn compile_expr_inner<M: Module>(
                     code: ErrorCode::E0400,
                     message: format!("struct `{struct_name}` has no field `{field}`"),
                 })?;
-            let field_tty = struct_layout[field_index].1.clone();
+            let mut field_tty = struct_layout[field_index].1.clone();
+            let mut field_uses_concrete_generic_metadata = false;
+            let field_is_erased_generic = cx
+                .generic_struct_fields
+                .get(&struct_name)
+                .is_some_and(|fields| fields.contains(field));
+            if let Expr::Ident(name) = &object.node {
+                if let Some(concrete_fields) = cx.generic_struct_field_overrides.get(name) {
+                    if let Some((_, concrete_tty)) =
+                        concrete_fields.iter().find(|(n, _)| n == field)
+                    {
+                        field_tty = concrete_tty.clone();
+                        field_uses_concrete_generic_metadata = true;
+                    }
+                }
+            }
+            if field_is_erased_generic && !field_uses_concrete_generic_metadata {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: format!(
+                        "cannot assign to generic field `{field}` without concrete field metadata"
+                    ),
+                });
+            }
+            if field_uses_concrete_generic_metadata && val_tty != field_tty {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: format!(
+                        "cannot assign `{:?}` to generic field `{}` of concrete type `{:?}`",
+                        val_tty, field, field_tty
+                    ),
+                });
+            }
+            if !field_uses_concrete_generic_metadata
+                && struct_layout[field_index].1 == TurboTy::Int
+                && val_tty != TurboTy::Int
+            {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: format!(
+                        "cannot assign `{:?}` to generic field `{}` stored as an erased int slot",
+                        val_tty, field
+                    ),
+                });
+            }
 
             let offset = (field_index * 8) as i32;
+            let lvalue_done_block = if let Some(lvalue) = &compiled_lvalue {
+                let attached = lvalue_still_attached(cx, lvalue);
+                let attached_block = cx.builder.create_block();
+                let detached_block = cx.builder.create_block();
+                let done_block = cx.builder.create_block();
+                cx.builder
+                    .ins()
+                    .brif(attached, attached_block, &[], detached_block, &[]);
+
+                cx.builder.switch_to_block(detached_block);
+                cx.builder.seal_block(detached_block);
+                release_detached_assignment_rhs(cx, val, &field_tty, value, false);
+                release_lvalue_pins(cx, lvalue);
+                cx.builder.ins().jump(done_block, &[]);
+
+                cx.builder.switch_to_block(attached_block);
+                cx.builder.seal_block(attached_block);
+                Some(done_block)
+            } else {
+                None
+            };
+            let direct_lvalue_pin_is_runtime_owned = compiled_lvalue
+                .as_ref()
+                .is_some_and(CompiledLValue::is_direct_root);
+            if let Some(lvalue) = &compiled_lvalue {
+                release_direct_lvalue_pin_if_only_artificial_share(cx, lvalue);
+            }
 
             // Copy-on-write: structs carry the same refcount header as arrays,
             // so a `let b = a` / `mut`-param / array-element copy can leave two
@@ -575,15 +1210,8 @@ fn compile_expr_inner<M: Module>(
 
             cx.builder.switch_to_block(cow_done_block);
             cx.builder.seal_block(cow_done_block);
-
-            // If we mutated through a named binding, repoint it at the (possibly
-            // new) copy so subsequent reads see the mutation. Mirrors the
-            // variable rebind in `IndexAssign`.
-            if let Expr::Ident(name) = &object.node {
-                if let Some((var, _cl_ty, _tty)) = cx.vars.get(name) {
-                    let var = *var;
-                    cx.builder.def_var(var, target);
-                }
+            if compiled_lvalue.is_some() && !direct_lvalue_pin_is_runtime_owned {
+                release_pin_if_unchanged(cx, obj_ptr, target, &obj_tty);
             }
 
             let val = value_to_i64_slot(cx, val, &field_tty);
@@ -600,6 +1228,14 @@ fn compile_expr_inner<M: Module>(
             }
 
             cx.builder.ins().store(MemFlags::new(), val, target, offset);
+            if let Some(lvalue) = &compiled_lvalue {
+                writeback_lvalue(cx, lvalue, target, obj_tty.clone())?;
+            }
+            if let Some(done_block) = lvalue_done_block {
+                cx.builder.ins().jump(done_block, &[]);
+                cx.builder.switch_to_block(done_block);
+                cx.builder.seal_block(done_block);
+            }
             Ok(None)
         }
 
@@ -608,10 +1244,16 @@ fn compile_expr_inner<M: Module>(
             index,
             value,
         } => {
-            let (arr, arr_tty) = compile_expr(cx, object)?.ok_or_else(|| CodegenError {
-                code: ErrorCode::E0400,
-                message: "expected a value, but sub-expression has unit type".to_string(),
-            })?;
+            let compiled_lvalue = compile_lvalue_for_mutation(cx, object)?;
+            let (arr, arr_tty) = if let Some(lvalue) = &compiled_lvalue {
+                (lvalue.value, lvalue.tty.clone())
+            } else {
+                let (arr, arr_tty) = compile_expr(cx, object)?.ok_or_else(|| CodegenError {
+                    code: ErrorCode::E0400,
+                    message: "expected a value, but sub-expression has unit type".to_string(),
+                })?;
+                (arr, arr_tty)
+            };
             let elem_tty = match &arr_tty {
                 TurboTy::Array(inner) => *inner.clone(),
                 _ => TurboTy::Int,
@@ -665,7 +1307,27 @@ fn compile_expr_inner<M: Module>(
             if elem_is_rc && value_borrows_existing {
                 retain_if_needed(cx, val, &elem_tty);
             }
+            let lvalue_done_block = if let Some(lvalue) = &compiled_lvalue {
+                let attached = lvalue_still_attached(cx, lvalue);
+                let attached_block = cx.builder.create_block();
+                let detached_block = cx.builder.create_block();
+                let done_block = cx.builder.create_block();
+                cx.builder
+                    .ins()
+                    .brif(attached, attached_block, &[], detached_block, &[]);
 
+                cx.builder.switch_to_block(detached_block);
+                cx.builder.seal_block(detached_block);
+                release_detached_assignment_rhs(cx, val, &elem_tty, value, value_borrows_existing);
+                release_lvalue_pins(cx, lvalue);
+                cx.builder.ins().jump(done_block, &[]);
+
+                cx.builder.switch_to_block(attached_block);
+                cx.builder.seal_block(attached_block);
+                Some(done_block)
+            } else {
+                None
+            };
             if cx.is_unsafe {
                 // @unsafe: skip COW check and bounds check — direct store
                 let data_base = cx.builder.ins().iadd_imm(arr, 8);
@@ -681,6 +1343,12 @@ fn compile_expr_inner<M: Module>(
                     release_if_needed(cx, old_val, &elem_tty);
                 }
             } else {
+                let direct_lvalue_pin_is_runtime_owned = compiled_lvalue
+                    .as_ref()
+                    .is_some_and(CompiledLValue::is_direct_root);
+                if let Some(lvalue) = &compiled_lvalue {
+                    release_direct_lvalue_pin_if_only_artificial_share(cx, lvalue);
+                }
                 // COW check: if refcount > 1, call rt_array_set (slow/copy path)
                 let rc = cx
                     .builder
@@ -747,55 +1415,19 @@ fn compile_expr_inner<M: Module>(
                 cx.builder.seal_block(merge_block);
                 let new_arr = cx.builder.block_params(merge_block)[0];
 
-                if let Expr::Ident(name) = &object.node {
-                    if let Some((var, _cl_ty, _tty)) = cx.vars.get(name) {
-                        let var = *var;
-                        cx.builder.def_var(var, new_arr);
-                    }
-                } else if let Expr::FieldAccess {
-                    object: base_object,
-                    field,
-                } = &object.node
-                {
-                    let (base_ptr, base_tty) =
-                        compile_expr(cx, base_object)?.ok_or_else(|| CodegenError {
-                            code: ErrorCode::E0400,
-                            message: "expected a value, but sub-expression has unit type"
-                                .to_string(),
-                        })?;
-                    let struct_name = match &base_tty {
-                        TurboTy::Struct(name) => name.clone(),
-                        _ => {
-                            return Err(CodegenError {
-                                code: ErrorCode::E0400,
-                                message: "index assignment through field on non-struct type"
-                                    .to_string(),
-                            })
-                        }
-                    };
-                    let struct_layout =
-                        cx.struct_fields
-                            .get(&struct_name)
-                            .ok_or_else(|| CodegenError {
-                                code: ErrorCode::E0400,
-                                message: format!("undefined struct: {struct_name}"),
-                            })?;
-                    let field_index = struct_layout
-                        .iter()
-                        .position(|(name, _)| name == field)
-                        .ok_or_else(|| CodegenError {
-                            code: ErrorCode::E0400,
-                            message: format!("struct `{struct_name}` has no field `{field}`"),
-                        })?;
-                    cx.builder.ins().store(
-                        MemFlags::new(),
-                        new_arr,
-                        base_ptr,
-                        (field_index * 8) as i32,
-                    );
+                if compiled_lvalue.is_some() && !direct_lvalue_pin_is_runtime_owned {
+                    release_pin_if_unchanged(cx, arr, new_arr, &arr_tty);
+                }
+                if let Some(lvalue) = &compiled_lvalue {
+                    writeback_lvalue(cx, lvalue, new_arr, arr_tty.clone())?;
                 }
             }
 
+            if let Some(done_block) = lvalue_done_block {
+                cx.builder.ins().jump(done_block, &[]);
+                cx.builder.switch_to_block(done_block);
+                cx.builder.seal_block(done_block);
+            }
             Ok(None)
         }
 
@@ -846,6 +1478,15 @@ fn compile_expr_inner<M: Module>(
             let span_start = expr.span.start;
             if let Some(thunk_name) = cx.spawn_thunks.get(&span_start).cloned() {
                 if let Expr::Call { callee, args } = &inner.node {
+                    if args.len() > 64 {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0403,
+                            message: format!(
+                                "spawn supports at most 64 arguments, found {}",
+                                args.len()
+                            ),
+                        });
+                    }
                     if let Expr::Ident(callee_name) = &callee.node {
                         // Determine the return type of the spawned function
                         let inner_ret_tty = cx
@@ -867,22 +1508,29 @@ fn compile_expr_inner<M: Module>(
                         let target_fn_ptr = cx.builder.ins().func_addr(cx.ptr_type, target_fref);
 
                         // Compile all arguments. Alongside each value we track
-                        // whether the argument is a heap string, building a
-                        // pointer mask so rt_spawn_with_args can deep-copy
-                        // arena-backed string args before they cross the thread
-                        // boundary (arena-escape fix, issue #56).
+                        // whether the argument is a heap string or function value.
+                        // The string mask lets rt_spawn_with_args deep-copy arena
+                        // strings; the function mask lets the AOT runtime reject
+                        // request-arena closure records before they cross a thread
+                        // boundary.
                         let mut arg_vals = Vec::new();
-                        let mut owned_string_arg_temps = Vec::new();
+                        let mut owned_spawn_arg_temps = Vec::new();
                         let mut ptr_mask: i64 = 0;
+                        let mut fn_mask: i64 = 0;
                         for arg in args {
                             if let Some((val, tty)) = compile_expr(cx, arg)? {
+                                let owned_temp = expr_produces_owned_rc_temp_or_fn_value(cx, arg);
                                 if matches!(tty, TurboTy::Str) && arg_vals.len() < 64 {
                                     ptr_mask |= 1i64 << arg_vals.len();
                                 }
-                                if matches!(tty, TurboTy::Str)
-                                    && expr_produces_owned_rc_temp(cx, arg)
-                                {
-                                    owned_string_arg_temps.push((val, tty.clone()));
+                                if matches!(tty, TurboTy::Fn(_, _)) && !owned_temp {
+                                    retain_if_needed(cx, val, &tty);
+                                }
+                                if matches!(tty, TurboTy::Fn(_, _)) && arg_vals.len() < 64 {
+                                    fn_mask |= 1i64 << arg_vals.len();
+                                }
+                                if matches!(tty, TurboTy::Str) && owned_temp {
+                                    owned_spawn_arg_temps.push((val, tty.clone()));
                                 }
                                 let val = match tty {
                                     TurboTy::Bool => cx.builder.ins().sextend(types::I64, val),
@@ -926,19 +1574,26 @@ fn compile_expr_inner<M: Module>(
                         let thunk_fref = cx.module.declare_func_in_func(thunk_fid, cx.builder.func);
                         let thunk_fn_ptr = cx.builder.ins().func_addr(cx.ptr_type, thunk_fref);
 
-                        // Call rt_spawn_with_args(thunk_ptr, args_ptr, ptr_mask,
-                        // num_args) -> handle
+                        // Call rt_spawn_with_args(thunk_ptr, args_ptr, str_mask,
+                        // fn_mask, num_args) -> handle
                         let spawn_fid = cx.rt_fns["rt_spawn_with_args"];
                         let spawn_fref = cx.module.declare_func_in_func(spawn_fid, cx.builder.func);
                         let ptr_mask_val = cx.builder.ins().iconst(types::I64, ptr_mask);
+                        let fn_mask_val = cx.builder.ins().iconst(types::I64, fn_mask);
                         let num_args_val =
                             cx.builder.ins().iconst(types::I64, arg_vals.len() as i64);
                         let call = cx.builder.ins().call(
                             spawn_fref,
-                            &[thunk_fn_ptr, args_ptr, ptr_mask_val, num_args_val],
+                            &[
+                                thunk_fn_ptr,
+                                args_ptr,
+                                ptr_mask_val,
+                                fn_mask_val,
+                                num_args_val,
+                            ],
                         );
                         let handle = cx.builder.inst_results(call)[0];
-                        for (value, tty) in owned_string_arg_temps {
+                        for (value, tty) in owned_spawn_arg_temps {
                             release_if_needed(cx, value, &tty);
                         }
                         let release_fid = cx.rt_fns["rt_release"];
@@ -1348,13 +2003,14 @@ fn compile_expr_inner<M: Module>(
             node_id, params, ..
         } => {
             // Look up the pre-declared closure function by stable AST node id.
-            let (closure_name, closure_ty, _free_vars) =
+            let (closure_name, closure_ty, _free_vars, release_name) =
                 cx.closure_fns.get(node_id).ok_or_else(|| CodegenError {
                     code: ErrorCode::E0400,
                     message: "internal error: closure not found in pre-compiled map".to_string(),
                 })?;
             let closure_ty = closure_ty.clone();
             let closure_name = closure_name.clone();
+            let release_name = release_name.clone();
             let func_id = *cx
                 .user_fns
                 .get(closure_name.as_str())
@@ -1388,7 +2044,9 @@ fn compile_expr_inner<M: Module>(
                 },
             );
 
-            // Allocate environment struct for captured variables
+            // Allocate environment struct for captured variables. Managed
+            // captures are retained as the env's owned references, so escaping
+            // closures remain valid after the parent scope releases its locals.
             let num_captures = captures.len() as i64;
             let env_ptr = if num_captures > 0 {
                 let num_fields_val = cx.builder.ins().iconst(types::I64, num_captures);
@@ -1411,6 +2069,7 @@ fn compile_expr_inner<M: Module>(
                     let offset = (cap_idx * 8) as i32;
 
                     let turbo_ty = turbo_ty.clone();
+                    retain_if_needed(cx, val, &turbo_ty);
                     let val = value_to_i64_slot(cx, val, &turbo_ty);
                     cx.builder
                         .ins()
@@ -1422,11 +2081,13 @@ fn compile_expr_inner<M: Module>(
                 cx.builder.ins().iconst(cx.ptr_type, 0)
             };
 
-            // Allocate closure pair struct: [fn_ptr, env_ptr]
-            let two = cx.builder.ins().iconst(types::I64, 2);
+            // Allocate closure value struct: [fn_ptr, env_ptr, release_env_ptr].
+            // The call ABI reads only the first two slots; typed cleanup uses
+            // the third slot to release captured managed values and the env.
+            let three = cx.builder.ins().iconst(types::I64, 3);
             let alloc_fid = cx.rt_fns["rt_struct_alloc"];
             let alloc_fref = cx.module.declare_func_in_func(alloc_fid, cx.builder.func);
-            let call = cx.builder.ins().call(alloc_fref, &[two]);
+            let call = cx.builder.ins().call(alloc_fref, &[three]);
             let closure_ptr = cx.builder.inst_results(call)[0];
 
             // Store fn_ptr at offset 0
@@ -1437,6 +2098,25 @@ fn compile_expr_inner<M: Module>(
             cx.builder
                 .ins()
                 .store(MemFlags::new(), env_ptr, closure_ptr, 8);
+            let release_ptr = if num_captures > 0 {
+                let release_id =
+                    *cx.user_fns
+                        .get(release_name.as_str())
+                        .ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message: format!(
+                                "internal error: closure release function {} not found",
+                                release_name
+                            ),
+                        })?;
+                let release_ref = cx.module.declare_func_in_func(release_id, cx.builder.func);
+                cx.builder.ins().func_addr(cx.ptr_type, release_ref)
+            } else {
+                cx.builder.ins().iconst(cx.ptr_type, 0)
+            };
+            cx.builder
+                .ins()
+                .store(MemFlags::new(), release_ptr, closure_ptr, 16);
 
             Ok(Some((closure_ptr, closure_ty)))
         }
@@ -1550,7 +2230,7 @@ fn compile_expr_inner<M: Module>(
             })?;
             // The coalesced result owns its RC value on either branch. A
             // borrowed fallback needs a reference just like the some payload.
-            if !expr_produces_owned_rc_temp(cx, default) {
+            if !expr_produces_owned_rc_temp_or_fn_value(cx, default) {
                 retain_if_needed(cx, def_val, &def_tty);
             }
             release_expr_temp_if_needed(cx, opt_val, &opt_tty, value);
@@ -1592,6 +2272,7 @@ pub(crate) fn is_rc_heap_type(ty: &TurboTy) -> bool {
         TurboTy::Str
             | TurboTy::Array(_)
             | TurboTy::Struct(_)
+            | TurboTy::Fn(_, _)
             | TurboTy::Result(_, _)
             | TurboTy::Optional(_)
     )
@@ -1826,7 +2507,8 @@ pub(crate) fn expr_result_borrows_existing_rc<M: Module>(
         return false;
     }
     match &expr.node {
-        Expr::Ident(_) | Expr::Index { .. } | Expr::FieldAccess { .. } => true,
+        Expr::Ident(name) => cx.vars.contains_key(name),
+        Expr::Index { .. } | Expr::FieldAccess { .. } => true,
         Expr::Match { subject, arms } => {
             !expr_produces_owned_rc_temp(cx, subject)
                 && !arms.is_empty()
@@ -1854,6 +2536,7 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
         | Expr::BinaryOp { .. }
         | Expr::Interpolation(_)
         | Expr::Block { .. }
+        | Expr::Closure { .. }
         | Expr::ArrayLit(_)
         | Expr::StructLit { .. }
         | Expr::EnumVariant { .. }
@@ -1861,6 +2544,7 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
         | Expr::ErrExpr(_)
         | Expr::SomeExpr(_)
         | Expr::NoneExpr
+        | Expr::Await(_)
         | Expr::OptionalChain { .. }
         | Expr::NullCoalesce { .. } => true,
         Expr::If {
@@ -1893,13 +2577,26 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
     }
 }
 
+pub(crate) fn expr_produces_owned_rc_temp_or_fn_value<M: Module>(
+    cx: &Ctx<'_, M>,
+    expr: &Spanned<Expr>,
+) -> bool {
+    match &expr.node {
+        Expr::Ident(name) => {
+            !cx.vars.contains_key(name)
+                && cx.user_fns.contains_key(format!("__fnval${name}").as_str())
+        }
+        _ => expr_produces_owned_rc_temp(cx, expr),
+    }
+}
+
 pub(crate) fn release_expr_temp_if_needed<M: Module>(
     cx: &mut Ctx<'_, M>,
     value: Value,
     ty: &TurboTy,
     expr: &Spanned<Expr>,
 ) {
-    if is_rc_managed_type(cx, ty) && expr_produces_owned_rc_temp(cx, expr) {
+    if is_rc_managed_type(cx, ty) && expr_produces_owned_rc_temp_or_fn_value(cx, expr) {
         release_if_needed(cx, value, ty);
     }
 }
@@ -1912,6 +2609,7 @@ pub(crate) fn has_nested_rc_children_with_layouts(
 ) -> bool {
     match ty {
         TurboTy::Array(inner) => is_rc_managed_type_with_layouts(inner, enum_max_slots),
+        TurboTy::Fn(_, _) => true,
         TurboTy::Struct(name) => struct_fields.get(name).is_some_and(|layout| {
             layout
                 .iter()
@@ -2032,18 +2730,21 @@ pub(crate) fn recursive_release_types(
         .collect()
 }
 
-fn release_nested_children_if_needed<M: Module>(cx: &mut Ctx<'_, M>, value: Value, ty: &TurboTy) {
+fn release_nested_children_if_needed<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    value: Value,
+    ty: &TurboTy,
+) -> bool {
     if !has_nested_rc_children(cx, ty) {
-        return;
+        return false;
     }
 
-    let refcount_ptr = cx.builder.ins().iadd_imm(value, -8);
-    let refcount = cx
-        .builder
-        .ins()
-        .atomic_load(types::I64, MemFlags::new(), refcount_ptr);
-    let one = cx.builder.ins().iconst(types::I64, 1);
-    let is_last_ref = cx.builder.ins().icmp(IntCC::Equal, refcount, one);
+    let claim_fid = cx.rt_fns["rt_release_claim"];
+    let claim_ref = cx.module.declare_func_in_func(claim_fid, cx.builder.func);
+    let claim_call = cx.builder.ins().call(claim_ref, &[value]);
+    let claimed = cx.builder.inst_results(claim_call)[0];
+    let zero = cx.builder.ins().iconst(types::I64, 0);
+    let is_last_ref = cx.builder.ins().icmp(IntCC::NotEqual, claimed, zero);
     let release_children_block = cx.builder.create_block();
     let done_block = cx.builder.create_block();
     cx.builder
@@ -2053,10 +2754,14 @@ fn release_nested_children_if_needed<M: Module>(cx: &mut Ctx<'_, M>, value: Valu
     cx.builder.switch_to_block(release_children_block);
     cx.builder.seal_block(release_children_block);
     release_nested_children(cx, value, ty);
+    let free_fid = cx.rt_fns["rt_free_claimed"];
+    let free_ref = cx.module.declare_func_in_func(free_fid, cx.builder.func);
+    cx.builder.ins().call(free_ref, &[value]);
     cx.builder.ins().jump(done_block, &[]);
 
     cx.builder.switch_to_block(done_block);
     cx.builder.seal_block(done_block);
+    true
 }
 
 fn release_nested_children<M: Module>(cx: &mut Ctx<'_, M>, value: Value, ty: &TurboTy) {
@@ -2162,6 +2867,37 @@ fn release_nested_children<M: Module>(cx: &mut Ctx<'_, M>, value: Value, ty: &Tu
             }
 
             cx.builder.ins().jump(done_block, &[]);
+            cx.builder.switch_to_block(done_block);
+            cx.builder.seal_block(done_block);
+        }
+        TurboTy::Fn(_, _) => {
+            let env_ptr = cx
+                .builder
+                .ins()
+                .load(cx.ptr_type, MemFlags::new(), value, 8);
+            let release_ptr = cx
+                .builder
+                .ins()
+                .load(cx.ptr_type, MemFlags::new(), value, 16);
+            let zero = cx.builder.ins().iconst(cx.ptr_type, 0);
+            let has_release = cx.builder.ins().icmp(IntCC::NotEqual, release_ptr, zero);
+            let release_block = cx.builder.create_block();
+            let done_block = cx.builder.create_block();
+            cx.builder
+                .ins()
+                .brif(has_release, release_block, &[], done_block, &[]);
+
+            cx.builder.switch_to_block(release_block);
+            cx.builder.seal_block(release_block);
+            let mut sig = cx.module.make_signature();
+            sig.call_conv = CallConv::Fast;
+            sig.params.push(AbiParam::new(cx.ptr_type));
+            let sig_ref = cx.builder.import_signature(sig);
+            cx.builder
+                .ins()
+                .call_indirect(sig_ref, release_ptr, &[env_ptr]);
+            cx.builder.ins().jump(done_block, &[]);
+
             cx.builder.switch_to_block(done_block);
             cx.builder.seal_block(done_block);
         }
@@ -2289,7 +3025,9 @@ pub(crate) fn release_inline<M: Module>(cx: &mut Ctx<'_, M>, value: Value, ty: &
     if !is_rc_managed_type(cx, ty) {
         return;
     }
-    release_nested_children_if_needed(cx, value, ty);
+    if release_nested_children_if_needed(cx, value, ty) {
+        return;
+    }
     let release_fid = cx.rt_fns["rt_release"];
     let release_ref = cx.module.declare_func_in_func(release_fid, cx.builder.func);
     cx.builder.ins().call(release_ref, &[value]);
@@ -2338,6 +3076,14 @@ fn compile_update_expr<M: Module>(
     })?;
     let var = *var;
     let tty = tty.clone();
+    if cx.captured_env_vars.contains(&var) {
+        return Err(CodegenError {
+            code: ErrorCode::E0400,
+            message: format!(
+                "cannot assign to captured variable `{target}`; closure captures are immutable snapshots"
+            ),
+        });
+    }
     let current = cx.builder.use_var(var);
     let current_cl_ty = cx.builder.func.dfg.value_type(current);
 
@@ -2386,6 +3132,14 @@ fn compile_array_push_expr<M: Module>(
     })?;
     let var = *var;
     let arr_tty = arr_tty.clone();
+    if cx.captured_env_vars.contains(&var) {
+        return Err(CodegenError {
+            code: ErrorCode::E0400,
+            message: format!(
+                "cannot assign to captured variable `{target}`; closure captures are immutable snapshots"
+            ),
+        });
+    }
     let elem_tty = match &arr_tty {
         TurboTy::Array(inner) => *inner.clone(),
         _ => {
@@ -2742,7 +3496,7 @@ fn remember_owned_call_arg_temp<M: Module>(
     tty: &TurboTy,
     arg: &Spanned<Expr>,
 ) {
-    if is_rc_managed_type(cx, tty) && expr_produces_owned_rc_temp(cx, arg) {
+    if is_rc_managed_type(cx, tty) && expr_produces_owned_rc_temp_or_fn_value(cx, arg) {
         owned_arg_temps.push(OwnedCallArgTemp {
             value,
             tty: tty.clone(),
@@ -2780,7 +3534,10 @@ fn retain_owned_mut_call_arg_if_needed<M: Module>(
     arg: &Spanned<Expr>,
     is_mut_param: bool,
 ) {
-    if is_mut_param && is_rc_managed_type(cx, tty) && expr_produces_owned_rc_temp(cx, arg) {
+    if is_mut_param
+        && is_rc_managed_type(cx, tty)
+        && expr_produces_owned_rc_temp_or_fn_value(cx, arg)
+    {
         retain_if_needed(cx, value, tty);
     }
 }
@@ -3076,7 +3833,12 @@ fn compile_call<M: Module>(
             message: "callee expression produced no value".to_string(),
         })?;
         if let TurboTy::Fn(param_tys, ret_ty) = callee_tty {
-            return compile_indirect_call_from_value(cx, callee_val, &param_tys, &ret_ty, args);
+            let result =
+                compile_indirect_call_from_value(cx, callee_val, &param_tys, &ret_ty, args)?;
+            if expr_produces_owned_rc_temp_or_fn_value(cx, callee) {
+                release_if_needed(cx, callee_val, &TurboTy::Fn(param_tys, ret_ty));
+            }
+            return Ok(result);
         }
         return Err(CodegenError {
             code: ErrorCode::E0530,
@@ -3108,6 +3870,7 @@ fn compile_call<M: Module>(
         "int_to_float" => compile_builtin_int_to_float(cx, args),
         "str_from_char" => compile_builtin_str_from_char(cx, args),
         "to_str" => compile_to_str_builtin(cx, args),
+        "__ts_number_text" => compile_ts_number_text_builtin(cx, args),
         // Stdlib string builtins
         "split" => compile_stdlib_split(cx, args),
         "trim" => compile_stdlib_str1(cx, args, "rt_str_trim"),
@@ -3647,12 +4410,13 @@ fn compile_closure_call<M: Module>(
 }
 
 /// Emit an indirect call through a first-class function value. Every function
-/// value — a closure or a named function used as a value — is a heap pair
-/// `[fn_ptr, env_ptr]` whose `fn_ptr` targets an env-first `CallConv::Fast`
-/// entry (closures compile that way directly; named functions are wrapped in an
-/// env-first adapter). This loads the pair, builds the env-first signature,
-/// reconciles float/int register classes for uniform-i64 slots, emits
-/// `call_indirect`, and reinterprets a float return arriving through an i64 slot.
+/// value — a closure or a named function used as a value — is a heap record
+/// `[fn_ptr, env_ptr, release_env_ptr]` whose `fn_ptr` targets an env-first
+/// `CallConv::Fast` entry (closures compile that way directly; named functions
+/// are wrapped in an env-first adapter). This loads the callable slots, builds
+/// the env-first signature, reconciles float/int register classes for uniform
+/// i64 slots, emits `call_indirect`, and reinterprets a float return arriving
+/// through an i64 slot.
 pub(crate) fn compile_indirect_call_from_value<M: Module>(
     cx: &mut Ctx<'_, M>,
     closure_ptr: Value,
@@ -3660,7 +4424,9 @@ pub(crate) fn compile_indirect_call_from_value<M: Module>(
     ret_ty: &TurboTy,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    // Function value is a pair struct: [fn_ptr, env_ptr]
+    // Function value is a heap record: [fn_ptr, env_ptr, release_env_ptr].
+    let closure_tty = TurboTy::Fn(param_tys.to_vec(), Box::new(ret_ty.clone()));
+    retain_if_needed(cx, closure_ptr, &closure_tty);
     let fn_ptr = cx
         .builder
         .ins()
@@ -3722,6 +4488,7 @@ pub(crate) fn compile_indirect_call_from_value<M: Module>(
     let results = cx.builder.inst_results(call).to_vec();
     if results.is_empty() {
         release_owned_call_arg_temps(cx, &owned_arg_temps);
+        release_if_needed(cx, closure_ptr, &closure_tty);
         Ok(None)
     } else {
         let mut result = results[0];
@@ -3737,6 +4504,7 @@ pub(crate) fn compile_indirect_call_from_value<M: Module>(
             }
         }
         release_owned_call_arg_temps(cx, &owned_arg_temps);
+        release_if_needed(cx, closure_ptr, &closure_tty);
         Ok(Some((result, ret_tty)))
     }
 }
@@ -3772,17 +4540,20 @@ fn compile_named_fn_value<M: Module>(
     let adapter_ref = cx.module.declare_func_in_func(adapter_fid, cx.builder.func);
     let fn_ptr = cx.builder.ins().func_addr(cx.ptr_type, adapter_ref);
 
-    // Allocate the closure pair [fn_ptr, env_ptr] with a null env.
-    let two = cx.builder.ins().iconst(types::I64, 2);
+    // Allocate the closure pair [fn_ptr, env_ptr, release_env_ptr] with a null env.
+    let three = cx.builder.ins().iconst(types::I64, 3);
     let alloc_fid = cx.rt_fns["rt_struct_alloc"];
     let alloc_fref = cx.module.declare_func_in_func(alloc_fid, cx.builder.func);
-    let call = cx.builder.ins().call(alloc_fref, &[two]);
+    let call = cx.builder.ins().call(alloc_fref, &[three]);
     let pair_ptr = cx.builder.inst_results(call)[0];
     let null_env = cx.builder.ins().iconst(cx.ptr_type, 0);
     cx.builder.ins().store(MemFlags::new(), fn_ptr, pair_ptr, 0);
     cx.builder
         .ins()
         .store(MemFlags::new(), null_env, pair_ptr, 8);
+    cx.builder
+        .ins()
+        .store(MemFlags::new(), null_env, pair_ptr, 16);
 
     Ok(Some(Some((
         pair_ptr,

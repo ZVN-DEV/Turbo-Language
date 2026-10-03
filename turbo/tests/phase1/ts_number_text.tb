@@ -1,0 +1,28 @@
+fn show_parsed(s: str) {
+    match str_to_float(s) {
+        ok(value) => print(__ts_number_text(value))
+        err(msg) => print(msg)
+    }
+}
+
+fn main() {
+    print(__ts_number_text(0.0))
+    print(__ts_number_text(-0.0))
+    print(__ts_number_text(2.0))
+    print(__ts_number_text(2.5))
+    print(__ts_number_text(0.1))
+    print(__ts_number_text(0.0000001))
+    print(__ts_number_text(0.000001))
+    print(__ts_number_text(100000000000000000000.0))
+    print(__ts_number_text(1000000000000000000000.0))
+    print(__ts_number_text(100000000000000000000000.0))
+    show_parsed("1.7976931348623157e308")
+    show_parsed("5e-324")
+    show_parsed("5.8581906792798084e-244")
+    print(__ts_number_text(1.0 / 0.0))
+    print(__ts_number_text(-1.0 / 0.0))
+    print(__ts_number_text(0.0 / 0.0))
+
+    print(2.0)
+    print(to_str(2.0))
+}

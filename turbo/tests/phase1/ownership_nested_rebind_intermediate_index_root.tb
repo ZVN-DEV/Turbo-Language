@@ -1,0 +1,9 @@
+fn main() {
+    let mut grid = [[1]]
+    let old = grid
+
+    grid[{ grid = [[9]]; 0 }][0] = 2
+
+    print(grid[0][0])
+    print(old[0][0])
+}

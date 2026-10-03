@@ -1,0 +1,16 @@
+// WASM f64 values stored in generic i64 slots must round-trip by bit pattern.
+// This covers array index reads, struct field reads, unary negation, and
+// conditional expressions over those leaves.
+
+struct Box { value: f64, alt: f64 }
+
+fn main() {
+    let xs: [f64] = [1.5, 2.5]
+    let b = Box { value: 3.5, alt: 4.25 }
+
+    print(xs[0])
+    print(-xs[1])
+    print(b.value)
+    print(-b.alt)
+    print(if true { xs[1] } else { b.value })
+}

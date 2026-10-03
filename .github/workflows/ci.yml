@@ -102,6 +102,42 @@ jobs:
       - name: Allocation calibration and recursive ownership (JIT and AOT)
         run: cargo test -p turbo-cli --features allocation-profile --manifest-path turbo/Cargo.toml --test allocation_profile --test recursive_types --test tree_workload --test json_extract --test json_workload --test destructure_ownership
 
+  native-qualification:
+    name: Installed CLI/LSP native qualification (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: stable
+
+      - uses: actions/cache@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            turbo/target
+          key: ${{ runner.os }}-cargo-native-qualification-${{ hashFiles('turbo/Cargo.lock') }}
+
+      - name: Build staged release binaries
+        run: cargo build --release --workspace --manifest-path turbo/Cargo.toml
+
+      - name: Runner unit tests
+        run: python3 -m unittest scripts/test_native_qualification.py -v
+
+      - name: Staged CLI/LSP 2027 native smoke
+        run: |
+          python3 scripts/native_qualification.py \
+            --turbolang turbo/target/release/turbolang \
+            --turbo-lsp turbo/target/release/turbo-lsp \
+            --include-wasm-diagnostic \
+            --json "native-qualification-${{ runner.os }}.json"
+
   test-windows:
     name: test-windows (experimental, advisory)
     runs-on: windows-latest
@@ -230,6 +266,15 @@ jobs:
             fi
           done
           exit "$fail"
+
+      - name: Staged CLI/LSP 2027 native smoke (advisory)
+        shell: bash
+        run: |
+          python scripts/native_qualification.py \
+            --turbolang turbo/target/release/turbolang.exe \
+            --turbo-lsp turbo/target/release/turbo-lsp.exe \
+            --include-wasm-diagnostic \
+            --json native-qualification-Windows.json
 
   integration:
     name: Integration tests (${{ matrix.os }})

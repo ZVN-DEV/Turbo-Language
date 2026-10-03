@@ -1,0 +1,17 @@
+fn label(x: int) -> str {
+    "n{x}"
+}
+
+fn apply(f: fn(int) -> str) -> str {
+    f(5)
+}
+
+fn main() {
+    let mut last = ""
+    let mut i = 0
+    while i < 40 {
+        last = apply(label)
+        i = i + 1
+    }
+    print(last)
+}

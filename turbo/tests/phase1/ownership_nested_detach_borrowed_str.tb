@@ -1,0 +1,13 @@
+fn main() {
+    let mut cube = [[["old"]]]
+    let borrowed = cube[0][0][0]
+    let replacement = [[["newroot"]]]
+
+    cube[0][0][{
+        cube = replacement
+        0
+    }] = borrowed
+
+    print(cube[0][0][0])
+    print(borrowed)
+}

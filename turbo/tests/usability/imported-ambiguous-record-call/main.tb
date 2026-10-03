@@ -1,0 +1,7 @@
+import { consumeEmpty, consumeR } from "./lib.tb";
+
+function main(): void {
+  const x = 7;
+  consumeR({ x });
+  consumeEmpty({});
+}

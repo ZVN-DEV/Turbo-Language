@@ -140,6 +140,8 @@ static char *rt_str_alloc(size_t len);
 static char *rt_str_copy_len(const char *s, size_t len);
 static char *rt_str_empty(void);
 void rt_release(void *data_ptr);
+long long rt_release_claim(void *data_ptr);
+void rt_free_claimed(void *data_ptr);
 void rt_retain(void *data_ptr);
 
 /* True when `s` is a bare integer literal ([-]?[0-9]+), i.e. a whole-valued
@@ -171,6 +173,211 @@ static void rt_format_f64(char *buf, size_t cap, double n) {
         buf[len + 1] = '0';
         buf[len + 2] = '\0';
     }
+}
+
+static int rt_same_f64_bits(double a, double b) {
+    uint64_t ai = 0;
+    uint64_t bi = 0;
+    memcpy(&ai, &a, sizeof(ai));
+    memcpy(&bi, &b, sizeof(bi));
+    return ai == bi;
+}
+
+#ifdef _WIN32
+static _Thread_local _locale_t rt_c_numeric_locale = NULL;
+
+static _locale_t rt_get_c_numeric_locale(void) {
+    if (!rt_c_numeric_locale) {
+        rt_c_numeric_locale = _create_locale(LC_NUMERIC, "C");
+    }
+    if (!rt_c_numeric_locale) {
+        fprintf(stderr, "runtime error: cannot initialize numeric locale\n");
+        exit(1);
+    }
+    return rt_c_numeric_locale;
+}
+#else
+static _Thread_local locale_t rt_c_numeric_locale = (locale_t)0;
+
+static locale_t rt_get_c_numeric_locale(void) {
+    if (!rt_c_numeric_locale) {
+        rt_c_numeric_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    }
+    if (!rt_c_numeric_locale) {
+        fprintf(stderr, "runtime error: cannot initialize numeric locale\n");
+        exit(1);
+    }
+    return rt_c_numeric_locale;
+}
+#endif
+
+static double rt_strtod_c_locale(const char *s, char **end) {
+#ifdef _WIN32
+    double n = _strtod_l(s, end, rt_get_c_numeric_locale());
+    return n;
+#else
+    locale_t loc = rt_get_c_numeric_locale();
+    double n = strtod_l(s, end, loc);
+    return n;
+#endif
+}
+
+static int rt_snprintf_c_locale(char *buf, size_t cap, const char *fmt, int precision, double n) {
+#ifdef _WIN32
+    int len = _snprintf_l(buf, cap, fmt, rt_get_c_numeric_locale(), precision, n);
+    return len;
+#else
+    locale_t loc = rt_get_c_numeric_locale();
+    locale_t old = uselocale(loc);
+    int len = snprintf(buf, cap, fmt, precision, n);
+    uselocale(old);
+    return len;
+#endif
+}
+
+static int rt_ts_candidate_roundtrips(const char *candidate, double n) {
+    char *end = NULL;
+    double parsed = rt_strtod_c_locale(candidate, &end);
+    return end && *end == '\0' && rt_same_f64_bits(parsed, n);
+}
+
+static int rt_parse_scientific_candidate(const char *s, uint64_t *coeff, int *shift) {
+    const char *e = strchr(s, 'e');
+    if (!e) e = strchr(s, 'E');
+    if (!e) return 0;
+
+    uint64_t value = 0;
+    int digits = 0;
+    for (const char *p = s; p < e; p++) {
+        if (*p >= '0' && *p <= '9') {
+            value = value * 10u + (uint64_t)(*p - '0');
+            digits++;
+        }
+    }
+    if (digits == 0) return 0;
+
+    long exp = strtol(e + 1, NULL, 10);
+    *coeff = value;
+    *shift = (int)exp - (digits - 1);
+    return 1;
+}
+
+static void rt_render_ts_decimal(char *buf, size_t cap, int negative, uint64_t coeff, int shift) {
+    while (coeff != 0 && coeff % 10u == 0u) {
+        coeff /= 10u;
+        shift++;
+    }
+
+    char digits[32];
+    snprintf(digits, sizeof(digits), "%llu", (unsigned long long)coeff);
+    int len = (int)strlen(digits);
+    int decimal_pos = len + shift;
+    size_t pos = 0;
+
+    if (negative && pos + 1 < cap) buf[pos++] = '-';
+
+    if (decimal_pos > -6 && decimal_pos <= 21) {
+        if (decimal_pos <= 0) {
+            if (pos + 2 < cap) {
+                buf[pos++] = '0';
+                buf[pos++] = '.';
+            }
+            for (int i = 0; i < -decimal_pos && pos + 1 < cap; i++) {
+                buf[pos++] = '0';
+            }
+            for (int i = 0; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+        } else if (decimal_pos >= len) {
+            for (int i = 0; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+            for (int i = 0; i < decimal_pos - len && pos + 1 < cap; i++) {
+                buf[pos++] = '0';
+            }
+        } else {
+            for (int i = 0; i < decimal_pos && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+            if (pos + 1 < cap) buf[pos++] = '.';
+            for (int i = decimal_pos; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+        }
+    } else {
+        if (pos + 1 < cap) buf[pos++] = digits[0];
+        if (len > 1) {
+            if (pos + 1 < cap) buf[pos++] = '.';
+            for (int i = 1; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+        }
+        int exp = decimal_pos - 1;
+        snprintf(buf + pos, cap - pos, "e%+d", exp);
+        return;
+    }
+
+    buf[pos < cap ? pos : cap - 1] = '\0';
+}
+
+static void rt_format_ts_shortest(char *buf, size_t cap, double n) {
+    int negative = signbit(n) && n != 0.0;
+    double abs_n = fabs(n);
+    char scientific[64];
+    char candidate[96];
+
+    for (int significant = 1; significant <= 17; significant++) {
+        rt_snprintf_c_locale(scientific, sizeof(scientific), "%.*e", significant - 1, abs_n);
+
+        uint64_t coeff = 0;
+        int shift = 0;
+        if (!rt_parse_scientific_candidate(scientific, &coeff, &shift)) continue;
+
+        rt_render_ts_decimal(candidate, sizeof(candidate), negative, coeff, shift);
+        if (rt_ts_candidate_roundtrips(candidate, n)) {
+            snprintf(buf, cap, "%s", candidate);
+            return;
+        }
+
+        if (coeff < UINT64_MAX) {
+            rt_render_ts_decimal(candidate, sizeof(candidate), negative, coeff + 1u, shift);
+            if (rt_ts_candidate_roundtrips(candidate, n)) {
+                snprintf(buf, cap, "%s", candidate);
+                return;
+            }
+        }
+
+        if (coeff > 1u) {
+            rt_render_ts_decimal(candidate, sizeof(candidate), negative, coeff - 1u, shift);
+            if (rt_ts_candidate_roundtrips(candidate, n)) {
+                snprintf(buf, cap, "%s", candidate);
+                return;
+            }
+        }
+    }
+
+    rt_snprintf_c_locale(scientific, sizeof(scientific), "%.*e", 16, abs_n);
+    uint64_t coeff = 0;
+    int shift = 0;
+    if (rt_parse_scientific_candidate(scientific, &coeff, &shift)) {
+        rt_render_ts_decimal(buf, cap, negative, coeff, shift);
+    } else {
+        snprintf(buf, cap, "%s", scientific);
+    }
+}
+
+static void rt_format_ts_number(char *buf, size_t cap, double n) {
+    if (isnan(n)) {
+        snprintf(buf, cap, "NaN");
+        return;
+    }
+    if (isinf(n)) {
+        snprintf(buf, cap, n < 0.0 ? "-Infinity" : "Infinity");
+        return;
+    }
+
+    if (n == 0.0) n = 0.0; /* normalize negative zero */
+    rt_format_ts_shortest(buf, cap, n);
 }
 
 /* ── Per-request arena (P2 — fixes the rt_release no-op leak) ──────────
@@ -585,6 +792,21 @@ static inline long long *rt_rc_refcount_ptr(void *data_ptr) {
     return (long long *)((char *)data_ptr - 8);
 }
 
+static inline int rt_is_arena_backed(const void *data_ptr) {
+    if (!data_ptr) return 0;
+    const long long *rc = (const long long *)((const char *)data_ptr - 8);
+    long long current = __atomic_load_n(rc, __ATOMIC_ACQUIRE);
+    return current == RT_RC_ARENA;
+}
+
+static void rt_reject_arena_fn_escape(const char *context) {
+    fprintf(stderr,
+            "runtime error: closure allocated inside an HTTP request cannot escape via %s; "
+            "create the closure outside the request handler or pass plain data instead\n",
+            context ? context : "persistent handoff");
+    exit(1);
+}
+
 /* Allocate a refcount'd heap object with `data_size` user-data bytes
  * and initial element capacity `cap` (only meaningful for arrays).
  * Returns the data pointer (not the raw allocation base). */
@@ -833,6 +1055,12 @@ const char* rt_u64_to_str(unsigned long long n) {
 const char* rt_f64_to_str(double n) {
     char *buf = rt_str_alloc(63);
     rt_format_f64(buf, 64, n);
+    return buf;
+}
+
+const char* rt_ts_number_text(double n) {
+    char *buf = rt_str_alloc(63);
+    rt_format_ts_number(buf, 64, n);
     return buf;
 }
 
@@ -1483,7 +1711,7 @@ static void *spawn_thread_fn(void *arg) {
  * copy; `num_args` is the argument count. The JIT twin in src/runtime.rs
  * mirrors this behaviour. */
 void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
-                         long long ptr_mask, long long num_args) {
+                         long long ptr_mask, long long fn_mask, long long num_args) {
     /* Use malloc directly — spawn context must outlive the current arena
      * since the spawned thread runs independently of the request lifecycle. */
     spawn_ctx *ctx = (spawn_ctx *)malloc(sizeof(spawn_ctx));
@@ -1505,6 +1733,19 @@ void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
         memset(copy, 0, slots * sizeof(long long));
     }
 
+    if (fn_mask != 0) {
+        long long mask_args = num_args < 64 ? num_args : 64;
+        for (long long i = 0; i < mask_args; i++) {
+            if (!((fn_mask >> i) & 1)) continue;
+            void *fn_record = (void *)(size_t)copy[i + 1];
+            if (rt_is_arena_backed(fn_record)) {
+                free(copy);
+                free(ctx);
+                rt_reject_arena_fn_escape("spawn");
+            }
+        }
+    }
+
     /* Deep-copy flagged string arguments so the spawned thread owns an
      * independent allocation. Detach the current arena while copying so the
      * copy is made through malloc (refcount 1), not back into the arena we are
@@ -1512,7 +1753,8 @@ void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
     if (ptr_mask != 0) {
         turbo_arena *saved_arena = t_current_arena;
         t_current_arena = NULL;
-        for (long long i = 0; i < num_args; i++) {
+        long long mask_args = num_args < 64 ? num_args : 64;
+        for (long long i = 0; i < mask_args; i++) {
             if (!((ptr_mask >> i) & 1)) continue;
             char *s = (char *)(size_t)copy[i + 1];
             if (!s) continue;
@@ -1551,8 +1793,8 @@ long long rt_await_handle(void *handle_ptr) {
 }
 #else /* _WIN32: async spawn/await are NON-CORE (POSIX pthreads) — stub. */
 void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
-                         long long ptr_mask, long long num_args) {
-    (void)thunk; (void)args_ptr; (void)ptr_mask; (void)num_args;
+                         long long ptr_mask, long long fn_mask, long long num_args) {
+    (void)thunk; (void)args_ptr; (void)ptr_mask; (void)fn_mask; (void)num_args;
     TURBO_WIN_AOT_UNSUPPORTED("spawn/async concurrency");
     return NULL;
 }
@@ -2942,7 +3184,7 @@ void rt_mutex_set(const void *mptr, long long value) {
 }
 
 /* Closure callback ABI: (env_ptr, old_value) -> new_value.
- * Closures are passed as a (fn_ptr, env_ptr) pair; see rt_http_route. */
+ * mutex_update is synchronous, so it borrows the fn/env pair only for the call. */
 typedef long long (*mutex_update_fn)(const void *, long long);
 
 /* Atomic read-modify-write: runs `closure(old)` UNDER the lock, stores the
@@ -3725,8 +3967,7 @@ typedef const char* (*route_handler_fn)(const void*, const char*);
 typedef struct {
     char method[16];
     char path[1024];
-    route_handler_fn handler;
-    const void *env_ptr;
+    const void *closure_record;
 } Route;
 
 typedef struct {
@@ -3927,10 +4168,13 @@ long long rt_http_server_public(long long port) {
     return id;
 }
 
-void rt_http_route(long long server_id, const char *method, const char *path, const void *handler, const void *env_ptr) {
+void rt_http_route(long long server_id, const char *method, const char *path, const void *closure_record) {
     if (server_id < 0 || server_id >= http_server_count) {
         fprintf(stderr, "runtime error: invalid HTTP server id %lld\n", server_id);
         return;
+    }
+    if (rt_is_arena_backed(closure_record)) {
+        rt_reject_arena_fn_escape("route registration");
     }
     HttpServerC *srv = &http_servers[server_id];
     if (srv->route_count >= 64) { fprintf(stderr, "error: max 64 routes per server\n"); exit(1); }
@@ -3939,8 +4183,8 @@ void rt_http_route(long long server_id, const char *method, const char *path, co
     srv->routes[idx].method[15] = '\0';
     strncpy(srv->routes[idx].path, path, 1023);
     srv->routes[idx].path[1023] = '\0';
-    srv->routes[idx].handler = (route_handler_fn)handler;
-    srv->routes[idx].env_ptr = env_ptr;
+    rt_retain((void *)closure_record);
+    srv->routes[idx].closure_record = closure_record;
 }
 
 /* ── Connection handler data for pthreads ── */
@@ -4273,7 +4517,10 @@ static void *handle_http_conn(void *arg) {
         for (int i = 0; i < srv->route_count; i++) {
             if (strcmp(srv->routes[i].method, method) == 0 &&
                 strcmp(srv->routes[i].path, path_buf) == 0) {
-                const char *resp = srv->routes[i].handler(srv->routes[i].env_ptr, req_str);
+                const void **closure_slots = (const void **)srv->routes[i].closure_record;
+                route_handler_fn handler = (route_handler_fn)closure_slots[0];
+                const void *env_ptr = closure_slots[1];
+                const char *resp = handler(env_ptr, req_str);
                 if (resp) {
                     int status = 200;
                     char content_type[64];
@@ -4597,8 +4844,8 @@ long long rt_http_server_public(long long port) {
     return 0;
 }
 void rt_http_route(long long server_id, const char *method, const char *path,
-                   const void *handler, const void *env_ptr) {
-    (void)server_id; (void)method; (void)path; (void)handler; (void)env_ptr;
+                   const void *closure_record) {
+    (void)server_id; (void)method; (void)path; (void)closure_record;
     TURBO_WIN_AOT_UNSUPPORTED("the HTTP server");
 }
 void rt_http_listen(long long server_id) {
@@ -4752,6 +4999,29 @@ void rt_release(void *data_ptr) {
         TP_FREE((char *)data_ptr - RT_RC_HEADER_BYTES);
         free((char *)data_ptr - RT_RC_HEADER_BYTES);
     }
+}
+
+long long rt_release_claim(void *data_ptr) {
+    TP_RC(TURBO_RELEASE_CALL);
+    if (!data_ptr) return 0;
+    long long *rc = rt_rc_refcount_ptr(data_ptr);
+    long long current = __atomic_load_n(rc, __ATOMIC_ACQUIRE);
+    if (current == RT_RC_IMMORTAL || current == RT_RC_ARENA) {
+        return 0;
+    }
+    long long prev = __sync_fetch_and_sub(rc, 1);
+    TP_RC(TURBO_RELEASE_OP);
+    if (prev == 1) {
+        __sync_synchronize();
+        return 1;
+    }
+    return 0;
+}
+
+void rt_free_claimed(void *data_ptr) {
+    if (!data_ptr) return;
+    TP_FREE((char *)data_ptr - RT_RC_HEADER_BYTES);
+    free((char *)data_ptr - RT_RC_HEADER_BYTES);
 }
 
 /* Entry point: calls Turbo's main and returns 0.

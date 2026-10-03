@@ -1,0 +1,14 @@
+fn main() {
+    let mut cube = [[[1, 2], [3, 4]]]
+    let cube_alias = cube
+    let plane_alias = cube[0]
+    let row_alias = cube[0][1]
+
+    cube[0][1][0] = 30
+
+    print(cube[0][1][0])
+    print(cube_alias[0][1][0])
+    print(plane_alias[1][0])
+    print(row_alias[0])
+    print(cube[0][1][1])
+}

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use turbo_ast::*;
 
 use crate::scope::VarInfo;
-use crate::{literal_coerces_to, resolve_type_expr, Checker, HandleKind, Ty};
+use crate::{literal_coerces_to, resolve_type_expr, CaptureContext, Checker, HandleKind, Ty};
 
 impl Checker {
     pub(crate) fn check_while(&mut self, expr: &Spanned<Expr>) -> Ty {
@@ -47,6 +47,16 @@ impl Checker {
         let Expr::Spawn(inner) = &expr.node else {
             unreachable!()
         };
+        if let Expr::Call { args, .. } = &inner.node {
+            if args.len() > 64 {
+                self.error(
+                    ErrorCode::E0403,
+                    format!("spawn supports at most 64 arguments, found {}", args.len()),
+                    inner.span.clone(),
+                );
+                return Ty::Error;
+            }
+        }
         let ty = self.check_expr(inner);
         // spawn wraps the result in Future<T>
         if ty.is_error() {
@@ -896,6 +906,11 @@ impl Checker {
         };
         let mut param_types = Vec::new();
         let param_hint = self.closure_param_hint.take();
+        let capture_context = CaptureContext {
+            names: self.visible_var_names(),
+            outer_scope_depth: self.scopes.len(),
+        };
+        self.capture_contexts.push(capture_context);
         self.push_scope();
         for (i, param) in params.iter().enumerate() {
             let ty = if matches!(param.ty.node, TypeExpr::Inferred) {
@@ -947,30 +962,55 @@ impl Checker {
             );
             param_types.push(ty);
         }
-        let body_ty = self.check_expr(body);
-        self.pop_scope();
-
-        let ret_ty = if let Some(rt) = return_type {
+        let declared_ret_ty = if let Some(rt) = return_type {
             match resolve_type_expr(&rt.node, Some(&self.structs), Some(&self.enums)) {
-                Some(ty) => {
-                    if !body_ty.is_error() && !ty.is_error() && body_ty != ty {
-                        self.error(
-                            ErrorCode::E0125,
-                            format!("closure body returns `{body_ty}` but return type is `{ty}`"),
-                            body.span.clone(),
-                        );
-                    }
-                    ty
-                }
+                Some(ty) => Some(ty),
                 None => {
                     self.error(
                         ErrorCode::E0127,
                         "unknown closure return type".to_string(),
                         rt.span.clone(),
                     );
-                    body_ty
+                    None
                 }
             }
+        } else {
+            None
+        };
+
+        let saved_return_type = self.current_return_type.clone();
+        let saved_tail_hint = self.fn_body_tail_hint.clone();
+        if let Some(ty) = &declared_ret_ty {
+            self.current_return_type = ty.clone();
+            self.fn_body_tail_hint = Some(ty.clone());
+        } else {
+            self.current_return_type = Ty::Unit;
+            self.fn_body_tail_hint = None;
+        }
+
+        let body_ty = self.check_expr(body);
+
+        self.current_return_type = saved_return_type;
+        self.fn_body_tail_hint = saved_tail_hint;
+        self.pop_scope();
+        self.capture_contexts.pop();
+
+        let body_has_return = if let Expr::Block { stmts, .. } = &body.node {
+            stmts
+                .last()
+                .is_some_and(|s| matches!(s.node, Stmt::Return(_)))
+        } else {
+            false
+        };
+        let ret_ty = if let Some(ty) = declared_ret_ty {
+            if !body_has_return && !body_ty.is_error() && !ty.is_error() && body_ty != ty {
+                self.error(
+                    ErrorCode::E0125,
+                    format!("closure body returns `{body_ty}` but return type is `{ty}`"),
+                    body.span.clone(),
+                );
+            }
+            ty
         } else {
             body_ty
         };

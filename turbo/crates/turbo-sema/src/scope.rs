@@ -117,6 +117,22 @@ impl Checker {
         found
     }
 
+    pub(crate) fn visible_var_names(&self) -> HashSet<String> {
+        self.scopes
+            .iter()
+            .flat_map(|scope| scope.vars.keys().cloned())
+            .collect()
+    }
+
+    pub(crate) fn var_scope_index(&self, name: &str) -> Option<usize> {
+        self.scopes
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, scope)| scope.vars.contains_key(name))
+            .map(|(index, _)| index)
+    }
+
     pub(crate) fn set_array_len(&mut self, name: &str, len: Option<usize>) {
         let target_index = self
             .scopes

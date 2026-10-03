@@ -286,6 +286,29 @@ impl Checker {
             return Some(Ty::Str);
         }
 
+        if name == "__ts_number_text" {
+            if args.len() != 1 {
+                self.error(
+                    ErrorCode::E0513,
+                    format!(
+                        "__ts_number_text() takes exactly 1 argument, got {}",
+                        args.len()
+                    ),
+                    callee.span.clone(),
+                );
+                return Some(Ty::Error);
+            }
+            let arg_ty = self.check_expr(&args[0]);
+            if !arg_ty.is_error() && !arg_ty.is_float() {
+                self.error(
+                    ErrorCode::E0100,
+                    format!("__ts_number_text() expects number/float, found `{arg_ty}`"),
+                    args[0].span.clone(),
+                );
+            }
+            return Some(Ty::Str);
+        }
+
         // ── Stdlib string functions ──────────────────────
         if name == "split" {
             if args.len() != 2 {

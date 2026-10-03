@@ -27,6 +27,7 @@
 use clap::{Parser, Subcommand};
 use std::path::{Path, PathBuf};
 
+mod convert;
 mod deps;
 mod diagnostics;
 mod doc;
@@ -134,6 +135,14 @@ enum Commands {
         /// Rewrite the source file in place. Omitted by default for dry-run.
         #[arg(long)]
         write: bool,
+    },
+    /// Convert a conservative TypeScript subset to Turbo 2027 (dry-run by default)
+    ConvertTs {
+        /// TypeScript source file; unsupported or reference-sensitive constructs are refused
+        file: PathBuf,
+        /// Create a new .tb file; existing destinations are never overwritten
+        #[arg(short, long)]
+        output: Option<PathBuf>,
     },
     /// Launch the Turbo Playground in your browser
     Playground {
@@ -272,6 +281,25 @@ fn main() {
                 }
                 Err(err) => {
                     eprintln!("\x1b[1;31merror\x1b[0m: {err}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Commands::ConvertTs { file, output } => {
+            match convert::convert_file(&file, output.as_deref()) {
+                Ok(report) => {
+                    if let Some(destination) = report.destination {
+                        println!(
+                            "converted {} to {}",
+                            report.path.display(),
+                            destination.display()
+                        );
+                    } else {
+                        print!("{}", report.output);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("error: {error}");
                     std::process::exit(1);
                 }
             }

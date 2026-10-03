@@ -466,6 +466,32 @@ pub(crate) fn compile_to_str_builtin<M: Module>(
     Ok(Some((str_val, TurboTy::Str)))
 }
 
+pub(crate) fn compile_ts_number_text_builtin<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    args: &[Spanned<Expr>],
+) -> Result<MaybeTyped, CodegenError> {
+    let (val, tty) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message:
+            "compile_ts_number_text_builtin: `&args[0]` produced no value during code generation"
+                .to_string(),
+    })?;
+    let f64_val = match tty {
+        TurboTy::Float => val,
+        _ => {
+            return Err(CodegenError {
+                code: ErrorCode::E0400,
+                message: "__ts_number_text() expects a float/number argument".to_string(),
+            });
+        }
+    };
+    let fid = cx.rt_fns["rt_ts_number_text"];
+    let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+    let call = cx.builder.ins().call(fref, &[f64_val]);
+    let str_val = cx.builder.inst_results(call)[0];
+    Ok(Some((str_val, TurboTy::Str)))
+}
+
 // ── Stdlib builtins ─────────────────────────────────────────────────
 
 /// random() -> f64

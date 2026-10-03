@@ -302,6 +302,10 @@ impl CEmitter {
                 }
             }
             Expr::Closure { .. } => "closure".to_string(),
+            Expr::UnaryOp { op, expr } => match op {
+                UnaryOp::Not => "bool".to_string(),
+                UnaryOp::Neg => self.infer_type_tag(&expr.node),
+            },
             Expr::BinaryOp { left, op, .. } => {
                 match op {
                     BinOp::Eq
@@ -701,6 +705,14 @@ impl CEmitter {
                 }
                 let len = elems.len();
                 let tmp = self.fresh_tmp();
+                let elem_c_type = if elems
+                    .iter()
+                    .any(|elem| self.infer_c_type(&elem.node) == "double")
+                {
+                    "double"
+                } else {
+                    "long long"
+                };
                 // This needs to be in statement context; for expression context,
                 // wrap in a GCC statement expression
                 let mut inner = String::new();
@@ -711,19 +723,20 @@ impl CEmitter {
                 .unwrap();
                 for (i, elem) in elems.iter().enumerate() {
                     let v = self.emit_expr(&elem.node);
-                    write!(
-                        &mut inner,
-                        " ((long long*){tmp})[1 + {i}] = (long long)({v});"
-                    )
-                    .unwrap();
+                    let slot = Self::value_to_slot_expr(&v, elem_c_type);
+                    write!(&mut inner, " ((long long*){tmp})[1 + {i}] = {slot};").unwrap();
                 }
                 write!(&mut inner, " (void*){tmp};").unwrap();
                 format!("({{ {inner} }})")
             }
             Expr::Index { object, index } => {
+                let elem_c_type = self.index_elem_c_type(&object.node);
                 let obj = self.emit_expr(&object.node);
                 let idx = self.emit_expr(&index.node);
-                format!("rt_array_get({obj}, {idx})")
+                let raw = format!("rt_array_get({obj}, {idx})");
+                elem_c_type
+                    .map(|c_type| Self::slot_to_value_expr(&raw, c_type))
+                    .unwrap_or(raw)
             }
             Expr::FieldAccess { object, field } => {
                 // `Enum.Variant` unit-variant references parse as a field
@@ -738,15 +751,19 @@ impl CEmitter {
                         return self.emit_enum_unit_variant(enum_name, field);
                     }
                 }
+                let field_c_type = self.field_c_type(field);
                 let obj = self.emit_expr(&object.node);
                 // Determine field index from struct layout
                 // For now, use a generic field access via slot offset
                 // We'll need to know the struct type to determine the field index
                 // Fallback: treat as method-like access
-                format!(
+                let raw = format!(
                     "((long long*){obj})[{field_idx}]",
                     field_idx = self.get_field_index_str(&obj, field)
-                )
+                );
+                field_c_type
+                    .map(|c_type| Self::slot_to_value_expr(&raw, c_type))
+                    .unwrap_or(raw)
             }
             // Method calls are represented as Call { callee: FieldAccess { ... }, args }
             // and handled in emit_call()
@@ -761,17 +778,19 @@ impl CEmitter {
                 .unwrap();
                 // Look up the struct layout to emit fields in the correct order
                 if let Some(layout) = self.struct_fields.get(name).cloned() {
-                    for (i, (fname, _fty)) in layout.iter().enumerate() {
+                    for (i, (fname, fty)) in layout.iter().enumerate() {
                         if let Some((_n, val)) = fields.iter().find(|(n, _)| n == fname) {
                             let v = self.emit_expr(&val.node);
-                            write!(&mut inner, " {tmp}[{i}] = (long long)({v});").unwrap();
+                            let slot = Self::value_to_slot_expr(&v, Self::type_to_c(fty));
+                            write!(&mut inner, " {tmp}[{i}] = {slot};").unwrap();
                         }
                     }
                 } else {
                     // No layout known -- emit in order given
                     for (i, (_fname, val)) in fields.iter().enumerate() {
                         let v = self.emit_expr(&val.node);
-                        write!(&mut inner, " {tmp}[{i}] = (long long)({v});").unwrap();
+                        let slot = Self::value_to_slot_expr(&v, self.infer_c_type(&val.node));
+                        write!(&mut inner, " {tmp}[{i}] = {slot};").unwrap();
                     }
                 }
                 write!(&mut inner, " (void*){tmp};").unwrap();
@@ -859,20 +878,24 @@ impl CEmitter {
                 field,
                 value,
             } => {
+                let field_c_type = self.field_c_type(field).unwrap_or("long long");
                 let obj = self.emit_expr(&object.node);
                 let val = self.emit_expr(&value.node);
                 let field_idx = self.get_field_index_str(&obj, field);
-                format!("(((long long*){obj})[{field_idx}] = (long long)({val}))")
+                let slot = Self::value_to_slot_expr(&val, field_c_type);
+                format!("(((long long*){obj})[{field_idx}] = {slot}, {val})")
             }
             Expr::IndexAssign {
                 object,
                 index,
                 value,
             } => {
+                let elem_c_type = self.index_elem_c_type(&object.node).unwrap_or("long long");
                 let obj = self.emit_expr(&object.node);
                 let idx = self.emit_expr(&index.node);
                 let val = self.emit_expr(&value.node);
-                format!("(rt_array_set({obj}, {idx}, {val}), {val})")
+                let slot = Self::value_to_slot_expr(&val, elem_c_type);
+                format!("(rt_array_set({obj}, {idx}, {slot}), {val})")
             }
             Expr::Closure {
                 params,
@@ -1506,6 +1529,14 @@ impl CEmitter {
             }
         };
 
+        if fn_name == "__ts_number_text" {
+            self.record_unsupported(
+                "__ts_number_text() native TypeScript number formatting helper",
+                Some(&callee.span),
+            );
+            return "0 /* unsupported __ts_number_text */".to_string();
+        }
+
         // Data-carrying enum variant construction. The parser rewrites
         // `Shape.Circle(5)` into `Call { callee: Ident("Circle"),
         // args: [Ident("Shape"), 5] }`, so a leading ident arg naming a known
@@ -2074,6 +2105,39 @@ impl CEmitter {
             }
         }
         found
+    }
+
+    fn field_c_type(&self, field: &str) -> Option<&'static str> {
+        self.field_type_expr(field).map(Self::type_to_c)
+    }
+
+    fn index_elem_c_type(&self, object: &Expr) -> Option<&'static str> {
+        if let Expr::Ident(name) = object {
+            if let Some(TypeExpr::Array(inner)) = self.var_type_exprs.get(name) {
+                return Some(Self::type_to_c(&inner.node));
+            }
+        }
+        None
+    }
+
+    fn value_to_slot_expr(value: &str, c_type: &str) -> String {
+        if c_type == "double" {
+            format!(
+                "({{ union {{ double d; long long l; }} _u; _u.d = (double)({value}); _u.l; }})"
+            )
+        } else {
+            format!("(long long)({value})")
+        }
+    }
+
+    fn slot_to_value_expr(slot: &str, c_type: &str) -> String {
+        if c_type == "double" {
+            format!(
+                "({{ union {{ double d; long long l; }} _u; _u.l = (long long)({slot}); _u.d; }})"
+            )
+        } else {
+            format!("({c_type})({slot})")
+        }
     }
 
     fn get_field_index_str(&mut self, _obj_expr: &str, field: &str) -> String {
@@ -4267,6 +4331,24 @@ fn main() {
         assert!(
             err.message.contains("generic HashMap<K, V>") && err.message.contains("wasm target"),
             "diagnostic should identify typed HashMap as unsupported on WASM: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn ts_number_text_fails_loud_on_wasm_target() {
+        let err = try_compile_to_c(
+            r#"
+fn main() {
+    print(__ts_number_text(2.0))
+}
+"#,
+        )
+        .expect_err("__ts_number_text must be native-only on WASM");
+        assert_eq!(err.code, ErrorCode::E0403);
+        assert!(
+            err.message.contains("__ts_number_text") && err.message.contains("WASM backend"),
+            "diagnostic should identify the native-only helper: {}",
             err.message
         );
     }

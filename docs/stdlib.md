@@ -1,7 +1,13 @@
 # Turbo Standard Library Reference
 
-> All functions that take a value as their first argument support both free-function and method syntax via UFCS (Uniform Function Call Syntax):
-> `trim(s)` and `s.trim()` are equivalent.
+Unless labelled **2027**, examples on this page use the legacy 2026 surface.
+Select the edition through `turbo.toml` or `--edition`; see
+[Getting Started](GETTING-STARTED.md) for the experimental 2027 source build.
+
+Most value-first functions also support method syntax through UFCS:
+`trim(s)` and `s.trim()` return the same value. Edition 2027 array `push` is an
+important exception: the method mutates its receiver and returns its length,
+while free `push(array, value)` is functional and returns an array.
 
 ---
 
@@ -16,6 +22,12 @@ print(true)
 ```
 
 Prints a value to stdout followed by a newline. Accepts any type.
+
+In edition 2027, ordinary numeric literals and `number` calculations use binary64.
+Integral floating values print with a `.0` suffix, including inside template
+strings: `print(2)` prints `2.0`, while `print(2 as i64)` prints `2`. This is Turbo's
+native numeric rendering, not JavaScript's `Number.toString` contract. Legacy
+integer programs retain their existing rendering.
 
 ### read_line
 
@@ -419,7 +431,9 @@ let n = [1, 2, 3].len()    // 3
 let n = len([10, 20])      // 2
 ```
 
-Returns the number of elements in an array.
+Returns the number of elements in an array. In edition 2027, `array.length` is
+also available and returns `number`; use an explicit native cast when an API
+requires an integer type.
 
 ### push
 
@@ -430,6 +444,25 @@ arr = push(arr, 5)         // [1, 2, 3, 4, 5]
 ```
 
 Appends an element to the end of an array. Returns a new array (copy-on-write semantics). Reassign the result to the original variable.
+
+**2027 method form:**
+
+```turbo
+function main(): void {
+  const values = [1, 2];
+  const alias = values;
+  const length = values.push(3);
+  print(length);       // 3.0
+  print(values[2]);    // 3.0
+  print(alias.length); // 2.0
+}
+```
+
+Do not write `values = values.push(3)` in 2027: the returned value is a length,
+not an array. `const` prevents rebinding, not data mutation. Aliases remain
+isolated by Turbo's copy-on-write semantics, unlike JavaScript shared arrays.
+The free-function `push(values, 3)` still returns a new array without rebinding
+`values`; this distinction lets legacy functional code retain explicit intent.
 
 ### sort
 
@@ -460,6 +493,10 @@ let names = ["a", "b"].map(|s: str| -> str { s.upper() })
 ```
 
 Transforms each element of an array by applying a function, returning a new array of the results.
+
+In edition 2027, `const doubled = values.map((value) => value * 2)` is the
+TypeScript-familiar form. Discarding a `map` result never mutates the input.
+Legacy statement-position COW rewriting is edition-specific, not a 2027 rule.
 
 ### filter
 

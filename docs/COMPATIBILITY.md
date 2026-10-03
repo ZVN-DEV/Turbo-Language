@@ -22,6 +22,47 @@ in particular, the current shape of Windows support.
 ¹ Compiled in as a fail-loud runtime-error stub — see "Windows AOT" below.
 ² Requires an LLVM/`wasm-ld` + WASI sysroot toolchain.
 
+### Experimental 2027 source qualification
+
+The 2027 surface and subset TypeScript converter remain unreleased source-build
+features. A configured CI matrix is not proof that the current source passed on
+every target; qualify the actual binaries you plan to distribute.
+
+The installed-toolchain runner stages **both** CLI and LSP into a clean path with
+spaces, verifies the generated project's edition before modifying it, and checks
+JIT, native AOT, imports, file/JSON I/O, and both LSP entry points:
+
+```bash
+python3 scripts/native_qualification.py \
+  --turbolang turbo/target/release/turbolang \
+  --turbo-lsp turbo/target/release/turbo-lsp \
+  --json native-qualification.json
+```
+
+For the bounded numeric WASI oracle, add `--require-wasi-execution` and optionally
+`--wasmtime /path/to/wasmtime`. This fails if tooling, compilation, execution, or
+the independent output oracle fails. Without that flag, optional WASI diagnostics
+are recorded as optional/incomplete and do not certify the backend.
+
+Fractional array/field storage and unary/conditional numeric expressions now have
+native/WASI regression oracles. This is not browser integration, whole-language
+WASM parity, or managed-closure ownership qualification on WASM. TypeScript
+conversion's internal number-text helper is native-only and fails explicitly for
+WASM. Windows networking/concurrency stubs remain unsupported as described below.
+
+Native callback captures are immutable snapshots with retained managed values.
+In AOT HTTP handlers, request-arena-backed callbacks cannot escape into a worker
+or a registered route: the runtime rejects that handoff instead of retaining
+memory that will disappear at request completion. Heap-backed callbacks remain
+supported. `spawn` accepts at most 64 arguments, matching its ownership masks.
+Active routes retain their handlers; there is no server-teardown API yet.
+
+Array binding methods such as `items.push(value)` return the new length.
+Field-receiver push (`box.items.push(value)`) currently supports statement use
+only; consuming its returned length is rejected. This avoids bypassing nested
+copy-on-write writeback. Use an explicit array binding when a returned length
+is needed; full field-receiver value support remains roadmap work.
+
 ## Windows
 
 ### JIT (Tier A)

@@ -179,6 +179,8 @@ def main() -> int:
     parser.add_argument("--baseline-ref", help="Git revision used to build the pinned baseline compiler")
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--samples", type=int, default=9)
+    parser.add_argument("--include-managed-records", action="store_true",
+                        help="Also compare the managed invoice workload; baseline must support edition 2027")
     parser.add_argument("--out-dir", type=Path, default=RESULTS)
     args = parser.parse_args()
 
@@ -222,6 +224,16 @@ def main() -> int:
             },
         }
 
+        if args.include_managed_records:
+            for suffix, compiler in [("baseline", args.baseline), ("candidate", args.candidate)]:
+                label = f"managed_records_2027_{suffix}"
+                programs[label] = {
+                    "compiler": compiler,
+                    "source": FIXTURES / "managed_records_2027.tb",
+                    "edition": "2027",
+                    "binary": tmpdir / f"{label}.exe",
+                }
+
         for item in programs.values():
             build(item["compiler"], item["source"], item["binary"], item["edition"])
 
@@ -231,6 +243,12 @@ def main() -> int:
             "float_legacy_baseline": float_oracle(),
             "number_2027_candidate": float_oracle(),
         }
+        if args.include_managed_records:
+            # Independent fixed-input oracle: two paid invoices >=10 sum32.5,
+            # first doubled25 and count2; 200000 identical rounds are exact dyadic sums.
+            expected = f"{(12.5 + 20 + 2 * 12.5 + 2) * 200000:.1f}\n"
+            for suffix in ["baseline", "candidate"]:
+                expected_by_label[f"managed_records_2027_{suffix}"] = expected
         stdout_hash_by_label = {
             label: validate_oracle(label, item["binary"], expected_by_label[label])
             for label, item in programs.items()
@@ -276,6 +294,7 @@ def main() -> int:
             for path in sorted(FIXTURES.glob("*.tb"))
         },
         "samples_requested": args.samples,
+        "managed_records_included": args.include_managed_records,
         "note": "Raw alternating native execution samples only; no compile-time/startup qualification or marketing claim.",
     }
     (out_dir / "metadata.json").write_text(json.dumps(metadata, indent=2, sort_keys=True) + "\n")

@@ -1,0 +1,13 @@
+export type R = {
+  x: number;
+}
+
+export type Empty = {}
+
+export function consumeR(r: R): void {
+  print(r.x);
+}
+
+export function consumeEmpty(e: Empty): void {
+  print(0);
+}

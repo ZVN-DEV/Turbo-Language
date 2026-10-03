@@ -1,0 +1,13 @@
+type R = {
+  x: number;
+}
+
+function use(cb: (r: R) => void): void {
+  cb({ x: 4 });
+}
+
+function main(): void {
+  use((r: R) => {
+    print(r.x);
+  });
+}

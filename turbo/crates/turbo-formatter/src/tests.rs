@@ -415,6 +415,57 @@ fn typescript_edition_does_not_reverse_legacy_cow_assignments() {
 }
 
 #[test]
+fn checked_outcome_distinguishes_refusal_from_canonical_source() {
+    let input = "function main(): void {\n  /* block */\n  print(\"hello\");\n}\n";
+    let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+    assert_eq!(outcome.output(), input);
+    assert!(matches!(
+        outcome,
+        FormatOutcome::Refused {
+            reason: FormatRefusalReason::BlockCommentsUnsupported,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn typescript_edition_formats_record_arrays_without_ast_drift() {
+    let input = "type Invoice = {customer:string; amount:number; paid:boolean;};\nfunction main(): void {\nreport(\"base\", [\n  Invoice { customer: \"Ada\", amount: 12.5, paid: true },\n  Invoice { customer: \"Bea\", amount: 7, paid: false },\n], 10);\n}\n";
+    let expected = "type Invoice = {\n  customer: string;\n  amount: number;\n  paid: boolean;\n};\n\nfunction main(): void {\n  report(\n    \"base\",\n    [\n      Invoice { customer: \"Ada\", amount: 12.5, paid: true },\n      Invoice { customer: \"Bea\", amount: 7, paid: false },\n    ],\n    10\n  );\n}\n";
+    let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+    assert_eq!(
+        outcome,
+        FormatOutcome::Changed {
+            formatted: expected.to_string()
+        }
+    );
+    assert!(ast_equivalent_with_edition(
+        input,
+        outcome.output(),
+        Edition::TypeScript2027
+    ));
+    assert_eq!(
+        format_source_checked_with_edition(outcome.output(), Edition::TypeScript2027),
+        FormatOutcome::Canonical {
+            formatted: expected.to_string()
+        }
+    );
+}
+
+#[test]
+fn typescript_edition_preserves_ternary_value_expressions() {
+    let input =
+        "function main(): void {\n  const count = 0;\n  const first = count === 0 ? 0 : 1;\n}\n";
+    let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+    assert_eq!(
+        outcome,
+        FormatOutcome::Canonical {
+            formatted: input.to_string()
+        }
+    );
+}
+
+#[test]
 fn render_module_uses_exports_and_record_metadata() {
     let input = "export type User = {name:string; active:boolean;};\nexport function greet(user:User): string {return user.name;}\n";
     let (tokens, lex_errors) = tokenize(input);

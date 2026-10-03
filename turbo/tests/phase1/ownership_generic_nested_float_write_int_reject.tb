@@ -1,0 +1,9 @@
+struct Box<T> {
+    value: T,
+}
+
+fn main() {
+    let mut boxes = [Box { value: 2.5 }]
+    boxes[0].value = 2
+    print(boxes[0].value)
+}

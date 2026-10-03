@@ -5,7 +5,7 @@ use cranelift_module::Module;
 use turbo_ast::*;
 
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
-use crate::{compile_expr, Ctx};
+use crate::{compile_expr, expr_produces_owned_rc_temp_or_fn_value, release_if_needed, Ctx};
 
 /// channel() -> Channel (pointer)
 pub(crate) fn compile_builtin_channel<M: Module>(
@@ -151,7 +151,7 @@ pub(crate) fn compile_builtin_mutex_update<M: Module>(
             "compile_builtin_mutex_update: `&args[0]` produced no value during code generation"
                 .to_string(),
     })?;
-    let (closure_ptr, _fn_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
+    let (closure_ptr, fn_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message:
             "compile_builtin_mutex_update: `&args[1]` produced no value during code generation"
@@ -171,6 +171,9 @@ pub(crate) fn compile_builtin_mutex_update<M: Module>(
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[m_val, fn_ptr, env_ptr]);
     let result = cx.builder.inst_results(call)[0];
+    if expr_produces_owned_rc_temp_or_fn_value(cx, &args[1]) {
+        release_if_needed(cx, closure_ptr, &fn_tty);
+    }
     Ok(Some((result, TurboTy::Int)))
 }
 

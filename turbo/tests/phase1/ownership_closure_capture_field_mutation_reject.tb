@@ -1,0 +1,16 @@
+struct Box {
+    value: i64,
+}
+
+fn make_bad(mut box: Box) -> fn() -> i64 {
+    || -> i64 {
+        box.value = box.value + 1
+        box.value
+    }
+}
+
+fn main() {
+    let f = make_bad(Box { value: 1 })
+    print(f())
+    print(f())
+}

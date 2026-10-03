@@ -1,0 +1,12 @@
+fn inc() -> int {
+    41 + 1
+}
+
+fn pick() -> fn() -> int {
+    inc
+}
+
+fn main() {
+    let f = pick()
+    print(f())
+}

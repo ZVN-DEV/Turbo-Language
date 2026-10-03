@@ -26,6 +26,8 @@
 //! assert_eq!(module.items.len(), 1);
 //! ```
 
+use std::collections::{HashMap, HashSet};
+
 use turbo_ast::*;
 use turbo_lexer::{Spanned as LexSpanned, Token};
 
@@ -65,7 +67,12 @@ struct Parser {
     edition: Edition,
     exports: Vec<String>,
     records: Vec<String>,
+    record_fields: HashMap<String, Vec<(String, Spanned<TypeExpr>)>>,
+    function_params: HashMap<String, Vec<Spanned<TypeExpr>>>,
     return_type_stack: Vec<Option<Spanned<TypeExpr>>>,
+    expr_expected_stack: Vec<Option<Spanned<TypeExpr>>>,
+    local_binding_scopes: Vec<HashSet<String>>,
+    local_scope_seeds: Vec<Vec<String>>,
     /// Current nesting depth; incremented on entry to recursive constructs.
     depth: usize,
 }
@@ -88,7 +95,12 @@ impl Parser {
             edition,
             exports: Vec::new(),
             records: Vec::new(),
+            record_fields: HashMap::new(),
+            function_params: HashMap::new(),
             return_type_stack: Vec::new(),
+            expr_expected_stack: Vec::new(),
+            local_binding_scopes: Vec::new(),
+            local_scope_seeds: Vec::new(),
             depth: 0,
         }
     }
@@ -275,6 +287,26 @@ impl Parser {
         }
     }
 
+    fn token_is_ident_like(tok: &Token) -> bool {
+        matches!(tok, Token::Ident(_)) || Self::soft_keyword_ident(tok).is_some()
+    }
+
+    fn lookahead_typescript_object_lit(&self) -> bool {
+        if !self.is_typescript() || !matches!(self.peek(), Some(Token::LBrace)) {
+            return false;
+        }
+        let Some(first) = self.tokens.get(self.pos + 1).map(|t| &t.value) else {
+            return false;
+        };
+        if !Self::token_is_ident_like(first) {
+            return false;
+        }
+        matches!(
+            self.tokens.get(self.pos + 2).map(|t| &t.value),
+            Some(Token::Colon) | Some(Token::Comma)
+        )
+    }
+
     fn expect_ident(&mut self) -> Result<(String, Span), ParseError> {
         if let Some(Token::Ident(_)) = self.peek() {
             let tok = self.advance();
@@ -408,6 +440,13 @@ impl Parser {
                         .map(|t| t.span.end)
                         .unwrap_or(start);
                     self.records.push(s.name.clone());
+                    self.record_fields.insert(
+                        s.name.clone(),
+                        s.fields
+                            .iter()
+                            .map(|field| (field.name.clone(), field.ty.clone()))
+                            .collect(),
+                    );
                     return Ok(Spanned::new(Item::Struct(s), start..end));
                 }
                 let e = self.parse_enum_def()?;
@@ -458,7 +497,7 @@ impl Parser {
                     None
                 };
                 self.expect(&Token::Eq)?;
-                let value = self.parse_expr()?;
+                let value = self.parse_expr_with_expected(ty.as_ref())?;
                 let end = value.span.end;
                 Ok(Spanned::new(
                     Item::Const(ConstDef { name, ty, value }),
@@ -933,11 +972,17 @@ impl Parser {
         } else {
             None
         };
+        self.function_params.insert(
+            name.clone(),
+            params.iter().map(|param| param.ty.clone()).collect(),
+        );
 
         // Parse the body as a raw block — the COW rewrite pass will handle
         // the value-vs-statement distinction top-down using this function's
         // return type.
         self.return_type_stack.push(return_type.clone());
+        self.local_scope_seeds
+            .push(params.iter().map(|param| param.name.clone()).collect());
         let mut body = self.parse_block()?;
         self.return_type_stack.pop();
         if self.is_typescript() {
@@ -1308,6 +1353,9 @@ impl Parser {
         self.enter_nesting()?;
         let start = self.peek_span().start;
         self.expect(&Token::LBrace)?;
+        let seeded_bindings = self.local_scope_seeds.pop().unwrap_or_default();
+        self.local_binding_scopes
+            .push(seeded_bindings.into_iter().collect());
 
         let mut stmts = Vec::new();
         let mut tail_expr: Option<Box<Spanned<Expr>>> = None;
@@ -1363,6 +1411,7 @@ impl Parser {
 
         let end = self.peek_span().end;
         self.expect(&Token::RBrace)?;
+        self.local_binding_scopes.pop();
 
         self.exit_nesting();
         Ok(Spanned::new(Expr::Block { stmts, tail_expr }, start..end))
@@ -1411,6 +1460,9 @@ impl Parser {
             self.expect(&Token::Eq)?;
             let value = self.parse_expr()?;
             let end = value.span.end;
+            for field in &fields {
+                self.define_local_binding(field.clone());
+            }
             return Ok(Spanned::new(
                 Stmt::LetDestructure {
                     mutable,
@@ -1431,6 +1483,19 @@ impl Parser {
             None
         };
 
+        if self.is_typescript()
+            && ty.is_some()
+            && matches!(self.peek(), Some(Token::Semi) | Some(Token::RBrace) | None)
+        {
+            return Err(ParseError {
+                code: ErrorCode::E0001,
+                message: format!(
+                    "binding `{name}` requires an initializer in this edition; write `{name}: <type> = <expression>`"
+                ),
+                span: self.peek_span(),
+            });
+        }
+
         let eq_span = self.expect(&Token::Eq)?;
 
         // Empty right-hand side: `let x =` with nothing after the `=` before the
@@ -1446,19 +1511,9 @@ impl Parser {
             });
         }
 
-        let value = if self.is_typescript() && matches!(self.peek(), Some(Token::LBrace)) {
-            if let Some(struct_name) = ty.as_ref().and_then(|t| match &t.node {
-                TypeExpr::Named(name) => Some(name.clone()),
-                _ => None,
-            }) {
-                self.parse_struct_lit(struct_name, self.peek_span().start)?
-            } else {
-                self.parse_expr()?
-            }
-        } else {
-            self.parse_expr()?
-        };
+        let value = self.parse_expr_with_expected(ty.as_ref())?;
         let end = value.span.end;
+        self.define_local_binding(name.clone());
 
         Ok(Spanned::new(
             Stmt::Let {
@@ -1479,23 +1534,12 @@ impl Parser {
         let value = if matches!(self.peek(), Some(Token::RBrace) | None) {
             None
         } else {
-            if self.is_typescript() && matches!(self.peek(), Some(Token::LBrace)) {
-                if let Some(struct_name) = self
-                    .return_type_stack
-                    .last()
-                    .and_then(|t| t.as_ref())
-                    .and_then(|t| match &t.node {
-                        TypeExpr::Named(name) => Some(name.clone()),
-                        _ => None,
-                    })
-                {
-                    Some(self.parse_struct_lit(struct_name, self.peek_span().start)?)
-                } else {
-                    Some(self.parse_expr()?)
-                }
-            } else {
-                Some(self.parse_expr()?)
-            }
+            let expected = self
+                .return_type_stack
+                .last()
+                .and_then(|t| t.as_ref())
+                .cloned();
+            Some(self.parse_expr_with_expected(expected.as_ref())?)
         };
 
         let end = value.as_ref().map(|v| v.span.end).unwrap_or(start + 6);
@@ -1518,9 +1562,72 @@ impl Parser {
         // overflow the compiler's stack before a more specific construct
         // (parens, blocks, if/match) bumps the depth itself.
         self.enter_nesting()?;
-        let result = self.parse_expr_inner();
+        let result = if self.is_typescript() {
+            if let Some(expected) = self.current_expr_expected() {
+                if matches!(self.peek(), Some(Token::LBrace)) {
+                    if let Some(struct_name) = Self::record_type_name(&expected.node) {
+                        self.parse_struct_lit(struct_name, self.peek_span().start)
+                    } else {
+                        self.parse_expr_inner()
+                    }
+                } else if matches!(self.peek(), Some(Token::LBracket)) {
+                    if let Some(element_ty) = Self::array_element_type(&expected.node) {
+                        self.parse_array_lit(Some(element_ty))
+                    } else {
+                        self.parse_expr_inner()
+                    }
+                } else {
+                    self.parse_expr_inner()
+                }
+            } else {
+                self.parse_expr_inner()
+            }
+        } else {
+            self.parse_expr_inner()
+        };
         self.exit_nesting();
         result
+    }
+
+    fn parse_expr_with_expected(
+        &mut self,
+        expected: Option<&Spanned<TypeExpr>>,
+    ) -> Result<Spanned<Expr>, ParseError> {
+        self.expr_expected_stack.push(expected.cloned());
+        let expr = self.parse_expr();
+        self.expr_expected_stack.pop();
+        expr
+    }
+
+    fn current_expr_expected(&self) -> Option<Spanned<TypeExpr>> {
+        self.expr_expected_stack.last().and_then(|ty| ty.clone())
+    }
+
+    fn record_type_name(ty: &TypeExpr) -> Option<String> {
+        match ty {
+            TypeExpr::Named(name) => Some(name.clone()),
+            _ => None,
+        }
+    }
+
+    fn array_element_type(ty: &TypeExpr) -> Option<&Spanned<TypeExpr>> {
+        match ty {
+            TypeExpr::Array(inner) => Some(inner),
+            _ => None,
+        }
+    }
+
+    fn define_local_binding(&mut self, name: String) {
+        if let Some(scope) = self.local_binding_scopes.last_mut() {
+            scope.insert(name);
+        }
+    }
+
+    fn is_local_binding_visible(&self, name: &str) -> bool {
+        self.local_binding_scopes
+            .iter()
+            .rev()
+            .any(|scope| scope.contains(name))
     }
 
     fn parse_expr_inner(&mut self) -> Result<Spanned<Expr>, ParseError> {
@@ -1632,10 +1739,11 @@ impl Parser {
         }
 
         if self.is_typescript() && matches!(self.peek(), Some(Token::Question)) {
+            let branch_expected = self.current_expr_expected();
             self.advance();
-            let then_expr = self.parse_expr()?;
+            let then_expr = self.parse_expr_with_expected(branch_expected.as_ref())?;
             self.expect(&Token::Colon)?;
-            let else_expr = self.parse_expr()?;
+            let else_expr = self.parse_expr_with_expected(branch_expected.as_ref())?;
             let span = result.span.start..else_expr.span.end;
             let then_span = then_expr.span.clone();
             let else_span = else_expr.span.clone();
@@ -1866,8 +1974,16 @@ impl Parser {
         loop {
             if matches!(self.peek(), Some(Token::LParen)) {
                 // Function call
+                let expected_args = match &expr.node {
+                    Expr::Ident(name)
+                        if self.is_typescript() && !self.is_local_binding_visible(name) =>
+                    {
+                        self.function_params.get(name).cloned()
+                    }
+                    _ => None,
+                };
                 self.advance();
-                let args = self.parse_call_args()?;
+                let args = self.parse_call_args(expected_args.as_deref())?;
                 let end = self.peek_span().end;
                 self.expect(&Token::RParen)?;
                 let span = expr.span.start..end;
@@ -1913,7 +2029,7 @@ impl Parser {
                     // Method-style call: expr.method(args) => method(expr, args)
                     let expr_start = expr.span.start;
                     self.advance(); // consume (
-                    let mut args = self.parse_call_args()?;
+                    let mut args = self.parse_call_args(None)?;
                     let end = self.peek_span().end;
                     self.expect(&Token::RParen)?;
                     args.insert(0, expr);
@@ -2013,9 +2129,25 @@ impl Parser {
         self.expect(&Token::LBrace)?;
         let mut fields = Vec::new();
         while !matches!(self.peek(), Some(Token::RBrace) | None) {
-            let (field_name, _) = self.expect_ident()?;
-            self.expect(&Token::Colon)?;
-            let value = self.parse_expr()?;
+            let (field_name, field_span) = self.expect_ident()?;
+            let expected = self
+                .record_fields
+                .get(&name)
+                .and_then(|fields| {
+                    fields
+                        .iter()
+                        .find(|(candidate, _)| candidate == &field_name)
+                })
+                .map(|(_, ty)| ty.clone());
+            let value = if matches!(self.peek(), Some(Token::Colon)) {
+                self.advance();
+                self.parse_expr_with_expected(expected.as_ref())?
+            } else if self.is_typescript() {
+                Spanned::new(Expr::Ident(field_name.clone()), field_span)
+            } else {
+                self.expect(&Token::Colon)?;
+                self.parse_expr_with_expected(expected.as_ref())?
+            };
             fields.push((field_name, value));
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
@@ -2026,14 +2158,19 @@ impl Parser {
         Ok(Spanned::new(Expr::StructLit { name, fields }, start..end))
     }
 
-    fn parse_call_args(&mut self) -> Result<Vec<Spanned<Expr>>, ParseError> {
+    fn parse_call_args(
+        &mut self,
+        expected_args: Option<&[Spanned<TypeExpr>]>,
+    ) -> Result<Vec<Spanned<Expr>>, ParseError> {
         let mut args = Vec::new();
         if matches!(self.peek(), Some(Token::RParen)) {
             return Ok(args);
         }
 
         loop {
-            args.push(self.parse_expr()?);
+            let arg_index = args.len();
+            let expected = expected_args.and_then(|args| args.get(arg_index));
+            args.push(self.parse_expr_with_expected(expected)?);
             if matches!(self.peek(), Some(Token::Comma)) {
                 self.advance();
                 // Allow trailing comma before `)`
@@ -2046,6 +2183,34 @@ impl Parser {
         }
 
         Ok(args)
+    }
+
+    fn parse_array_lit(
+        &mut self,
+        expected_element: Option<&Spanned<TypeExpr>>,
+    ) -> Result<Spanned<Expr>, ParseError> {
+        let start = self.peek_span().start;
+        self.enter_nesting()?;
+        self.advance(); // consume [
+        let mut elements = Vec::new();
+        if !matches!(self.peek(), Some(Token::RBracket)) {
+            loop {
+                elements.push(self.parse_expr_with_expected(expected_element)?);
+                if matches!(self.peek(), Some(Token::Comma)) {
+                    self.advance();
+                    // Allow trailing comma before `]`
+                    if matches!(self.peek(), Some(Token::RBracket)) {
+                        break;
+                    }
+                } else {
+                    break;
+                }
+            }
+        }
+        let end = self.peek_span().end;
+        self.expect(&Token::RBracket)?;
+        self.exit_nesting();
+        Ok(Spanned::new(Expr::ArrayLit(elements), start..end))
     }
 
     fn parse_atom(&mut self) -> Result<Spanned<Expr>, ParseError> {
@@ -2178,30 +2343,7 @@ impl Parser {
                 self.exit_nesting();
                 Ok(expr)
             }
-            Some(Token::LBracket) => {
-                // Array literal: [expr, expr, ...]
-                self.enter_nesting()?;
-                self.advance(); // consume [
-                let mut elements = Vec::new();
-                if !matches!(self.peek(), Some(Token::RBracket)) {
-                    loop {
-                        elements.push(self.parse_expr()?);
-                        if matches!(self.peek(), Some(Token::Comma)) {
-                            self.advance();
-                            // Allow trailing comma before `]`
-                            if matches!(self.peek(), Some(Token::RBracket)) {
-                                break;
-                            }
-                        } else {
-                            break;
-                        }
-                    }
-                }
-                let end = self.peek_span().end;
-                self.expect(&Token::RBracket)?;
-                self.exit_nesting();
-                Ok(Spanned::new(Expr::ArrayLit(elements), start..end))
-            }
+            Some(Token::LBracket) => self.parse_array_lit(None),
             Some(Token::Ok) => {
                 let start = self.advance().span.start;
                 self.expect(&Token::LParen)?;
@@ -2235,6 +2377,9 @@ impl Parser {
             Some(Token::For) => self.parse_for_expr(),
             Some(Token::Match) => self.parse_match_expr(),
             Some(Token::LBrace) => {
+                if self.lookahead_typescript_object_lit() {
+                    return self.parse_struct_lit(String::new(), start);
+                }
                 // Disambiguate: map literal vs block
                 let save_pos = self.pos;
                 let start = self.peek_span().start;
@@ -2291,7 +2436,7 @@ impl Parser {
                     } else {
                         None
                     };
-                    let body = self.parse_block()?;
+                    let body = self.parse_closure_body(return_type.as_ref(), &[])?;
                     let end = body.span.end;
                     Ok(Spanned::new(
                         Expr::Closure {
@@ -2617,23 +2762,10 @@ impl Parser {
             None
         };
 
-        // Body: either a block { ... } or a single expression. The
-        // post-parse COW pass uses the closure's declared return type to
-        // decide whether the body's tail is in value or statement context.
-        let body = if matches!(self.peek(), Some(Token::LBrace)) {
-            self.parse_block()?
-        } else {
-            // Single expression body (no braces needed)
-            let expr = self.parse_expr()?;
-            let span = expr.span.clone();
-            Spanned::new(
-                Expr::Block {
-                    stmts: vec![],
-                    tail_expr: Some(Box::new(expr)),
-                },
-                span,
-            )
-        };
+        // Body: either a block { ... } or a single expression. The closure's
+        // own return context intentionally hides any enclosing function return
+        // type while parsing nested `return { ... }` or expression bodies.
+        let body = self.parse_closure_body(return_type.as_ref(), &params)?;
         let end = body.span.end;
 
         self.exit_nesting();
@@ -2646,6 +2778,36 @@ impl Parser {
             },
             start..end,
         ))
+    }
+
+    fn parse_closure_body(
+        &mut self,
+        return_type: Option<&Spanned<TypeExpr>>,
+        params: &[Param],
+    ) -> Result<Spanned<Expr>, ParseError> {
+        self.return_type_stack.push(return_type.cloned());
+        let param_names: Vec<String> = params.iter().map(|param| param.name.clone()).collect();
+        let body = if matches!(self.peek(), Some(Token::LBrace)) {
+            self.local_scope_seeds.push(param_names);
+            let body = self.parse_block();
+            self.return_type_stack.pop();
+            body
+        } else {
+            self.local_binding_scopes
+                .push(param_names.into_iter().collect());
+            let expr = self.parse_expr_with_expected(return_type)?;
+            self.local_binding_scopes.pop();
+            self.return_type_stack.pop();
+            let span = expr.span.clone();
+            Ok(Spanned::new(
+                Expr::Block {
+                    stmts: vec![],
+                    tail_expr: Some(Box::new(expr)),
+                },
+                span,
+            ))
+        };
+        body
     }
 
     /// Parse an arrow closure: `(params) => body`
@@ -2692,21 +2854,10 @@ impl Parser {
         self.expect(&Token::RParen)?;
         self.expect(&Token::FatArrow)?;
 
-        // Body: either a block { ... } or a single expression
-        let body = if matches!(self.peek(), Some(Token::LBrace)) {
-            self.parse_block()?
-        } else {
-            // Single expression body (no braces needed)
-            let expr = self.parse_expr()?;
-            let span = expr.span.clone();
-            Spanned::new(
-                Expr::Block {
-                    stmts: vec![],
-                    tail_expr: Some(Box::new(expr)),
-                },
-                span,
-            )
-        };
+        // Body: either a block { ... } or a single expression. Arrow closures
+        // have no parsed return annotation here, so `None` deliberately hides
+        // any enclosing function return context.
+        let body = self.parse_closure_body(None, &params)?;
         let end = body.span.end;
 
         self.exit_nesting();
@@ -3260,6 +3411,358 @@ function make(): User { return { name: "Ada" }; }"#,
                 ..
             })) if name == "User"
         ));
+    }
+
+    #[test]
+    fn test_typescript_contextual_record_arrays_calls_and_shorthand_parse() {
+        let module = parse_source_edition(
+            r#"
+type Invoice = { customer: string, amount: number, paid: boolean }
+type Summary = { count: number, total: number, first: Invoice }
+
+function summarize(invoices: Invoice[]): Summary {
+    const count: number = 1;
+    const total: number = invoices[0].amount;
+    const first: Invoice = invoices[0];
+    return { count, total, first };
+}
+
+function report(invoices: Invoice[]): void {
+    const selected: Invoice = true
+        ? { customer: "Ada", amount: 12.5, paid: true }
+        : { customer: "Bea", amount: 7, paid: false };
+    summarize([
+        { customer: selected.customer, amount: selected.amount, paid: selected.paid },
+        { customer: "Cy", amount: 20, paid: true },
+    ]);
+    summarize(invoices);
+}
+
+function main(): void {
+    report([
+        { customer: "Ada", amount: 12.5, paid: true },
+        { customer: "Bea", amount: 7, paid: false },
+    ]);
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(make_summary) = &module.items[2].node else {
+            panic!("expected summarize function");
+        };
+        let Expr::Block { stmts, .. } = &make_summary.body.node else {
+            panic!("expected summarize block");
+        };
+        assert!(matches!(
+            &stmts[3].node,
+            Stmt::Return(Some(Spanned {
+                node: Expr::StructLit { name, fields },
+                ..
+            })) if name == "Summary"
+                && fields.len() == 3
+                && matches!(&fields[0].1.node, Expr::Ident(ident) if ident == "count")
+                && matches!(&fields[1].1.node, Expr::Ident(ident) if ident == "total")
+                && matches!(&fields[2].1.node, Expr::Ident(ident) if ident == "first")
+        ));
+
+        let Item::Function(report) = &module.items[3].node else {
+            panic!("expected report function");
+        };
+        let Expr::Block { stmts, .. } = &report.body.node else {
+            panic!("expected report block");
+        };
+        assert!(matches!(
+            &stmts[0].node,
+            Stmt::Let {
+                value: Spanned {
+                    node: Expr::If {
+                        then_branch,
+                        else_branch: Some(else_branch),
+                        ..
+                    },
+                    ..
+                },
+                ..
+            } if block_tail_is_struct_named(then_branch, "Invoice")
+                && block_tail_is_struct_named(else_branch, "Invoice")
+        ));
+        assert!(matches!(
+            &stmts[1].node,
+            Stmt::Expr(Spanned {
+                node: Expr::Call { args, .. },
+                ..
+            }) if matches!(&args[0].node, Expr::ArrayLit(elements)
+                if elements.iter().all(|element| matches!(
+                    &element.node,
+                    Expr::StructLit { name, .. } if name == "Invoice"
+                )))
+        ));
+    }
+
+    #[test]
+    fn test_typescript_empty_record_and_block_ambiguity_parse() {
+        let module = parse_source_edition(
+            r#"
+type Empty = {}
+function make(): Empty { return {}; }
+function main(): void {
+    const empty: Empty = {};
+    { print("block"); }
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(make) = &module.items[1].node else {
+            panic!("expected make function");
+        };
+        let Expr::Block { stmts, .. } = &make.body.node else {
+            panic!("expected make block");
+        };
+        assert!(matches!(
+            &stmts[0].node,
+            Stmt::Return(Some(Spanned {
+                node: Expr::StructLit { name, fields },
+                ..
+            })) if name == "Empty" && fields.is_empty()
+        ));
+
+        let Item::Function(main) = &module.items[2].node else {
+            panic!("expected main function");
+        };
+        let Expr::Block { stmts, .. } = &main.body.node else {
+            panic!("expected main block");
+        };
+        assert!(matches!(
+            &stmts[0].node,
+            Stmt::Let {
+                value: Spanned {
+                    node: Expr::StructLit { name, fields },
+                    ..
+                },
+                ..
+            } if name == "Empty" && fields.is_empty()
+        ));
+        assert!(matches!(
+            &stmts[1].node,
+            Stmt::Expr(Spanned {
+                node: Expr::Block { .. },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn test_typescript_uninitialized_binding_has_actionable_error() {
+        let (tokens, lex_errors) =
+            tokenize("function main(): void { let status: string; print(status); }");
+        assert!(lex_errors.is_empty(), "Lex errors: {:?}", lex_errors);
+        let (_module, errors) = parse_with_edition(tokens, Edition::TypeScript2027);
+        assert!(
+            errors.iter().any(|e| {
+                e.message.contains("requires an initializer")
+                    && e.message.contains("status")
+                    && e.message.contains("= <expression>")
+            }),
+            "expected missing initializer error, got {:?}",
+            errors
+        );
+    }
+
+    #[test]
+    fn test_typescript_local_binding_shadow_suppresses_global_call_context() {
+        let module = parse_source_edition(
+            r#"
+type Invoice = { customer: string }
+function consume(items: Invoice[]): void {}
+function main(consume: string): void {
+    consume([{ print("block"); }]);
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(main) = &module.items[2].node else {
+            panic!("expected main function");
+        };
+        let Expr::Block { stmts, .. } = &main.body.node else {
+            panic!("expected main block");
+        };
+        assert!(matches!(
+            &stmts[0].node,
+            Stmt::Expr(Spanned {
+                node: Expr::Call { args, .. },
+                ..
+            }) if matches!(&args[0].node, Expr::ArrayLit(elements)
+                if matches!(&elements[0].node, Expr::Block { .. }))
+        ));
+    }
+
+    #[test]
+    fn test_typescript_uncontexted_object_literal_parses_as_anonymous_struct_lit() {
+        let module = parse_source_edition(
+            r#"
+function main(): void {
+    consume([{ x: 1 }]);
+}
+function consume(xs: R[]): void {}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(main) = &module.items[0].node else {
+            panic!("expected main function");
+        };
+        let Expr::Block { stmts, .. } = &main.body.node else {
+            panic!("expected main block");
+        };
+        assert!(matches!(
+            &stmts[0].node,
+            Stmt::Expr(Spanned {
+                node: Expr::Call { args, .. },
+                ..
+            }) if matches!(&args[0].node, Expr::ArrayLit(elements)
+                if matches!(&elements[0].node, Expr::StructLit { name, .. } if name.is_empty()))
+        ));
+    }
+
+    #[test]
+    fn test_typescript_ident_only_block_does_not_become_anonymous_object() {
+        let module = parse_source_edition(
+            r#"
+function main(): void {
+    const value: number = 1;
+    { value }
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(main) = &module.items[0].node else {
+            panic!("expected main function");
+        };
+        let Expr::Block { stmts, .. } = &main.body.node else {
+            panic!("expected main block");
+        };
+        assert!(matches!(
+            &stmts[1].node,
+            Stmt::Expr(Spanned {
+                node: Expr::Block { .. },
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn test_typescript_typed_singleton_shorthand_record_literal_parse() {
+        let module = parse_source_edition(
+            r#"
+type R = { x: number }
+function main(): void {
+    const x = 1;
+    const r: R = { x };
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(main) = &module.items[1].node else {
+            panic!("expected main function");
+        };
+        let Expr::Block { stmts, .. } = &main.body.node else {
+            panic!("expected main block");
+        };
+        assert!(matches!(
+            &stmts[1].node,
+            Stmt::Let {
+                value:
+                    Spanned {
+                        node: Expr::StructLit { name, fields },
+                        ..
+                    },
+                ..
+            } if name == "R"
+                && fields.len() == 1
+                && fields[0].0 == "x"
+                && matches!(&fields[0].1.node, Expr::Ident(ident) if ident == "x")
+        ));
+    }
+
+    #[test]
+    fn test_typescript_empty_literal_without_expected_type_stays_map_literal() {
+        let module = parse_source_edition(
+            r#"
+function main(): void {
+    consume({});
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(main) = &module.items[0].node else {
+            panic!("expected main function");
+        };
+        let Expr::Block { stmts, .. } = &main.body.node else {
+            panic!("expected main block");
+        };
+        assert!(matches!(
+            &stmts[0].node,
+            Stmt::Expr(Spanned {
+                node: Expr::Call { args, .. },
+                ..
+            }) if matches!(&args[0].node, Expr::MapLit(entries) if entries.is_empty())
+        ));
+    }
+
+    #[test]
+    fn test_typescript_closure_return_context_hides_enclosing_function_return() {
+        let module = parse_source_edition(
+            r#"
+type Outer = { outer: number }
+type Inner = { inner: number }
+function make(): Outer {
+    const f = || -> Inner { return { inner: 1 }; };
+    return { outer: 2 };
+}
+"#,
+            Edition::TypeScript2027,
+        );
+        let Item::Function(make) = &module.items[2].node else {
+            panic!("expected make function");
+        };
+        let Expr::Block { stmts, .. } = &make.body.node else {
+            panic!("expected make block");
+        };
+        let Stmt::Let {
+            value:
+                Spanned {
+                    node: Expr::Closure { body, .. },
+                    ..
+                },
+            ..
+        } = &stmts[0].node
+        else {
+            panic!("expected closure binding");
+        };
+        let Expr::Block {
+            stmts: closure_stmts,
+            ..
+        } = &body.node
+        else {
+            panic!("expected closure body block");
+        };
+        assert!(matches!(
+            &closure_stmts[0].node,
+            Stmt::Return(Some(Spanned {
+                node: Expr::StructLit { name, .. },
+                ..
+            })) if name == "Inner"
+        ));
+    }
+
+    fn block_tail_is_struct_named(expr: &Spanned<Expr>, expected_name: &str) -> bool {
+        let Expr::Block {
+            tail_expr: Some(tail),
+            ..
+        } = &expr.node
+        else {
+            return false;
+        };
+        matches!(&tail.node, Expr::StructLit { name, .. } if name == expected_name)
     }
 
     #[test]

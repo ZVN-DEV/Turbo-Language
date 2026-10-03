@@ -1,0 +1,8 @@
+struct Box<T> {
+    value: T,
+}
+
+fn main() {
+    let mut boxed = Box { value: 1 }
+    boxed.value = 2.5
+}

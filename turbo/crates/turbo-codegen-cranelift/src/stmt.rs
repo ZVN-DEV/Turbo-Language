@@ -17,6 +17,28 @@ fn is_bare_hashmap_call(e: &Expr) -> bool {
     }
 }
 
+fn borrowed_root_var_for_return<M: Module>(
+    cx: &Ctx<'_, M>,
+    expr: &Spanned<Expr>,
+) -> Option<Variable> {
+    match &expr.node {
+        Expr::Ident(name) => cx.vars.get(name).map(|(var, _, _)| *var),
+        Expr::FieldAccess { object, .. } => borrowed_root_var_for_return(cx, object),
+        Expr::Index { object, .. } => borrowed_root_var_for_return(cx, object),
+        _ => None,
+    }
+}
+
+fn return_expr_needs_retain<M: Module>(
+    cx: &Ctx<'_, M>,
+    expr: &Spanned<Expr>,
+    tty: &TurboTy,
+) -> bool {
+    is_rc_managed_type(cx, tty)
+        && borrowed_root_var_for_return(cx, expr)
+            .is_some_and(|var| cx.borrowed_param_vars.contains(&var))
+}
+
 pub(crate) fn compile_stmt<M: Module>(
     cx: &mut Ctx<'_, M>,
     stmt: &Spanned<Stmt>,
@@ -106,13 +128,8 @@ pub(crate) fn compile_stmt<M: Module>(
             if let Some(val_expr) = value {
                 let result = compile_expr(cx, val_expr)?;
                 if let Some((v, tty)) = result {
-                    if let Expr::Ident(name) = &val_expr.node {
-                        if let Some((var, _, _)) = cx.vars.get(name) {
-                            if cx.borrowed_param_vars.contains(var) && is_rc_managed_type(cx, &tty)
-                            {
-                                retain_if_needed(cx, v, &tty);
-                            }
-                        }
+                    if return_expr_needs_retain(cx, val_expr, &tty) {
+                        retain_if_needed(cx, v, &tty);
                     }
                     retain_generic_return_if_needed(cx, v);
                     release_mutable_param_vars(cx);

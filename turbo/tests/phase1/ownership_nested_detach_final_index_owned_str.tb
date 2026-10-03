@@ -1,0 +1,15 @@
+fn make_name() -> str {
+    return "leaked" + ""
+}
+
+fn main() {
+    let mut cube = [[["old"]]]
+    let replacement = [[["newroot"]]]
+
+    cube[0][0][{
+        cube = replacement
+        0
+    }] = make_name()
+
+    print(cube[0][0][0])
+}

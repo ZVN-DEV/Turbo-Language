@@ -7,7 +7,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicI64, Ordering},
-    Mutex,
+    Mutex, OnceLock,
 };
 
 const F64_FORMAT: &[u8] = b"%.15g\0";
@@ -138,6 +138,58 @@ mod cstd {
     }
 }
 
+fn format_ts_number(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".to_string();
+    }
+    if n == f64::INFINITY {
+        return "Infinity".to_string();
+    }
+    if n == f64::NEG_INFINITY {
+        return "-Infinity".to_string();
+    }
+    let n = if n == 0.0 { 0.0 } else { n };
+    let abs = n.abs();
+    let mut s = if abs != 0.0 && !(1e-6..1e21).contains(&abs) {
+        format!("{n:e}")
+    } else {
+        n.to_string()
+    };
+    normalize_ts_number_text(&mut s);
+    s
+}
+
+fn normalize_ts_number_text(s: &mut String) {
+    if let Some(e_pos) = s.find('e').or_else(|| s.find('E')) {
+        let mut mantissa = s[..e_pos].to_string();
+        let exponent = &s[e_pos + 1..];
+        trim_fraction_zeros(&mut mantissa);
+
+        let (negative, digits) = match exponent.as_bytes().first() {
+            Some(b'-') => (true, &exponent[1..]),
+            Some(b'+') => (false, &exponent[1..]),
+            _ => (false, exponent),
+        };
+        let digits = digits.trim_start_matches('0');
+        let digits = if digits.is_empty() { "0" } else { digits };
+        let sign = if negative && digits != "0" { '-' } else { '+' };
+        *s = format!("{mantissa}e{sign}{digits}");
+    } else {
+        trim_fraction_zeros(s);
+    }
+}
+
+fn trim_fraction_zeros(s: &mut String) {
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+}
+
 fn format_f64(n: f64) -> String {
     let n = if n == 0.0 { 0.0 } else { n };
     let mut buf = [0 as libc::c_char; 64];
@@ -219,23 +271,33 @@ fn rc_alloc(data_size: usize, cap: i64) -> *mut u8 {
 // allocation pointer and its Layout here. When rt_release drops the
 // refcount to zero, the registry is consulted to safely deallocate.
 
-thread_local! {
-    pub(crate) static ALLOC_REGISTRY: RefCell<HashMap<usize, std::alloc::Layout>> =
-        RefCell::new(HashMap::new());
+static ALLOC_REGISTRY: OnceLock<Mutex<HashMap<usize, std::alloc::Layout>>> = OnceLock::new();
+
+fn alloc_registry() -> &'static Mutex<HashMap<usize, std::alloc::Layout>> {
+    ALLOC_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Register a raw allocation pointer and its layout for later deallocation.
 fn register_alloc(raw_ptr: *mut u8, layout: std::alloc::Layout) {
     #[cfg(feature = "allocation-profile")]
     crate::allocation_profile::allocation(raw_ptr, layout.size());
-    ALLOC_REGISTRY.with(|reg| {
-        reg.borrow_mut().insert(raw_ptr as usize, layout);
-    });
+    alloc_registry()
+        .lock()
+        .unwrap()
+        .insert(raw_ptr as usize, layout);
 }
 
 /// Remove and return the layout for a raw allocation pointer.
 fn unregister_alloc(raw_ptr: *mut u8) -> Option<std::alloc::Layout> {
-    ALLOC_REGISTRY.with(|reg| reg.borrow_mut().remove(&(raw_ptr as usize)))
+    alloc_registry().lock().unwrap().remove(&(raw_ptr as usize))
+}
+
+#[cfg(test)]
+pub(crate) fn alloc_registry_contains(raw_ptr: *mut u8) -> bool {
+    alloc_registry()
+        .lock()
+        .unwrap()
+        .contains_key(&(raw_ptr as usize))
 }
 
 // ── Legacy thread-local string arena ─────────────────────────────────
@@ -780,6 +842,12 @@ pub(crate) extern "C" fn rt_u64_to_str(n: u64) -> *const u8 {
 
 pub(crate) extern "C" fn rt_f64_to_str(n: f64) -> *const u8 {
     let s = format_f64(n);
+    let c = cstring_or_empty(s);
+    arena_str(c)
+}
+
+pub(crate) extern "C" fn rt_ts_number_text(n: f64) -> *const u8 {
+    let s = format_ts_number(n);
     let c = cstring_or_empty(s);
     arena_str(c)
 }
@@ -2265,10 +2333,20 @@ pub(crate) struct HttpServer {
     /// Interface to bind to. Defaults to "127.0.0.1"; `rt_http_server_public`
     /// sets this to "0.0.0.0" for opt-in external exposure.
     bind_host: &'static str,
-    routes: Vec<(String, String, RouteHandler, *const u8)>, // (method, path, handler_fn, env_ptr)
+    routes: Vec<HttpRoute>,
+}
+
+#[derive(Clone)]
+pub(crate) struct HttpRoute {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    /// Retained closure record: [fn_ptr, env_ptr, release_env_ptr].
+    pub(crate) closure_record: *const u8,
 }
 
 unsafe impl Send for HttpServer {}
+unsafe impl Send for HttpRoute {}
+unsafe impl Sync for HttpRoute {}
 
 pub(crate) static HTTP_SERVERS: Mutex<Vec<HttpServer>> = Mutex::new(Vec::new());
 const RT_HTTP_MAX_SERVERS: usize = 16;
@@ -2408,8 +2486,7 @@ pub(crate) extern "C" fn rt_http_route(
     server_id: i64,
     method: *const u8,
     path: *const u8,
-    handler: *const u8,
-    env_ptr: *const u8,
+    closure_record: *const u8,
 ) {
     let method = unsafe { std::ffi::CStr::from_ptr(method as *const std::ffi::c_char) }
         .to_str()
@@ -2419,7 +2496,6 @@ pub(crate) extern "C" fn rt_http_route(
         .to_str()
         .unwrap_or("")
         .to_string();
-    let handler: RouteHandler = unsafe { std::mem::transmute(handler) };
 
     let mut servers = HTTP_SERVERS.lock().unwrap();
     if let Some(server) = servers.get_mut(server_id as usize) {
@@ -2430,15 +2506,21 @@ pub(crate) extern "C" fn rt_http_route(
             );
             std::process::exit(1);
         }
-        server.routes.push((method, path, handler, env_ptr));
+        rt_retain(closure_record as *mut u8);
+        server.routes.push(HttpRoute {
+            method,
+            path,
+            closure_record,
+        });
     } else {
         eprintln!("runtime error: invalid HTTP server id {}", server_id);
     }
 }
 
 /// Wrapper to allow sending route data across threads.
-/// Safety: JIT function pointers and env pointers are valid for the process lifetime.
-struct SendableRoutes(Vec<(String, String, RouteHandler, *const u8)>);
+/// Safety: JIT function pointers and retained closure records are valid for the
+/// server route lifetime.
+struct SendableRoutes(Vec<HttpRoute>);
 unsafe impl Send for SendableRoutes {}
 unsafe impl Sync for SendableRoutes {}
 
@@ -2488,10 +2570,7 @@ fn parse_rt_response(resp: &str) -> Option<(u16, &str, &str)> {
 }
 
 /// Handle a single HTTP connection with keep-alive support.
-pub(crate) fn handle_http_connection(
-    stream: std::net::TcpStream,
-    routes: &[(String, String, RouteHandler, *const u8)],
-) {
+pub(crate) fn handle_http_connection(stream: std::net::TcpStream, routes: &[HttpRoute]) {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
 
@@ -2654,8 +2733,8 @@ pub(crate) fn handle_http_connection(
 
         // Find matching route
         let mut matched = false;
-        for (route_method, route_path, handler, env_ptr) in routes {
-            if route_method == method && route_path == path {
+        for route in routes {
+            if route.method == method && route.path == path {
                 let body_str = String::from_utf8_lossy(&body);
                 let req_structured = format!(
                     "{}\x01{}\x01{}\x01{}\x01{}",
@@ -2666,7 +2745,16 @@ pub(crate) fn handle_http_connection(
                     body_str
                 );
                 let req_cstr = cstring_or_empty(req_structured);
-                let response_ptr = handler(*env_ptr, req_cstr.as_ptr() as *const u8);
+                let slots = route.closure_record as *const *const u8;
+                let (handler, env_ptr): (RouteHandler, *const u8) = unsafe {
+                    let fn_ptr = *slots;
+                    let env_ptr = *slots.add(1);
+                    (
+                        std::mem::transmute::<*const u8, RouteHandler>(fn_ptr),
+                        env_ptr,
+                    )
+                };
+                let response_ptr = handler(env_ptr, req_cstr.as_ptr() as *const u8);
 
                 if response_ptr.is_null() {
                     let resp = format!(
@@ -2790,7 +2878,7 @@ pub(crate) extern "C" fn rt_http_listen(server_id: i64) {
         };
         let host = server.bind_host;
         let port = server.port;
-        let routes: Vec<(String, String, RouteHandler, *const u8)> = server.routes.clone();
+        let routes: Vec<HttpRoute> = server.routes.clone();
         (host, port, routes)
     };
 
@@ -2999,6 +3087,7 @@ pub(crate) extern "C" fn rt_spawn_with_args(
     thunk: extern "C" fn(*mut u8) -> i64,
     args_ptr: *mut u8,
     ptr_mask: i64,
+    _fn_mask: i64,
     num_args: i64,
 ) -> *mut u8 {
     let num_args = if num_args < 0 { 0 } else { num_args as usize };
@@ -3012,7 +3101,7 @@ pub(crate) extern "C" fn rt_spawn_with_args(
         }
     }
     // Deep-copy flagged string arguments so they outlive the request arena.
-    for i in 0..num_args {
+    for i in 0..num_args.min(64) {
         if (ptr_mask >> i) & 1 == 1 {
             let s = buf[i + 1] as usize as *const u8;
             if !s.is_null() {
@@ -3643,6 +3732,48 @@ pub(crate) extern "C" fn rt_release(data_ptr: *mut u8) {
         }
         // If not in the registry (e.g. allocated by C runtime or from
         // a different thread), we silently skip — better than UB.
+    }
+}
+
+/// Atomically decrement a heap object's reference count and return whether the
+/// caller became the last owner. Typed releases use this to run child
+/// destructors exactly once before freeing the parent allocation.
+pub(crate) extern "C" fn rt_release_claim(data_ptr: *mut u8) -> i64 {
+    #[cfg(feature = "allocation-profile")]
+    crate::allocation_profile::rc(1);
+    if data_ptr.is_null() {
+        return 0;
+    }
+    let header = unsafe { data_ptr.sub(8) as *mut std::sync::atomic::AtomicI64 };
+    unsafe {
+        if (*header).load(std::sync::atomic::Ordering::Acquire) == RT_RC_IMMORTAL {
+            return 0;
+        }
+    }
+    let prev = unsafe { (*header).fetch_sub(1, std::sync::atomic::Ordering::AcqRel) };
+    #[cfg(feature = "allocation-profile")]
+    crate::allocation_profile::rc(3);
+    if prev == 1 {
+        std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+        1
+    } else {
+        0
+    }
+}
+
+/// Free an allocation after `rt_release_claim` returned true and the caller has
+/// already released nested children. This must not adjust the refcount again.
+pub(crate) extern "C" fn rt_free_claimed(data_ptr: *mut u8) {
+    if data_ptr.is_null() {
+        return;
+    }
+    let raw_ptr = unsafe { data_ptr.sub(16) };
+    if let Some(layout) = unregister_alloc(raw_ptr) {
+        #[cfg(feature = "allocation-profile")]
+        crate::allocation_profile::deallocation(raw_ptr);
+        unsafe {
+            std::alloc::dealloc(raw_ptr, layout);
+        }
     }
 }
 

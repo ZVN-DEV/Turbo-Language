@@ -35,6 +35,7 @@ use std::path::PathBuf;
 /// than sprinkling magic numbers.
 const INVALID_PARAMS: i32 = ErrorCode::InvalidParams as i32;
 const INTERNAL_ERROR: i32 = ErrorCode::InternalError as i32;
+const REQUEST_FAILED: i32 = -32803;
 
 mod code_actions;
 mod rename;
@@ -425,34 +426,42 @@ fn handle_formatting(
     let uri = &params.text_document.uri;
     let edits = documents
         .get(uri)
-        .and_then(|source| compute_formatting_edits(source, uri));
+        .map(|source| compute_formatting_edits(source, uri))
+        .transpose()?
+        .flatten();
     serde_json::to_value(edits).map_err(serialize_error)
 }
 
-fn compute_formatting_edits(source: &str, uri: &Uri) -> Option<Vec<TextEdit>> {
+fn compute_formatting_edits(
+    source: &str,
+    uri: &Uri,
+) -> Result<Option<Vec<TextEdit>>, (i32, String)> {
     let edition = edition_for_uri(uri);
-    if has_syntax_errors(source, edition) {
-        return None;
-    }
-
-    let formatted = turbo_formatter::format_source_with_edition(source, edition);
-    if formatted == source {
-        return Some(Vec::new());
-    }
-
-    Some(vec![TextEdit {
+    let formatted = match turbo_formatter::format_source_checked_with_edition(source, edition) {
+        turbo_formatter::FormatOutcome::Canonical { .. } => return Ok(Some(Vec::new())),
+        turbo_formatter::FormatOutcome::Changed { formatted } => formatted,
+        turbo_formatter::FormatOutcome::Refused { reason, .. } => {
+            use turbo_formatter::FormatRefusalReason;
+            if matches!(
+                reason,
+                FormatRefusalReason::LexErrors | FormatRefusalReason::ParseErrors
+            ) {
+                // Syntax diagnostics already explain invalid source while it is being edited.
+                return Ok(None);
+            }
+            return Err((
+                REQUEST_FAILED,
+                format!(
+                    "formatting refused: {}; document was not changed",
+                    reason.as_str()
+                ),
+            ));
+        }
+    };
+    Ok(Some(vec![TextEdit {
         range: full_document_range(source),
         new_text: formatted,
-    }])
-}
-
-fn has_syntax_errors(source: &str, edition: turbo_frontend::Edition) -> bool {
-    let (tokens, lex_errors) = turbo_lexer::tokenize(source);
-    if !lex_errors.is_empty() {
-        return true;
-    }
-    let (_, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
-    !parse_errors.is_empty()
+    }]))
 }
 
 fn edition_for_uri(uri: &Uri) -> turbo_frontend::Edition {
@@ -2367,6 +2376,27 @@ mod tests {
         let edits: Option<Vec<TextEdit>> =
             serde_json::from_value(resp.result.expect("expected formatting result")).unwrap();
         assert_eq!(edits.expect("open document should return edits").len(), 0);
+    }
+
+    #[test]
+    #[allow(clippy::mutable_key_type)]
+    fn formatting_reports_safety_refusal_instead_of_successful_noop() {
+        let docs = docs_with(
+            "file:///comment.tb",
+            "fn main() { /* keep me */ print(1) }\n",
+        );
+        let params = json!({
+            "textDocument": { "uri": "file:///comment.tb" },
+            "options": { "tabSize": 4, "insertSpaces": true },
+        });
+        let response = dispatch_request(make_request("textDocument/formatting", params), &docs);
+        let error = response
+            .error
+            .expect("unsafe formatting must report refusal");
+        assert_eq!(error.code, -32803);
+        assert!(error.message.contains("block comments"));
+        assert!(error.message.contains("not changed"));
+        assert!(response.result.is_none());
     }
 
     #[test]

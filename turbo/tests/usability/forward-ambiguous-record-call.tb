@@ -1,0 +1,19 @@
+type R = {
+  x: number;
+}
+
+type Empty = {}
+
+function main(): void {
+  const x = 5;
+  consumeR({ x });
+  consumeEmpty({});
+}
+
+function consumeR(r: R): void {
+  print(r.x);
+}
+
+function consumeEmpty(e: Empty): void {
+  print(0);
+}

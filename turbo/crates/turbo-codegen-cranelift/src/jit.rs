@@ -174,6 +174,7 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_i64_to_str", rt_i64_to_str as *const u8);
     jit_builder.symbol("rt_u64_to_str", rt_u64_to_str as *const u8);
     jit_builder.symbol("rt_f64_to_str", rt_f64_to_str as *const u8);
+    jit_builder.symbol("rt_ts_number_text", rt_ts_number_text as *const u8);
     jit_builder.symbol("rt_bool_to_str", rt_bool_to_str as *const u8);
     jit_builder.symbol("rt_result_ok", rt_result_ok as *const u8);
     jit_builder.symbol("rt_result_err", rt_result_err as *const u8);
@@ -289,6 +290,8 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_hashmap_gkeys", rt_hashmap_gkeys as *const u8);
     jit_builder.symbol("rt_retain", rt_retain as *const u8);
     jit_builder.symbol("rt_release", rt_release as *const u8);
+    jit_builder.symbol("rt_release_claim", rt_release_claim as *const u8);
+    jit_builder.symbol("rt_free_claimed", rt_free_claimed as *const u8);
     jit_builder.symbol("rt_file_exists", rt_file_exists as *const u8);
     jit_builder.symbol("rt_delete_file", rt_delete_file as *const u8);
     jit_builder.symbol("rt_list_dir", rt_list_dir as *const u8);

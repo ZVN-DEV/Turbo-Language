@@ -45,6 +45,60 @@ const COW_BUILTINS: &[&str] = &[
     "reverse",
 ];
 
+/// Formatter result with enough detail for callers to distinguish an actual
+/// no-op from a safety refusal that left source unchanged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FormatOutcome {
+    /// Source was already in canonical formatter form.
+    Canonical { formatted: String },
+    /// Source can be safely rewritten to `formatted`.
+    Changed { formatted: String },
+    /// Source was left untouched because a formatter safety gate fired.
+    Refused {
+        original: String,
+        reason: FormatRefusalReason,
+    },
+}
+
+impl FormatOutcome {
+    /// The text callers should keep using.
+    pub fn output(&self) -> &str {
+        match self {
+            Self::Canonical { formatted } | Self::Changed { formatted } => formatted,
+            Self::Refused { original, .. } => original,
+        }
+    }
+
+    /// Consume the outcome and return the text callers should keep using.
+    pub fn into_output(self) -> String {
+        match self {
+            Self::Canonical { formatted } | Self::Changed { formatted } => formatted,
+            Self::Refused { original, .. } => original,
+        }
+    }
+}
+
+/// Reason a formatter rewrite was refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormatRefusalReason {
+    LexErrors,
+    ParseErrors,
+    BlockCommentsUnsupported,
+    AstChanged,
+    CommentsChanged,
+}
+
+impl FormatRefusalReason {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::LexErrors | Self::ParseErrors => "source has syntax errors",
+            Self::BlockCommentsUnsupported => "block comments are not formatter-safe yet",
+            Self::AstChanged => "candidate formatting did not round-trip to the same AST",
+            Self::CommentsChanged => "candidate formatting did not preserve comments",
+        }
+    }
+}
+
 /// Format a Turbo source file in place (or check formatting).
 pub fn format_file(path: &Path, check: bool) {
     format_file_with_edition(path, check, Edition::Legacy2026)
@@ -60,47 +114,46 @@ pub fn format_file_with_edition(path: &Path, check: bool, edition: Edition) {
         }
     };
 
-    // Refuse to reformat source that doesn't lex/parse. A formatter that
-    // silently reindents broken code can mask or compound the underlying error;
-    // gofmt/rustfmt both decline unparseable input. Leave the file untouched.
-    let (tokens, lex_errors) = tokenize(&source);
-    if !lex_errors.is_empty() {
-        eprintln!(
-            "error: {} has syntax errors and was not formatted (run `turbolang check {}`)",
-            path.display(),
-            path.display()
-        );
-        std::process::exit(1);
-    }
-    let (_, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
-    if !parse_errors.is_empty() {
-        eprintln!(
-            "error: {} has syntax errors and was not formatted (run `turbolang check {}`)",
-            path.display(),
-            path.display()
-        );
-        std::process::exit(1);
-    }
+    let outcome = format_source_checked_with_edition(&source, edition);
 
-    let formatted = format_source_with_edition(&source, edition);
-
-    if check {
-        if source != formatted {
+    match outcome {
+        FormatOutcome::Canonical { .. } => {
+            if !check {
+                eprintln!("{} already formatted", path.display());
+            }
+        }
+        FormatOutcome::Changed { formatted } => {
+            if check {
+                eprintln!(
+                    "error: {} is not formatted (run `turbolang fmt {}` to fix)",
+                    path.display(),
+                    path.display()
+                );
+                std::process::exit(1);
+            }
+            if let Err(e) = std::fs::write(path, &formatted) {
+                eprintln!("error: could not write file `{}`: {e}", path.display());
+                std::process::exit(1);
+            }
+            eprintln!("\x1b[32m\u{2713}\x1b[0m Formatted {}", path.display());
+        }
+        FormatOutcome::Refused { reason, .. } => {
             eprintln!(
-                "error: {} is not formatted (run `turbolang fmt {}` to fix)",
+                "error: {} was not formatted: {} (file left unchanged)",
                 path.display(),
-                path.display()
+                reason.as_str()
             );
+            if matches!(
+                reason,
+                FormatRefusalReason::LexErrors | FormatRefusalReason::ParseErrors
+            ) {
+                eprintln!(
+                    "hint: run `turbolang check {}` for diagnostics",
+                    path.display()
+                );
+            }
             std::process::exit(1);
         }
-    } else if source != formatted {
-        if let Err(e) = std::fs::write(path, &formatted) {
-            eprintln!("error: could not write file `{}`: {e}", path.display());
-            std::process::exit(1);
-        }
-        eprintln!("\x1b[32m\u{2713}\x1b[0m Formatted {}", path.display());
-    } else {
-        eprintln!("{} already formatted", path.display());
     }
 }
 
@@ -115,16 +168,28 @@ pub fn format_source(source: &str) -> String {
 
 /// Format Turbo source code with an explicit language edition.
 pub fn format_source_with_edition(source: &str, edition: Edition) -> String {
+    format_source_checked_with_edition(source, edition).into_output()
+}
+
+/// Format Turbo source code with an explicit language edition, reporting
+/// whether the formatter changed, accepted, or refused the source.
+pub fn format_source_checked_with_edition(source: &str, edition: Edition) -> FormatOutcome {
     let (tokens, lex_errors) = tokenize(source);
     if !lex_errors.is_empty() {
-        return source.to_string();
+        return FormatOutcome::Refused {
+            original: source.to_string(),
+            reason: FormatRefusalReason::LexErrors,
+        };
     }
-    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens.clone(), edition);
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     if !parse_errors.is_empty() {
-        return source.to_string();
+        return FormatOutcome::Refused {
+            original: source.to_string(),
+            reason: FormatRefusalReason::ParseErrors,
+        };
     }
 
-    render_module(&module, source, edition)
+    render_module_checked(&module, source, edition)
 }
 
 /// Render an already-parsed module using the edition's canonical source style.
@@ -133,15 +198,28 @@ pub fn format_source_with_edition(source: &str, edition: Edition) -> String {
 /// rely on lossy string replacements. Safety gates still reparse and preserve
 /// comments before accepting the rendered text.
 pub fn render_module(module: &Module, source: &str, edition: Edition) -> String {
+    render_module_checked(module, source, edition).into_output()
+}
+
+/// Render an already-parsed module and report the formatter safety outcome.
+pub fn render_module_checked(module: &Module, source: &str, edition: Edition) -> FormatOutcome {
     let (tokens, lex_errors) = tokenize(source);
     if !lex_errors.is_empty() {
-        return source.to_string();
+        return FormatOutcome::Refused {
+            original: source.to_string(),
+            reason: FormatRefusalReason::LexErrors,
+        };
     }
     // Gather comments string-safely from the gaps between real tokens. Returns
     // `None` if a block comment is present (cannot be round-tripped).
     let comments = match extract_comments(source, &tokens) {
         Some(c) => c,
-        None => return source.to_string(),
+        None => {
+            return FormatOutcome::Refused {
+                original: source.to_string(),
+                reason: FormatRefusalReason::BlockCommentsUnsupported,
+            }
+        }
     };
 
     let mut printer = Printer::new(source, comments, edition);
@@ -151,14 +229,24 @@ pub fn render_module(module: &Module, source: &str, edition: Edition) -> String 
     // Safety net A: behaviour preservation. The compiler only observes the AST,
     // so structural AST equality (modulo spans) is behaviour equality.
     if module.edition == edition && !ast_equivalent_with_edition(source, &output, edition) {
-        return source.to_string();
+        return FormatOutcome::Refused {
+            original: source.to_string(),
+            reason: FormatRefusalReason::AstChanged,
+        };
     }
     // Safety net B: no comment lost, moved-out, or duplicated.
     if !comments_preserved(source, &output) {
-        return source.to_string();
+        return FormatOutcome::Refused {
+            original: source.to_string(),
+            reason: FormatRefusalReason::CommentsChanged,
+        };
     }
 
-    output
+    if output == source {
+        FormatOutcome::Canonical { formatted: output }
+    } else {
+        FormatOutcome::Changed { formatted: output }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,6 +379,7 @@ struct Printer<'a> {
     style: RenderStyle,
     exports: Vec<String>,
     records: Vec<String>,
+    current_return_type: Option<Spanned<TypeExpr>>,
 }
 
 impl<'a> Printer<'a> {
@@ -305,6 +394,7 @@ impl<'a> Printer<'a> {
             style: RenderStyle::from_edition(edition),
             exports: Vec::new(),
             records: Vec::new(),
+            current_return_type: None,
         }
     }
 
@@ -514,6 +604,8 @@ impl<'a> Printer<'a> {
 
     fn print_fn_with_prefix(&mut self, f: &FnDef, prefix: &str) {
         self.emit_doc(&f.doc);
+        let previous_return_type = self.current_return_type.clone();
+        self.current_return_type = f.return_type.clone();
         let mut head = String::new();
         head.push_str(prefix);
         if f.is_test {
@@ -547,6 +639,7 @@ impl<'a> Printer<'a> {
         self.line(format!("{head} {{"));
         self.print_block_inner(&f.body);
         self.line("}".to_string());
+        self.current_return_type = previous_return_type;
     }
 
     fn print_struct_with_prefix(&mut self, s: &StructDef, end: usize, prefix: &str) {
@@ -769,7 +862,10 @@ impl<'a> Printer<'a> {
             }
             Stmt::Return(opt) => match opt {
                 None => self.stmt_line("return".to_string()),
-                Some(v) => self.print_value("return ".to_string(), v),
+                Some(v) => {
+                    let expected = self.current_return_type.clone();
+                    self.print_value_with_type("return ".to_string(), v, expected.as_ref());
+                }
             },
             Stmt::Defer(e) => self.print_value("defer ".to_string(), e),
             Stmt::Expr(e) => self.emit_stmt_expr(e),
@@ -821,6 +917,14 @@ impl<'a> Printer<'a> {
     /// Emit an expression in statement / tail position: block-like expressions
     /// are expanded across lines; everything else is a single inline line.
     fn emit_expr_stmt_pos(&mut self, e: &Spanned<Expr>) {
+        if self.style.is_typescript() {
+            if let Expr::Call { callee, args } = &e.node {
+                if args.iter().any(|arg| self.prefers_multiline_argument(arg)) {
+                    self.emit_multiline_call_stmt(callee, args);
+                    return;
+                }
+            }
+        }
         if is_block_like(&e.node) {
             self.print_block_like(String::new(), e);
         } else {
@@ -841,12 +945,91 @@ impl<'a> Printer<'a> {
         value: &Spanned<Expr>,
         expected_type: Option<&Spanned<TypeExpr>>,
     ) {
+        if self.style.is_typescript() {
+            if let Some(inline) = self.inline_typescript_conditional(value) {
+                self.stmt_line(format!("{head}{inline}"));
+                return;
+            }
+        }
         if is_block_like(&value.node) {
             self.print_block_like(head, value);
         } else {
             let s = self.inline_expr_with_expected_type(value, expected_type);
             self.stmt_line(format!("{head}{s}"));
         }
+    }
+
+    fn prefers_multiline_argument(&self, e: &Spanned<Expr>) -> bool {
+        matches!(
+            &e.node,
+            Expr::ArrayLit(items)
+                if items.iter().any(|item| matches!(item.node, Expr::StructLit { .. }))
+        )
+    }
+
+    fn emit_multiline_call_stmt(&mut self, callee: &Spanned<Expr>, args: &[Spanned<Expr>]) {
+        self.line(format!("{}(", self.paren_postfix(callee)));
+        self.indent += 1;
+        for (index, arg) in args.iter().enumerate() {
+            let is_last = index + 1 == args.len();
+            match &arg.node {
+                Expr::ArrayLit(items)
+                    if items
+                        .iter()
+                        .any(|item| matches!(item.node, Expr::StructLit { .. })) =>
+                {
+                    self.emit_multiline_array_arg(items, is_last);
+                }
+                _ => {
+                    let suffix = if is_last { "" } else { "," };
+                    self.line(format!("{}{suffix}", self.inline_expr(arg)));
+                }
+            }
+        }
+        self.indent -= 1;
+        self.stmt_line(")".to_string());
+    }
+
+    fn emit_multiline_array_arg(&mut self, items: &[Spanned<Expr>], is_last_arg: bool) {
+        if items.is_empty() {
+            self.line(if is_last_arg {
+                "[]".to_string()
+            } else {
+                "[],".to_string()
+            });
+            return;
+        }
+
+        self.line("[".to_string());
+        self.indent += 1;
+        for item in items {
+            self.line(format!("{},", self.inline_expr(item)));
+        }
+        self.indent -= 1;
+        self.line(if is_last_arg {
+            "]".to_string()
+        } else {
+            "],".to_string()
+        });
+    }
+
+    fn inline_typescript_conditional(&self, e: &Spanned<Expr>) -> Option<String> {
+        let Expr::If {
+            condition,
+            then_branch,
+            else_branch: Some(else_branch),
+        } = &e.node
+        else {
+            return None;
+        };
+        let then_expr = single_tail_expr(then_branch)?;
+        let else_expr = single_tail_expr(else_branch)?;
+        Some(format!(
+            "{} ? {} : {}",
+            self.inline_expr(condition),
+            self.inline_expr(then_expr),
+            self.inline_expr(else_expr)
+        ))
     }
 
     /// Expand a block-like expression (`if`/`while`/`for`/`match`/block) across
@@ -1237,6 +1420,13 @@ impl<'a> Printer<'a> {
             .map(|(k, v)| format!("{k}: {}", self.inline_expr(v)))
             .collect::<Vec<_>>()
             .join(", ");
+        if name.is_empty() {
+            return if fields.is_empty() {
+                "{}".to_string()
+            } else {
+                format!("{{ {inner} }}")
+            };
+        }
         match (omit_name, fields.is_empty()) {
             (true, true) => "{}".to_string(),
             (true, false) => format!("{{ {inner} }}"),
@@ -1706,6 +1896,16 @@ fn is_block_like(e: &Expr) -> bool {
             | Expr::Match { .. }
             | Expr::Block { .. }
     )
+}
+
+fn single_tail_expr(block: &Spanned<Expr>) -> Option<&Spanned<Expr>> {
+    match &block.node {
+        Expr::Block {
+            stmts,
+            tail_expr: Some(tail),
+        } if stmts.is_empty() => Some(tail),
+        _ => None,
+    }
 }
 
 /// Precedence used for operand parenthesisation. Binary operators use the

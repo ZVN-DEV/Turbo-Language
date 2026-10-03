@@ -1,0 +1,15 @@
+struct Bag {
+    label: str,
+    values: [int],
+}
+
+fn make_reader() -> fn(int) -> str {
+    let bag = Bag { label: "score", values: [10, 20, 30] }
+    |idx: int| -> str { "{bag.label}:{bag.values[idx]}" }
+}
+
+fn main() {
+    let read = make_reader()
+    print(read(0))
+    print(read(2))
+}

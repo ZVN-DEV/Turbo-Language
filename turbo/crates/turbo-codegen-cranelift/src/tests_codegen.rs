@@ -153,12 +153,14 @@ fn test_codegen_rejects_pathologically_deep_ast() {
             let enum_variants: HashMap<String, Vec<String>> = HashMap::new();
             let enum_variant_fields: HashMap<(String, String), Vec<TurboTy>> = HashMap::new();
             let enum_max_slots: HashMap<String, usize> = HashMap::new();
-            let closure_fns: HashMap<usize, (String, TurboTy, Vec<String>)> = HashMap::new();
+            let closure_fns: HashMap<usize, (String, TurboTy, Vec<String>, String)> =
+                HashMap::new();
             let trait_impls: HashMap<String, Vec<String>> = HashMap::new();
             let mut closure_captures: HashMap<usize, CaptureInfo> = HashMap::new();
             let spawn_thunks: HashMap<usize, String> = HashMap::new();
             let constants: HashMap<String, Spanned<Expr>> = HashMap::new();
             let struct_derives: HashMap<String, Vec<String>> = HashMap::new();
+            let generic_struct_fields: HashMap<String, HashSet<String>> = HashMap::new();
 
             let mut cx = Ctx {
                 builder,
@@ -172,6 +174,7 @@ fn test_codegen_rejects_pathologically_deep_ast() {
                 hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                 vars: HashMap::new(),
                 borrowed_param_vars: Vec::new(),
+                captured_env_vars: Vec::new(),
                 mutable_param_vars: Vec::new(),
                 generic_rc_flags: HashMap::new(),
                 generic_value_origins: HashMap::new(),
@@ -192,6 +195,7 @@ fn test_codegen_rejects_pathologically_deep_ast() {
                 expr_depth: 0,
                 closure_captures: &mut closure_captures,
                 generic_struct_field_overrides: HashMap::new(),
+                generic_struct_fields: &generic_struct_fields,
                 last_struct_lit_concrete_fields: None,
                 spawn_thunks: &spawn_thunks,
                 constants: &constants,
@@ -583,6 +587,39 @@ fn test_rt_retain_release() {
     // Null should not crash
     rt_retain(std::ptr::null_mut());
     rt_release(std::ptr::null_mut());
+}
+
+#[test]
+fn test_rt_release_claim_elects_one_final_owner_across_threads() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Barrier};
+
+    let arr = rt_array_alloc(1);
+    rt_retain(arr);
+
+    let barrier = Arc::new(Barrier::new(3));
+    let claims = Arc::new(AtomicUsize::new(0));
+    let mut handles = Vec::new();
+    for _ in 0..2 {
+        let barrier = Arc::clone(&barrier);
+        let claims = Arc::clone(&claims);
+        let ptr = arr as usize;
+        handles.push(std::thread::spawn(move || {
+            barrier.wait();
+            let ptr = ptr as *mut u8;
+            if rt_release_claim(ptr) != 0 {
+                claims.fetch_add(1, Ordering::SeqCst);
+                rt_free_claimed(ptr);
+            }
+        }));
+    }
+
+    barrier.wait();
+    for handle in handles {
+        handle.join().expect("release claimant thread panicked");
+    }
+
+    assert_eq!(claims.load(Ordering::SeqCst), 1);
 }
 
 // ── Mutex runtime functions ────────────────────────────────────
@@ -1183,8 +1220,7 @@ fn test_rt_retain_release_multiple() {
 
     // Verify allocation is registered before final release
     let raw_ptr = unsafe { arr.sub(16) };
-    let registered_before =
-        ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw_ptr as usize)));
+    let registered_before = crate::runtime::alloc_registry_contains(raw_ptr);
     assert!(
         registered_before,
         "allocation should be registered before final release"
@@ -1193,8 +1229,7 @@ fn test_rt_retain_release_multiple() {
     rt_release(arr);
     // After final release, memory is freed — do NOT read rc_ptr (use-after-free).
     // Instead, verify the allocation was removed from the registry.
-    let registered_after =
-        ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw_ptr as usize)));
+    let registered_after = crate::runtime::alloc_registry_contains(raw_ptr);
     assert!(
         !registered_after,
         "allocation should be unregistered after final release"
@@ -1728,12 +1763,12 @@ fn test_rt_release_frees_on_zero_refcount() {
     let raw = unsafe { arr.sub(16) };
 
     // Verify registered
-    let before = ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw as usize)));
+    let before = crate::runtime::alloc_registry_contains(raw);
     assert!(before, "new allocation should be in the registry");
 
     // Release: refcount 1 -> 0, should free
     rt_release(arr);
-    let after = ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw as usize)));
+    let after = crate::runtime::alloc_registry_contains(raw);
     assert!(!after, "freed allocation should be removed from registry");
 }
 
@@ -1748,11 +1783,11 @@ fn test_rt_release_struct_frees_on_zero() {
     let s = rt_struct_alloc(4);
     let raw = unsafe { s.sub(16) };
 
-    let before = ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw as usize)));
+    let before = crate::runtime::alloc_registry_contains(raw);
     assert!(before);
 
     rt_release(s);
-    let after = ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw as usize)));
+    let after = crate::runtime::alloc_registry_contains(raw);
     assert!(!after);
 }
 
@@ -1761,11 +1796,11 @@ fn test_rt_release_result_frees_on_zero() {
     let r = rt_result_ok(42);
     let raw = unsafe { r.sub(16) };
 
-    let before = ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw as usize)));
+    let before = crate::runtime::alloc_registry_contains(raw);
     assert!(before);
 
     rt_release(r);
-    let after = ALLOC_REGISTRY.with(|reg| reg.borrow().contains_key(&(raw as usize)));
+    let after = crate::runtime::alloc_registry_contains(raw);
     assert!(!after);
 }
 
@@ -1789,14 +1824,20 @@ fn test_typed_http_response_does_not_add_cors_by_default() {
     let addr = listener.local_addr().unwrap();
 
     let server = std::thread::spawn(move || {
-        let routes = vec![(
-            "GET".to_string(),
-            "/typed".to_string(),
-            typed_http_test_handler as RouteHandler,
-            std::ptr::null(),
-        )];
+        let closure_record = rt_struct_alloc(3);
+        unsafe {
+            *(closure_record as *mut *const u8) = typed_http_test_handler as *const u8;
+            *(closure_record.add(8) as *mut *const u8) = std::ptr::null();
+            *(closure_record.add(16) as *mut *const u8) = std::ptr::null();
+        }
+        let routes = vec![HttpRoute {
+            method: "GET".to_string(),
+            path: "/typed".to_string(),
+            closure_record,
+        }];
         let (stream, _) = listener.accept().unwrap();
         handle_http_connection(stream, &routes);
+        rt_release(closure_record);
     });
 
     let mut client = std::net::TcpStream::connect(addr).unwrap();

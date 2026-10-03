@@ -1,0 +1,11 @@
+type R = {
+  x: number;
+}
+
+function main(): void {
+  consume([{ x: 1 }, { x: 2 }]);
+}
+
+function consume(xs: R[]): void {
+  print(xs[0].x + xs[1].x);
+}

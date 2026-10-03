@@ -1,0 +1,15 @@
+fn make_counter(prefix: str) -> fn(int) -> str {
+    |n: int| -> str { "{prefix}:{n}" }
+}
+
+fn main() {
+    let first = make_counter("first")
+    let alias = first
+    print(alias(1))
+    print(first(2))
+
+    let mut current = alias
+    print(current(3))
+    current = make_counter("second")
+    print(current(4))
+}

@@ -1,0 +1,23 @@
+type R = {
+  x: number;
+}
+
+type Empty = {}
+
+function useR(cb: (r: R) => void): void {
+  const x = 6;
+  cb({ x });
+}
+
+function useEmpty(cb: (e: Empty) => void): void {
+  cb({});
+}
+
+function main(): void {
+  useR((r: R) => {
+    print(r.x);
+  });
+  useEmpty((e: Empty) => {
+    print(0);
+  });
+}

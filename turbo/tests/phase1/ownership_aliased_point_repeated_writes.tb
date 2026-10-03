@@ -1,0 +1,15 @@
+struct Point {
+    x: i64,
+}
+
+fn main() {
+    let mut point = Point { x: 0 }
+    let alias = point
+    let mut i = 0
+    while i < 2000 {
+        point.x = i
+        i += 1
+    }
+    print(point.x)
+    print(alias.x)
+}

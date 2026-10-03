@@ -35,6 +35,26 @@ use crate::{
 };
 
 impl Checker {
+    pub(crate) fn reject_captured_mutation(&mut self, name: &str, span: turbo_ast::Span) -> bool {
+        let Some(binding_scope) = self.var_scope_index(name) else {
+            return false;
+        };
+        if self.capture_contexts.iter().rev().any(|context| {
+            context.names.contains(name) && binding_scope < context.outer_scope_depth
+        }) {
+            self.error(
+                ErrorCode::E0501,
+                format!(
+                    "cannot assign to captured variable `{name}`; closure captures are immutable snapshots"
+                ),
+                span,
+            );
+            true
+        } else {
+            false
+        }
+    }
+
     pub(crate) fn check_expr_inner(&mut self, expr: &Spanned<Expr>) -> Ty {
         match &expr.node {
             Expr::IntLit(_) if self.edition == Edition::TypeScript2027 => Ty::F64,
@@ -176,6 +196,7 @@ impl Checker {
             );
             return Ty::Error;
         };
+        self.reject_captured_mutation(target, expr.span.clone());
         let Some(info) = self.lookup_var(target) else {
             self.error(
                 ErrorCode::E0300,
@@ -214,6 +235,7 @@ impl Checker {
             );
             return Ty::Error;
         };
+        self.reject_captured_mutation(target, expr.span.clone());
         let Some(info) = self.lookup_var(target) else {
             self.error(
                 ErrorCode::E0300,
@@ -1135,6 +1157,7 @@ impl Checker {
         let val_ty = self.check_expr(value);
 
         let target_exists = if let Some(info) = self.lookup_var(target) {
+            self.reject_captured_mutation(target, expr.span.clone());
             if !info.mutable {
                 self.error(
                     ErrorCode::E0501,
@@ -1199,6 +1222,7 @@ impl Checker {
         };
 
         if let Some(info) = self.lookup_var(target) {
+            self.reject_captured_mutation(target, expr.span.clone());
             if !info.mutable {
                 self.error(
                     ErrorCode::E0501,
@@ -1252,6 +1276,7 @@ impl Checker {
 
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
+            self.reject_captured_mutation(&root_name, expr.span.clone());
             if let Some(info) = self.lookup_var(&root_name) {
                 let can_mutate_value = if self.edition == Edition::TypeScript2027 {
                     info.value_mutable
@@ -1265,6 +1290,12 @@ impl Checker {
                             );
                 }
             }
+        } else if !obj_ty.is_error() {
+            self.error(
+                ErrorCode::E0502,
+                format!("cannot assign to field `{field}` of a non-assignable expression"),
+                object.span.clone(),
+            );
         }
 
         // Check field exists and type matches
@@ -1319,6 +1350,7 @@ impl Checker {
 
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
+            self.reject_captured_mutation(&root_name, expr.span.clone());
             if let Some(info) = self.lookup_var(&root_name) {
                 let can_mutate_value = if self.edition == Edition::TypeScript2027 {
                     info.value_mutable
@@ -1332,6 +1364,12 @@ impl Checker {
                             );
                 }
             }
+        } else if !obj_ty.is_error() {
+            self.error(
+                ErrorCode::E0503,
+                "cannot assign to index of a non-assignable expression".to_string(),
+                object.span.clone(),
+            );
         }
 
         // Check index is integer

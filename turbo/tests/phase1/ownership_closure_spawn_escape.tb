@@ -1,0 +1,13 @@
+fn make_label(prefix: str) -> fn(int) -> str {
+    |x: int| -> str { "{prefix}{x}" }
+}
+
+async fn use_callback(f: fn(int) -> str) -> str {
+    await sleep(20)
+    f(3)
+}
+
+async fn main() {
+    let h = spawn use_callback(make_label("s"))
+    print(await h)
+}

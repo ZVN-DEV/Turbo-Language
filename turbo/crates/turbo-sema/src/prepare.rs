@@ -1,4 +1,6 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+mod records;
+
+use std::collections::{HashMap, HashSet};
 
 use turbo_ast::*;
 
@@ -60,371 +62,6 @@ impl PrepareCtx {
                 }
                 _ => {}
             }
-        }
-    }
-
-    fn collect_record_aliases(&mut self, module: &Module, preserved: &HashSet<String>) {
-        self.struct_names = module
-            .items
-            .iter()
-            .filter_map(|item| match &item.node {
-                Item::Struct(s) => Some(s.name.clone()),
-                _ => None,
-            })
-            .collect();
-        self.enum_names = module
-            .items
-            .iter()
-            .filter_map(|item| match &item.node {
-                Item::Enum(e) => Some(e.name.clone()),
-                _ => None,
-            })
-            .collect();
-
-        let records: HashSet<String> = module
-            .records
-            .iter()
-            .filter(|name| !preserved.contains(*name))
-            .cloned()
-            .collect();
-        self.record_aliases = records
-            .iter()
-            .map(|name| (name.clone(), name.clone()))
-            .collect();
-
-        let record_structs = module
-            .items
-            .iter()
-            .filter_map(|item| match &item.node {
-                Item::Struct(s) if records.contains(&s.name) => Some(s),
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-
-        for _ in 0..=record_structs.len() {
-            let mut shapes: BTreeMap<String, Vec<String>> = BTreeMap::new();
-            for s in &record_structs {
-                shapes
-                    .entry(record_shape_key(s, &self.record_aliases))
-                    .or_default()
-                    .push(s.name.clone());
-            }
-
-            let mut next = HashMap::new();
-            for (_shape, mut names) in shapes {
-                names.sort();
-                let canonical = names[0].clone();
-                for name in names {
-                    next.insert(name, canonical.clone());
-                }
-            }
-
-            if next == self.record_aliases {
-                break;
-            }
-            self.record_aliases = next;
-        }
-    }
-
-    fn rewrite_record_aliases(&self, module: &mut Module, preserved: &HashSet<String>) {
-        let records = module
-            .records
-            .iter()
-            .filter(|name| !preserved.contains(*name))
-            .cloned()
-            .collect::<HashSet<_>>();
-        for item in &mut module.items {
-            if item_name(&item.node).is_some_and(|name| preserved.contains(name)) {
-                continue;
-            }
-            self.rewrite_item_types(item, &records);
-        }
-    }
-
-    fn rewrite_item_types(&self, item: &mut Spanned<Item>, records: &HashSet<String>) {
-        match &mut item.node {
-            Item::Function(f) => self.rewrite_fn_types(f),
-            Item::Struct(s) => {
-                for field in &mut s.fields {
-                    self.rewrite_type_expr(&mut field.ty.node);
-                }
-                if records.contains(&s.name) {
-                    s.fields.sort_by(|a, b| a.name.cmp(&b.name));
-                }
-            }
-            Item::Enum(e) => {
-                for variant in &mut e.variants {
-                    for field_ty in &mut variant.fields {
-                        self.rewrite_type_expr(&mut field_ty.node);
-                    }
-                }
-            }
-            Item::Impl(imp) => {
-                if let Some(canonical) = self.record_aliases.get(&imp.type_name) {
-                    imp.type_name = canonical.clone();
-                }
-                if let Some(trait_name) = &mut imp.trait_name {
-                    if let Some(canonical) = self.record_aliases.get(trait_name) {
-                        *trait_name = canonical.clone();
-                    }
-                }
-                for type_param in &mut imp.type_params {
-                    for bound in &mut type_param.bounds {
-                        if let Some(canonical) = self.record_aliases.get(bound) {
-                            *bound = canonical.clone();
-                        }
-                    }
-                }
-                for method in &mut imp.methods {
-                    self.rewrite_fn_types(&mut method.node);
-                }
-            }
-            Item::Trait(t) => {
-                for method in &mut t.methods {
-                    for param in &mut method.params {
-                        self.rewrite_type_expr(&mut param.ty.node);
-                    }
-                    if let Some(ret) = &mut method.return_type {
-                        self.rewrite_type_expr(&mut ret.node);
-                    }
-                    if let Some(body) = &mut method.default_body {
-                        self.rewrite_expr_record_names(body);
-                    }
-                }
-            }
-            Item::Const(c) => {
-                if let Some(ty) = &mut c.ty {
-                    self.rewrite_type_expr(&mut ty.node);
-                }
-                self.rewrite_expr_record_names(&mut c.value);
-            }
-            Item::Extern(block) => {
-                for f in &mut block.functions {
-                    for param in &mut f.node.params {
-                        self.rewrite_type_expr(&mut param.ty.node);
-                    }
-                    if let Some(ret) = &mut f.node.return_type {
-                        self.rewrite_type_expr(&mut ret.node);
-                    }
-                }
-            }
-            Item::Import { .. } => {}
-        }
-    }
-
-    fn rewrite_fn_types(&self, f: &mut FnDef) {
-        for param in &mut f.params {
-            self.rewrite_type_expr(&mut param.ty.node);
-        }
-        if let Some(ret) = &mut f.return_type {
-            self.rewrite_type_expr(&mut ret.node);
-        }
-        self.rewrite_expr_record_names(&mut f.body);
-    }
-
-    fn rewrite_type_expr(&self, ty: &mut TypeExpr) {
-        match ty {
-            TypeExpr::Named(name) => {
-                if let Some(canonical) = self.record_aliases.get(name) {
-                    *name = canonical.clone();
-                }
-            }
-            TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-                self.rewrite_type_expr(&mut inner.node);
-            }
-            TypeExpr::FnType { params, ret } => {
-                for param in params {
-                    self.rewrite_type_expr(&mut param.node);
-                }
-                self.rewrite_type_expr(&mut ret.node);
-            }
-            TypeExpr::Result { ok_type, err_type } => {
-                self.rewrite_type_expr(&mut ok_type.node);
-                self.rewrite_type_expr(&mut err_type.node);
-            }
-            TypeExpr::HashMap(key, value) => {
-                self.rewrite_type_expr(&mut key.node);
-                self.rewrite_type_expr(&mut value.node);
-            }
-            TypeExpr::Unit | TypeExpr::Inferred => {}
-        }
-    }
-
-    fn rewrite_expr_record_names(&self, expr: &mut Spanned<Expr>) {
-        match &mut expr.node {
-            Expr::StructLit { name, fields } => {
-                if let Some(canonical) = self.record_aliases.get(name) {
-                    *name = canonical.clone();
-                }
-                for (_, value) in fields {
-                    self.rewrite_expr_record_names(value);
-                }
-            }
-            Expr::Cast { expr, ty } => {
-                self.rewrite_expr_record_names(expr);
-                self.rewrite_type_expr(&mut ty.node);
-            }
-            Expr::UnaryOp { expr, .. }
-            | Expr::Await(expr)
-            | Expr::Spawn(expr)
-            | Expr::Try(expr)
-            | Expr::OkExpr(expr)
-            | Expr::ErrExpr(expr)
-            | Expr::SomeExpr(expr) => self.rewrite_expr_record_names(expr),
-            Expr::BinaryOp { left, right, .. }
-            | Expr::Index {
-                object: left,
-                index: right,
-            }
-            | Expr::Range {
-                start: left,
-                end: right,
-            }
-            | Expr::NullCoalesce {
-                value: left,
-                default: right,
-            } => {
-                self.rewrite_expr_record_names(left);
-                self.rewrite_expr_record_names(right);
-            }
-            Expr::Call { callee, args } => {
-                self.rewrite_expr_record_names(callee);
-                for arg in args {
-                    self.rewrite_expr_record_names(arg);
-                }
-            }
-            Expr::FieldAccess { object, .. } | Expr::OptionalChain { object, .. } => {
-                self.rewrite_expr_record_names(object);
-            }
-            Expr::Assign { value, .. }
-            | Expr::CompoundAssign { value, .. }
-            | Expr::ArrayPush { value, .. } => self.rewrite_expr_record_names(value),
-            Expr::FieldAssign { object, value, .. } | Expr::IndexAssign { object, value, .. } => {
-                self.rewrite_expr_record_names(object);
-                self.rewrite_expr_record_names(value);
-            }
-            Expr::If {
-                condition,
-                then_branch,
-                else_branch,
-            } => {
-                self.rewrite_expr_record_names(condition);
-                self.rewrite_expr_record_names(then_branch);
-                if let Some(else_branch) = else_branch {
-                    self.rewrite_expr_record_names(else_branch);
-                }
-            }
-            Expr::Block { stmts, tail_expr } => {
-                for stmt in stmts {
-                    self.rewrite_stmt_record_names(stmt);
-                }
-                if let Some(tail) = tail_expr {
-                    self.rewrite_expr_record_names(tail);
-                }
-            }
-            Expr::While { condition, body } => {
-                self.rewrite_expr_record_names(condition);
-                self.rewrite_expr_record_names(body);
-            }
-            Expr::ForIn { iterable, body, .. } => {
-                self.rewrite_expr_record_names(iterable);
-                self.rewrite_expr_record_names(body);
-            }
-            Expr::ForClassic {
-                init,
-                condition,
-                step,
-                body,
-            } => {
-                if let Some(init) = init {
-                    self.rewrite_stmt_record_names(init);
-                }
-                self.rewrite_expr_record_names(condition);
-                if let Some(step) = step {
-                    self.rewrite_expr_record_names(step);
-                }
-                self.rewrite_expr_record_names(body);
-            }
-            Expr::ArrayLit(elems) => {
-                for elem in elems {
-                    self.rewrite_expr_record_names(elem);
-                }
-            }
-            Expr::Closure {
-                params,
-                return_type,
-                body,
-                ..
-            } => {
-                for param in params {
-                    self.rewrite_type_expr(&mut param.ty.node);
-                }
-                if let Some(return_type) = return_type {
-                    self.rewrite_type_expr(&mut return_type.node);
-                }
-                self.rewrite_expr_record_names(body);
-            }
-            Expr::Match { subject, arms } => {
-                self.rewrite_expr_record_names(subject);
-                for arm in arms {
-                    if let Some(guard) = &mut arm.guard {
-                        self.rewrite_expr_record_names(guard);
-                    }
-                    self.rewrite_expr_record_names(&mut arm.body);
-                }
-            }
-            Expr::Interpolation(parts) => {
-                for part in parts {
-                    if let InterpolPart::Expr(expr) = part {
-                        self.rewrite_expr_record_names(expr);
-                    }
-                }
-            }
-            Expr::IfLet {
-                value,
-                then_branch,
-                else_branch,
-                ..
-            } => {
-                self.rewrite_expr_record_names(value);
-                self.rewrite_expr_record_names(then_branch);
-                if let Some(else_branch) = else_branch {
-                    self.rewrite_expr_record_names(else_branch);
-                }
-            }
-            Expr::MapLit(entries) => {
-                for (key, value) in entries {
-                    self.rewrite_expr_record_names(key);
-                    self.rewrite_expr_record_names(value);
-                }
-            }
-            Expr::Ident(_)
-            | Expr::IntLit(_)
-            | Expr::FloatLit(_)
-            | Expr::BoolLit(_)
-            | Expr::StringLit(_)
-            | Expr::Unit
-            | Expr::EnumVariant { .. }
-            | Expr::NoneExpr
-            | Expr::Break
-            | Expr::Continue
-            | Expr::Update { .. } => {}
-        }
-    }
-
-    fn rewrite_stmt_record_names(&self, stmt: &mut Spanned<Stmt>) {
-        match &mut stmt.node {
-            Stmt::Let { ty, value, .. } => {
-                if let Some(ty) = ty {
-                    self.rewrite_type_expr(&mut ty.node);
-                }
-                self.rewrite_expr_record_names(value);
-            }
-            Stmt::LetDestructure { value, .. }
-            | Stmt::Expr(value)
-            | Stmt::Defer(value)
-            | Stmt::Return(Some(value)) => self.rewrite_expr_record_names(value),
-            Stmt::Return(None) => {}
         }
     }
 
@@ -558,7 +195,7 @@ impl PrepareCtx {
             .as_ref()
             .and_then(|ret| self.resolve_type(&ret.node));
         self.return_tys.push(expected.clone().unwrap_or(Ty::Unit));
-        self.prepare_expr_with(&mut f.body, expected.as_ref());
+        self.prepare_expr_in_context(&mut f.body, expected.as_ref(), false);
         self.return_tys.pop();
         self.pop_scope();
     }
@@ -589,6 +226,52 @@ impl PrepareCtx {
     }
 
     fn prepare_expr_with(&mut self, expr: &mut Spanned<Expr>, expected: Option<&Ty>) -> Option<Ty> {
+        self.prepare_expr_in_context(expr, expected, true)
+    }
+
+    fn prepare_expr_in_context(
+        &mut self,
+        expr: &mut Spanned<Expr>,
+        expected: Option<&Ty>,
+        allow_ambiguous_record: bool,
+    ) -> Option<Ty> {
+        // Untyped singleton braces and empty maps remain source-facing syntax.
+        // Only a real semantic record context can reinterpret them as records.
+        if let Some(Ty::Struct(name)) = expected {
+            let fields = match &expr.node {
+                Expr::MapLit(entries) if entries.is_empty() => Some(Vec::new()),
+                Expr::Block { stmts, tail_expr } if allow_ambiguous_record => {
+                    let value = match (stmts.as_slice(), tail_expr.as_deref()) {
+                        ([], Some(value)) => Some(value),
+                        (
+                            [Spanned {
+                                node: Stmt::Expr(value),
+                                ..
+                            }],
+                            None,
+                        ) => Some(value),
+                        _ => None,
+                    };
+                    value.and_then(|value| {
+                        if let Expr::Ident(field) = &value.node {
+                            self.struct_fields
+                                .get(name)
+                                .filter(|fields| fields.iter().any(|(name, _)| name == field))
+                                .map(|_| vec![(field.clone(), value.clone())])
+                        } else {
+                            None
+                        }
+                    })
+                }
+                _ => None,
+            };
+            if let Some(fields) = fields {
+                expr.node = Expr::StructLit {
+                    name: name.clone(),
+                    fields,
+                };
+            }
+        }
         let span = expr.span.clone();
         match &mut expr.node {
             Expr::IntLit(n) => {
@@ -638,26 +321,37 @@ impl PrepareCtx {
                 }
             }
             Expr::Call { callee, args } => {
-                if let Some(replacement) = self.prepare_special_call(callee, args, &span) {
-                    expr.node = replacement.0;
-                    return Some(replacement.1);
-                }
-                if let Expr::Ident(name) = &callee.node {
-                    if let Some((param_tys, ret_ty)) = self.signatures.get(name).cloned() {
-                        for (arg, param_ty) in args.iter_mut().zip(param_tys.iter()) {
-                            self.prepare_expr_with(arg, Some(param_ty));
-                        }
-                        for arg in args.iter_mut().skip(param_tys.len()) {
-                            self.prepare_expr_with(arg, None);
-                        }
-                        return Some(ret_ty);
+                let shadows_global =
+                    matches!(&callee.node, Expr::Ident(name) if self.lookup(name).is_some());
+                if !shadows_global {
+                    if let Some(replacement) = self.prepare_special_call(callee, args, &span) {
+                        expr.node = replacement.0;
+                        return Some(replacement.1);
                     }
                 }
-                self.prepare_expr_with(callee, None);
-                for arg in args {
-                    self.prepare_expr_with(arg, None);
+                let callee_ty = self.prepare_expr_with(callee, None);
+                let signature = match callee_ty {
+                    Some(Ty::Fn(params, ret)) => Some((params, *ret)),
+                    Some(_) => None,
+                    None => match &callee.node {
+                        Expr::Ident(name) => self.signatures.get(name).cloned(),
+                        _ => None,
+                    },
+                };
+                if let Some((param_tys, ret_ty)) = signature {
+                    for (arg, param_ty) in args.iter_mut().zip(param_tys.iter()) {
+                        self.prepare_expr_with(arg, Some(param_ty));
+                    }
+                    for arg in args.iter_mut().skip(param_tys.len()) {
+                        self.prepare_expr_with(arg, None);
+                    }
+                    Some(ret_ty)
+                } else {
+                    for arg in args {
+                        self.prepare_expr_with(arg, None);
+                    }
+                    None
                 }
-                None
             }
             Expr::FieldAccess { object, field } if field == "length" => {
                 if matches!(self.prepare_expr_with(object, None), Some(Ty::Array(_))) {
@@ -699,10 +393,10 @@ impl PrepareCtx {
                 else_branch,
             } => {
                 self.prepare_expr_with(condition, Some(&Ty::Bool));
-                let then_ty = self.prepare_expr_with(then_branch, expected);
+                let then_ty = self.prepare_expr_in_context(then_branch, expected, false);
                 let else_ty = else_branch
                     .as_mut()
-                    .and_then(|branch| self.prepare_expr_with(branch, expected));
+                    .and_then(|branch| self.prepare_expr_in_context(branch, expected, false));
                 then_ty.or(else_ty)
             }
             Expr::Block { stmts, tail_expr } => {
@@ -828,7 +522,7 @@ impl PrepareCtx {
                     .or_else(|| expected_fn.as_ref().map(|(_, ret)| ret.clone()))
                     .filter(|ty| !matches!(ty, Ty::Error));
                 let ret_ty = self
-                    .prepare_expr_with(body, ret_expected.as_ref())
+                    .prepare_expr_in_context(body, ret_expected.as_ref(), false)
                     .unwrap_or(Ty::Unit);
                 let final_ret_ty = ret_expected.unwrap_or(ret_ty);
                 if return_type.is_none() && !matches!(final_ret_ty, Ty::Error) {
@@ -838,6 +532,11 @@ impl PrepareCtx {
                 Some(Ty::Fn(param_tys, Box::new(final_ret_ty)))
             }
             Expr::StructLit { name, fields } => {
+                if name.is_empty() {
+                    if let Some(Ty::Struct(expected_name)) = expected {
+                        *name = expected_name.clone();
+                    }
+                }
                 if let Some(canonical) = self.record_aliases.get(name) {
                     *name = canonical.clone();
                 }
@@ -950,10 +649,20 @@ impl PrepareCtx {
         if !matches!(&callee.node, Expr::Ident(name) if name == "push") || args.is_empty() {
             return;
         }
+        if self.lookup("push").is_some() {
+            return;
+        }
         let Expr::FieldAccess { object, field } = &args[0].node else {
             return;
         };
-        let value = expr.clone();
+        let mut value = expr.clone();
+        if let Expr::Call {
+            callee: value_callee,
+            ..
+        } = &mut value.node
+        {
+            value_callee.span = value.span.clone();
+        }
         expr.node = Expr::FieldAssign {
             object: object.clone(),
             field: field.clone(),
@@ -981,36 +690,6 @@ impl PrepareCtx {
                         ));
                     }
                 }
-                if let Expr::FieldAccess {
-                    object: base_object,
-                    field: receiver_field,
-                } = &object.node
-                {
-                    let base_object = base_object.clone();
-                    let receiver_field = receiver_field.clone();
-                    if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(object, None) {
-                        let mut value = args.remove(0);
-                        self.prepare_expr_with(&mut value, Some(&elem_ty));
-                        let receiver = *object.clone();
-                        return Some((
-                            Expr::FieldAssign {
-                                object: base_object,
-                                field: receiver_field,
-                                value: Box::new(Spanned::new(
-                                    Expr::Call {
-                                        callee: Box::new(Spanned::new(
-                                            Expr::Ident("push".to_string()),
-                                            span.clone(),
-                                        )),
-                                        args: vec![receiver, value],
-                                    },
-                                    span.clone(),
-                                )),
-                            },
-                            Ty::Unit,
-                        ));
-                    }
-                }
             }
         }
 
@@ -1026,17 +705,45 @@ impl PrepareCtx {
             }
 
             if name == "push" && args.len() == 2 {
-                if let Expr::Ident(target) = &args[0].node {
-                    let target = target.clone();
-                    if let Some(Ty::Array(elem_ty)) = self.lookup(&target) {
-                        self.prepare_expr_with(&mut args[1], Some(&elem_ty));
-                        return Some((
-                            Expr::ArrayPush {
-                                target,
-                                value: Box::new(args.remove(1)),
-                            },
-                            Ty::F64,
-                        ));
+                let is_method_style = callee.span.start > span.start;
+                if is_method_style {
+                    if let Expr::Ident(target) = &args[0].node {
+                        let target = target.clone();
+                        if let Some(Ty::Array(elem_ty)) = self.lookup(&target) {
+                            self.prepare_expr_with(&mut args[1], Some(&elem_ty));
+                            return Some((
+                                Expr::ArrayPush {
+                                    target,
+                                    value: Box::new(args.remove(1)),
+                                },
+                                Ty::F64,
+                            ));
+                        }
+                    }
+                    if matches!(
+                        &args[0].node,
+                        Expr::FieldAccess { object, .. }
+                            if matches!(&object.node, Expr::Ident(_))
+                    ) {
+                        if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(&mut args[0], None)
+                        {
+                            self.prepare_expr_with(&mut args[1], Some(&elem_ty));
+                            let receiver = args.remove(0);
+                            let value = args.remove(0);
+                            return Some((
+                                Expr::Call {
+                                    callee: Box::new(Spanned::new(
+                                        Expr::FieldAccess {
+                                            object: Box::new(receiver),
+                                            field: "push".to_string(),
+                                        },
+                                        span.clone(),
+                                    )),
+                                    args: vec![value],
+                                },
+                                Ty::F64,
+                            ));
+                        }
                     }
                 }
                 if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(&mut args[0], None) {
@@ -1136,7 +843,11 @@ impl PrepareCtx {
             Expr::Ident(name) => self.lookup(name),
             Expr::Cast { ty, .. } => self.resolve_type(&ty.node),
             Expr::Call { callee, .. } => match &callee.node {
-                Expr::Ident(name) => self.signatures.get(name).map(|(_, ret)| ret.clone()),
+                Expr::Ident(name) => match self.lookup(name) {
+                    Some(Ty::Fn(_, ret)) => Some(*ret),
+                    Some(_) => None,
+                    None => self.signatures.get(name).map(|(_, ret)| ret.clone()),
+                },
                 _ => None,
             },
             Expr::FieldAccess { object, field } => match self.expr_type_hint(&object.node) {
@@ -1172,60 +883,6 @@ fn is_native_int_ty(ty: &Ty) -> bool {
     )
 }
 
-fn record_shape_key(s: &StructDef, aliases: &HashMap<String, String>) -> String {
-    let mut fields = s
-        .fields
-        .iter()
-        .map(|field| {
-            format!(
-                "{}:{}",
-                field.name,
-                type_expr_shape_key(&field.ty.node, aliases)
-            )
-        })
-        .collect::<Vec<_>>();
-    fields.sort();
-    fields.join(";")
-}
-
-fn type_expr_shape_key(ty: &TypeExpr, aliases: &HashMap<String, String>) -> String {
-    match ty {
-        TypeExpr::Named(name) => match name.as_str() {
-            "int" | "i64" => "i64".to_string(),
-            "number" | "float" | "f64" => "f64".to_string(),
-            "boolean" | "bool" => "bool".to_string(),
-            "string" | "str" => "str".to_string(),
-            "void" => "void".to_string(),
-            _ => aliases.get(name).cloned().unwrap_or_else(|| name.clone()),
-        },
-        TypeExpr::Unit => "void".to_string(),
-        TypeExpr::Array(inner) => format!("[{}]", type_expr_shape_key(&inner.node, aliases)),
-        TypeExpr::FnType { params, ret } => {
-            let params = params
-                .iter()
-                .map(|param| type_expr_shape_key(&param.node, aliases))
-                .collect::<Vec<_>>()
-                .join(",");
-            format!("fn({params})->{}", type_expr_shape_key(&ret.node, aliases))
-        }
-        TypeExpr::Result { ok_type, err_type } => format!(
-            "{}!{}",
-            type_expr_shape_key(&ok_type.node, aliases),
-            type_expr_shape_key(&err_type.node, aliases)
-        ),
-        TypeExpr::Optional(inner) => format!("{}?", type_expr_shape_key(&inner.node, aliases)),
-        TypeExpr::Future(inner) => {
-            format!("Future<{}>", type_expr_shape_key(&inner.node, aliases))
-        }
-        TypeExpr::HashMap(key, value) => format!(
-            "HashMap<{},{}>",
-            type_expr_shape_key(&key.node, aliases),
-            type_expr_shape_key(&value.node, aliases)
-        ),
-        TypeExpr::Inferred => "_".to_string(),
-    }
-}
-
 fn ty_to_type_expr(ty: &Ty) -> TypeExpr {
     match ty {
         Ty::I8 => TypeExpr::Named("i8".to_string()),
@@ -1240,8 +897,21 @@ fn ty_to_type_expr(ty: &Ty) -> TypeExpr {
         Ty::F64 => TypeExpr::Named("float".to_string()),
         Ty::Bool => TypeExpr::Named("bool".to_string()),
         Ty::Str => TypeExpr::Named("str".to_string()),
+        Ty::Struct(name) | Ty::Enum(name) | Ty::TypeParam(name) => TypeExpr::Named(name.clone()),
         Ty::Unit => TypeExpr::Unit,
         Ty::Array(inner) => TypeExpr::Array(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0))),
+        Ty::Optional(inner) => {
+            TypeExpr::Optional(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0)))
+        }
+        Ty::Result(ok, err) => TypeExpr::Result {
+            ok_type: Box::new(Spanned::new(ty_to_type_expr(ok), 0..0)),
+            err_type: Box::new(Spanned::new(ty_to_type_expr(err), 0..0)),
+        },
+        Ty::Future(inner) => TypeExpr::Future(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0))),
+        Ty::HashMap(key, value) => TypeExpr::HashMap(
+            Box::new(Spanned::new(ty_to_type_expr(key), 0..0)),
+            Box::new(Spanned::new(ty_to_type_expr(value), 0..0)),
+        ),
         Ty::Fn(params, ret) => TypeExpr::FnType {
             params: params
                 .iter()
@@ -1321,6 +991,18 @@ mod tests {
             Item::Function(f) => &f.body,
             _ => panic!("expected function"),
         }
+    }
+
+    #[test]
+    fn inferred_callback_metadata_preserves_nominal_return_types() {
+        assert_eq!(
+            ty_to_type_expr(&Ty::Struct("Point".into())),
+            TypeExpr::Named("Point".into())
+        );
+        assert_eq!(
+            ty_to_type_expr(&Ty::Enum("State".into())),
+            TypeExpr::Named("State".into())
+        );
     }
 
     #[test]

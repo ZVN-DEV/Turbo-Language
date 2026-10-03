@@ -33,6 +33,13 @@ mod type_check;
 
 use scope::Scope;
 
+/// Whether a name is reserved by Turbo's builtin function registry.
+/// Source importers use the same membership check as semantic analysis rather
+/// than maintaining a second, incomplete list of native callable names.
+pub fn is_builtin_function(name: &str) -> bool {
+    Checker::is_builtin_function(name)
+}
+
 #[derive(Debug, Clone)]
 pub struct SemaError {
     pub code: ErrorCode,
@@ -673,6 +680,15 @@ pub(crate) struct Checker {
     pub(crate) loop_depth: usize,
     /// Current recursion depth for expression checking (prevents stack overflow)
     pub(crate) expr_depth: usize,
+    /// Stack of closure capture contexts. Captured outer bindings are immutable
+    /// snapshots; local bindings introduced inside the closure may shadow them.
+    pub(crate) capture_contexts: Vec<CaptureContext>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CaptureContext {
+    pub(crate) names: HashSet<String>,
+    pub(crate) outer_scope_depth: usize,
 }
 
 /// Maximum recursion depth for expression/statement checking.
@@ -717,6 +733,7 @@ impl Checker {
             require_main: true,
             loop_depth: 0,
             expr_depth: 0,
+            capture_contexts: Vec::new(),
         }
     }
 

@@ -1,0 +1,7 @@
+export type R = {
+  x: number;
+}
+
+export function consume(xs: R[]): void {
+  print(xs[0].x);
+}

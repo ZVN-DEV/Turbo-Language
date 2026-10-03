@@ -650,8 +650,9 @@ void rt_sleep_ms(long long ms) {
     /* No-op in WASM — sleep not supported */
 }
 
-void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr) {
-    (void)thunk; (void)args_ptr;
+void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
+                         long long ptr_mask, long long fn_mask, long long num_args) {
+    (void)thunk; (void)args_ptr; (void)ptr_mask; (void)fn_mask; (void)num_args;
     fprintf(stderr, "runtime error: spawn not supported in WASM target\n");
     exit(1);
     return NULL;

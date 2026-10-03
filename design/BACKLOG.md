@@ -48,6 +48,17 @@ gains require semantic compatibility and reproducible comparisons; they are not
 current guarantees. Circular has no matching Turbo project, so this existing
 backlog remains the tracking surface.
 
+- [ ] **UQ-1 — Approved usability and native-quality follow-through. IN PROGRESS**
+  on `codex/usability-qualification` (authorized 2026-09-30, base `a9e0a80`).
+  Close the fresh-agent record-literal/shorthand/formatter gaps; repair bounded
+  closure capture and nested COW invariants; simplify behavior-locked changed
+  paths; add a separate conservative TypeScript subset converter; execute real
+  installed CLI/LSP platform flows and broaden matched program/performance
+  evidence. Preserve legacy semantics, explicit COW/reference differences and
+  honest platform qualification. Every delivered slice needs failing-before
+  regressions, fresh gates and independent review. This is the six-point plan
+  approved in this chat, not an implicit resumption of the older G1–G8 aggregate.
+
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
   symlinked/non-directory parents must be rejected without modifying user files

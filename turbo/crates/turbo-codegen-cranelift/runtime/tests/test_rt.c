@@ -66,7 +66,7 @@ extern void rt_retain(void *data_ptr);
 extern void *rt_struct_alloc(long long num_fields);
 extern const char *rt_respond_typed(long long status, const char *content_type, const char *body);
 extern long long rt_http_server(long long port);
-extern void rt_http_route(long long server_id, const char *method, const char *path, const void *handler, const void *env_ptr);
+extern void rt_http_route(long long server_id, const char *method, const char *path, const void *closure_record);
 extern void rt_http_listen(long long server_id);
 extern void *rt_hashmap_new(void);
 extern void rt_hashmap_set(void *map, const char *key, const char *value);
@@ -96,7 +96,7 @@ extern long long rt_hashmap_inc(void *map, const char *key, long long delta);
 extern int rt_write_all(int fd, const char *buf, size_t len);
 extern long long rt_http_config(const char *key, long long value);
 extern void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
-                                long long ptr_mask, long long num_args);
+                                long long ptr_mask, long long fn_mask, long long num_args);
 extern long long rt_await_handle(void *handle_ptr);
 /* Generic HashMap<K,V> descriptor-based core (Tier 1.2). */
 extern void *rt_hashmap_new_typed(long long key_kind, long long val_is_rc,
@@ -609,7 +609,12 @@ static void test_typed_http_response_no_default_cors(void) {
     }
     if (pid == 0) {
         long long server = rt_http_server(port);
-        rt_http_route(server, "GET", "/typed", (const void *)typed_cors_test_handler, NULL);
+        void **handler_record = (void **)rt_struct_alloc(3);
+        handler_record[0] = (void *)typed_cors_test_handler;
+        handler_record[1] = NULL;
+        handler_record[2] = NULL;
+        rt_http_route(server, "GET", "/typed", handler_record);
+        rt_release(handler_record);
         rt_http_listen(server);
         _exit(0);
     }
@@ -923,7 +928,7 @@ static void test_spawn_copies_arena_string(void) {
     ((long long *)args)[1] = (long long)(size_t)s;
 
     /* ptr_mask bit 0 marks arg slot 0 as a string; num_args = 1. */
-    void *h = rt_spawn_with_args(spawn_read_str_thunk, args, 1, 1);
+    void *h = rt_spawn_with_args(spawn_read_str_thunk, args, 1, 0, 1);
 
     /* Tear down the request arena — the deep-copy already happened
      * synchronously inside rt_spawn_with_args, so the thread is safe. */
@@ -932,6 +937,19 @@ static void test_spawn_copies_arena_string(void) {
     long long got = rt_await_handle(h);
     check("test_spawn_copies_arena_string reads intact string after arena end",
           got == expected);
+}
+
+static void test_spawn_masks_ignore_args_past_i64_width(void) {
+    size_t slots = 66; /* [fn_ptr, 65 args] */
+    long long *args = (long long *)calloc(slots, sizeof(long long));
+    assert(args);
+    args[0] = (long long)(size_t)spawn_read_str_thunk;
+
+    void *h = rt_spawn_with_args(spawn_read_str_thunk, args, -1, -1, 65);
+    long long got = rt_await_handle(h);
+    free(args);
+
+    check("test_spawn_masks_ignore_args_past_i64_width no overshift", got == -1);
 }
 
 /* ── 40: rt_http_config validates keys and values ───────────────────────── */
@@ -1448,6 +1466,7 @@ int main(void) {
     test_heap_arc_release_during_active_arena_decrements();
     test_write_all_partial_and_epipe();
     test_spawn_copies_arena_string();
+    test_spawn_masks_ignore_args_past_i64_width();
     test_http_config_validation();
     test_sqlite_cycle();
     test_sqlite_bind_params();

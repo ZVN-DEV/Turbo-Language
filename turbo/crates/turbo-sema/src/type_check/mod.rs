@@ -54,6 +54,7 @@ pub(crate) const BUILTIN_FNS: &[&str] = &[
     "min",
     "max",
     "to_str",
+    "__ts_number_text",
     "map",
     "filter",
     "reduce",

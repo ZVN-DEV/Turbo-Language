@@ -132,6 +132,10 @@ Common 2027 types:
 Native numeric types such as `i64`, `u32`, and `f64` are still available when
 you need integer division, fixed-width storage, or native ABI control.
 
+`number` output uses native floating-point rendering: integral values such as
+`2` print as `2.0`, including in template strings. Native integers print without
+that suffix. Numeric values can match JavaScript without byte-identical text.
+
 Note: `const` freezes the binding, not the value. Turbo arrays still use Turbo's
 copy-on-write alias isolation rather than JavaScript object identity semantics.
 
@@ -164,11 +168,16 @@ function main(): void {
 Output:
 
 ```text
-10
+10.0
 pass
 ```
 
 Arrow functions are available for small callbacks:
+
+Captures are immutable value snapshots. Returning or storing a callback keeps its
+captured managed data alive; assigning to a captured binding or mutating a
+captured field/array is refused. Use explicit inputs and returned values for
+state updates. Shared mutable JavaScript closure bindings are not this contract.
 
 ```turbo
 function apply(f: (value: number) => number, value: number): number {
@@ -290,10 +299,10 @@ function main(): void {
 Output:
 
 ```text
-3
-3
-3
-2
+3.0
+3.0
+3.0
+2.0
 ```
 
 `push` mutates the receiver and returns the new length in edition 2027. Pure
@@ -396,6 +405,47 @@ turbolang migrate --to 2027 --write legacy.tb
 Some changes require manual review. For example, value-position `push(...)` can
 be ambiguous because edition 2027 `push` returns the new length.
 
+### Converting a bounded TypeScript file
+
+`convert-ts` is separate from legacy Turbo migration. It accepts a conservative,
+single-file subset of TypeScript; it is not the TypeScript compiler or an npm
+compatibility layer.
+
+For example, a TypeScript script can declare a typed function and call it at top
+level:
+
+```typescript
+function greet(name: string): void {
+  console.log(`Hello, ${name}!`);
+}
+greet("Ada");
+```
+
+Preview or create a new Turbo file:
+
+```bash
+turbolang convert-ts greet.ts             # prints the proposed .tb; no writes
+turbolang convert-ts greet.ts -o greet.tb  # creates a new file, never overwrites
+turbolang --edition 2027 run greet.tb
+```
+
+The converter wraps top-level script execution in Turbo's `main`, translates
+supported `console.log` calls, and checks the resulting 2027 program. Source
+functions named `main` are refused rather than silently auto-executed: rename
+that source function and invoke it explicitly at top level.
+
+Supported examples include initialized bindings, typed functions, closed record
+aliases, arrays, `if`/loops, pure mapping callbacks, and primitive template
+strings. Known numeric output uses an internal compatibility formatter so
+converted number text follows JavaScript-style spelling without changing
+ordinary Turbo `print` or `to_str`. This converted formatting path is native-only.
+
+Imports, JavaScript host APIs, classes/interfaces, `any`, implicit coercion,
+uncertain captures, and reference-sensitive alias mutation are refused with a
+diagnostic. Logging arrays/records/null is also refused rather than guessing at
+JavaScript console rendering. Some valid, safe TypeScript programs are deliberately
+outside this first supported subset. Review the generated source before use.
+
 ---
 
 ## 13. What 2027 is not
@@ -410,6 +460,10 @@ The 2027 edition is TypeScript-familiar, not JavaScript-compatible.
 
 Advanced memory-control work such as borrowed views, regions, and no-allocation
 kernels is still roadmap work, not part of the current 2027 surface.
+
+Likewise, TypeScript shared-reference mutation is not imported into Turbo. The
+converter refuses cases it cannot safely preserve; using the familiar syntax
+directly does not change Turbo's COW value semantics.
 
 ---
 

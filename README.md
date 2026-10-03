@@ -66,6 +66,11 @@ Standalone files still default to the legacy 2026 edition unless you pass
 `edition = "2027"`. Legacy 2026 code continues to use `fn`, `let mut`, `str`,
 `bool`, `[T]`, and expression-tail returns.
 
+For a conservative single-file TypeScript subset, `turbolang convert-ts app.ts`
+previews checked Turbo source; `-o app.tb` creates a new file without overwriting
+existing output. Unsupported APIs and reference-sensitive behavior are refused.
+See [conversion boundaries](docs/GETTING-STARTED.md#converting-a-bounded-typescript-file).
+
 ### Known Limitations
 
 > **Note — runtime string allocation:** Strings, arrays, structs, results, and optionals use the runtime ARC header and are released at scope exit, reassignment, and typed container drops. HTTP servers still use per-request arenas for request-scoped allocations, so handler temporaries are reclaimed in bulk at the end of each request while server state held in hashmaps persists correctly across requests.

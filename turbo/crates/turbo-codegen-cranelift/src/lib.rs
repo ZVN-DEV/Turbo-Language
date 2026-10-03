@@ -61,9 +61,10 @@ pub use aot::{aot_compile, wasm_compile};
 
 mod expr;
 pub(crate) use expr::{
-    compile_expr, expr_produces_owned_rc_temp, expr_result_borrows_existing_rc,
-    generic_origin_for_value, generic_return_retain_flag_for_value, is_rc_managed_type,
-    load_struct_field_slot, lower_generic_struct_field_overrides, mark_generic_value_origin,
+    compile_expr, expr_produces_owned_rc_temp, expr_produces_owned_rc_temp_or_fn_value,
+    expr_result_borrows_existing_rc, generic_origin_for_value,
+    generic_return_retain_flag_for_value, is_rc_managed_type, load_struct_field_slot,
+    lower_generic_struct_field_overrides, mark_generic_value_origin,
     mark_generic_value_origin_with_retain_flag, release_expr_temp_if_needed, release_if_needed,
     release_mutable_param_vars, release_struct_with_concrete_fields,
     retain_generic_return_if_needed, retain_if_needed,
@@ -274,6 +275,9 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) hashmap_value_release_thunks: &'a mut HashMap<String, (FuncId, TurboTy)>,
     pub(crate) vars: HashMap<String, (Variable, cranelift::prelude::types::Type, TurboTy)>,
     pub(crate) borrowed_param_vars: Vec<Variable>,
+    /// Variables loaded from a closure environment. They borrow the env-owned
+    /// capture slot and are immutable snapshot bindings, not local owners.
+    pub(crate) captured_env_vars: Vec<Variable>,
     pub(crate) mutable_param_vars: Vec<(Variable, TurboTy)>,
     /// For generic functions, maps a type-parameter name to the hidden runtime
     /// flag that says whether this instantiation's concrete type is RC-managed.
@@ -297,14 +301,19 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) ptr_type: cranelift::prelude::types::Type,
     /// Struct field layouts: struct_name -> vec of (field_name, TurboTy)
     pub(crate) struct_fields: &'a HashMap<String, Vec<(String, TurboTy)>>,
+    /// Struct fields whose source type mentions a generic type parameter.
+    /// Their runtime slot layout is erased, so writes require concrete
+    /// per-binding metadata rather than trusting the erased `TurboTy`.
+    pub(crate) generic_struct_fields: &'a HashMap<String, HashSet<String>>,
     /// Enum variant lists: enum_name -> vec of variant names
     pub(crate) enum_variants: &'a HashMap<String, Vec<String>>,
     /// Data-carrying enum variant fields: (enum_name, variant_name) -> field TurboTys
     pub(crate) enum_variant_fields: &'a HashMap<(String, String), Vec<TurboTy>>,
     /// Max slots per data enum: enum_name -> max field count across all variants
     pub(crate) enum_max_slots: &'a HashMap<String, usize>,
-    /// Map from closure span start offset to (synthetic function name, TurboTy::Fn, free_var_names)
-    pub(crate) closure_fns: &'a HashMap<usize, (String, TurboTy, Vec<String>)>,
+    /// Map from closure node id to (synthetic function name, TurboTy::Fn,
+    /// free_var_names, env-drop thunk name).
+    pub(crate) closure_fns: &'a HashMap<usize, (String, TurboTy, Vec<String>, String)>,
     /// Trait implementations: type_name -> set of trait names
     pub(crate) trait_impls: &'a HashMap<String, Vec<String>>,
     /// Current function inlining depth (0 = no inlining)

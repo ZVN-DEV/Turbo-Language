@@ -1,0 +1,7 @@
+fn make_values() -> [i64] {
+    return [1, 2]
+}
+
+fn main() {
+    make_values()[0] = 9
+}

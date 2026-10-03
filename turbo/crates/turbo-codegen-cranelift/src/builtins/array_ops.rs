@@ -7,9 +7,21 @@ use turbo_ast::*;
 
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
-    compile_expr, retain_array_elements_if_needed, retain_array_prefix_if_needed, retain_if_needed,
+    compile_expr, expr_produces_owned_rc_temp_or_fn_value, release_if_needed,
+    retain_array_elements_if_needed, retain_array_prefix_if_needed, retain_if_needed,
     turbo_ty_to_cl_type, value_to_i64_slot, Ctx,
 };
+
+fn release_owned_callback_if_needed<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    callback_ptr: Value,
+    callback_tty: &TurboTy,
+    callback_expr: &Spanned<Expr>,
+) {
+    if expr_produces_owned_rc_temp_or_fn_value(cx, callback_expr) {
+        release_if_needed(cx, callback_ptr, callback_tty);
+    }
+}
 
 /// compile_builtin_map: map(arr, fn) -> [U]
 /// Allocates a new array of the same length, iterates the source array,
@@ -28,6 +40,7 @@ pub(crate) fn compile_builtin_map<M: Module>(
         message: "compile_builtin_map: `&args[1]` produced no value during code generation"
             .to_string(),
     })?;
+    let callback_expr = &args[1];
 
     let (param_tty, ret_tty) = match &fn_tty {
         TurboTy::Fn(params, ret) => (params[0].clone(), *ret.clone()),
@@ -132,6 +145,7 @@ pub(crate) fn compile_builtin_map<M: Module>(
 
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
+    release_owned_callback_if_needed(cx, closure_ptr, &fn_tty, callback_expr);
 
     let result_elem_tty = ret_tty;
     Ok(Some((
@@ -156,6 +170,7 @@ pub(crate) fn compile_builtin_filter<M: Module>(
         message: "compile_builtin_filter: `&args[1]` produced no value during code generation"
             .to_string(),
     })?;
+    let callback_expr = &args[1];
 
     let elem_tty = match &arr_tty {
         TurboTy::Array(inner) => *inner.clone(),
@@ -293,6 +308,7 @@ pub(crate) fn compile_builtin_filter<M: Module>(
     cx.builder
         .ins()
         .store(MemFlags::new(), final_count, result_ptr, 0);
+    release_owned_callback_if_needed(cx, closure_ptr, &fn_tty, callback_expr);
 
     Ok(Some((result_ptr, TurboTy::Array(Box::new(elem_tty)))))
 }
@@ -318,6 +334,7 @@ pub(crate) fn compile_builtin_reduce<M: Module>(
         message: "compile_builtin_reduce: `&args[2]` produced no value during code generation"
             .to_string(),
     })?;
+    let callback_expr = &args[2];
 
     let (acc_tty, elem_tty, ret_tty) = match &fn_tty {
         TurboTy::Fn(params, ret) => (params[0].clone(), params[1].clone(), *ret.clone()),
@@ -407,6 +424,7 @@ pub(crate) fn compile_builtin_reduce<M: Module>(
 
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
+    release_owned_callback_if_needed(cx, closure_ptr, &fn_tty, callback_expr);
 
     let final_acc = cx.builder.use_var(acc_var);
     Ok(Some((final_acc, init_tty)))
@@ -678,10 +696,11 @@ pub(crate) fn compile_builtin_any<M: Module>(
         message: "compile_builtin_any: `&args[1]` produced no value during code generation"
             .to_string(),
     })?;
+    let callback_expr = &args[1];
 
-    let param_tty = match &fn_tty {
-        TurboTy::Fn(params, _) => params[0].clone(),
-        _ => TurboTy::Int,
+    let (param_tty, pred_ret_tty) = match &fn_tty {
+        TurboTy::Fn(params, ret) => (params[0].clone(), *ret.clone()),
+        _ => (TurboTy::Int, TurboTy::Int),
     };
 
     // Extract fn_ptr and env_ptr from closure pair struct
@@ -704,7 +723,8 @@ pub(crate) fn compile_builtin_any<M: Module>(
     sig.params.push(AbiParam::new(cx.ptr_type)); // env_ptr
     let param_cl_ty = turbo_ty_to_cl_type(&param_tty, cx.ptr_type);
     sig.params.push(AbiParam::new(param_cl_ty));
-    sig.returns.push(AbiParam::new(types::I8)); // bool return
+    let pred_ret_cl_ty = turbo_ty_to_cl_type(&pred_ret_tty, cx.ptr_type);
+    sig.returns.push(AbiParam::new(pred_ret_cl_ty));
     let sig_ref = cx.builder.import_signature(sig);
 
     // result_var: starts as false (0)
@@ -777,6 +797,7 @@ pub(crate) fn compile_builtin_any<M: Module>(
     cx.builder.seal_block(header_block);
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
+    release_owned_callback_if_needed(cx, closure_ptr, &fn_tty, callback_expr);
 
     let result = cx.builder.use_var(result_var);
     Ok(Some((result, TurboTy::Bool)))
@@ -797,10 +818,11 @@ pub(crate) fn compile_builtin_all<M: Module>(
         message: "compile_builtin_all: `&args[1]` produced no value during code generation"
             .to_string(),
     })?;
+    let callback_expr = &args[1];
 
-    let param_tty = match &fn_tty {
-        TurboTy::Fn(params, _) => params[0].clone(),
-        _ => TurboTy::Int,
+    let (param_tty, pred_ret_tty) = match &fn_tty {
+        TurboTy::Fn(params, ret) => (params[0].clone(), *ret.clone()),
+        _ => (TurboTy::Int, TurboTy::Int),
     };
 
     let fn_ptr = cx
@@ -822,7 +844,8 @@ pub(crate) fn compile_builtin_all<M: Module>(
     sig.params.push(AbiParam::new(cx.ptr_type));
     let param_cl_ty = turbo_ty_to_cl_type(&param_tty, cx.ptr_type);
     sig.params.push(AbiParam::new(param_cl_ty));
-    sig.returns.push(AbiParam::new(types::I8));
+    let pred_ret_cl_ty = turbo_ty_to_cl_type(&pred_ret_tty, cx.ptr_type);
+    sig.returns.push(AbiParam::new(pred_ret_cl_ty));
     let sig_ref = cx.builder.import_signature(sig);
 
     // result_var: starts as true (1)
@@ -895,6 +918,7 @@ pub(crate) fn compile_builtin_all<M: Module>(
     cx.builder.seal_block(header_block);
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
+    release_owned_callback_if_needed(cx, closure_ptr, &fn_tty, callback_expr);
 
     let result = cx.builder.use_var(result_var);
     Ok(Some((result, TurboTy::Bool)))

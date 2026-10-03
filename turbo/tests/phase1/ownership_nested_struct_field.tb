@@ -1,0 +1,16 @@
+struct Leaf { value: i64, spare: i64 }
+struct Box { leaf: Leaf, id: i64 }
+
+fn main() {
+    let mut box = Box { leaf: Leaf { value: 1, spare: 2 }, id: 7 }
+    let root_alias = box
+    let leaf_alias = box.leaf
+
+    box.leaf.value = 10
+
+    print(box.leaf.value)
+    print(root_alias.leaf.value)
+    print(leaf_alias.value)
+    print(box.leaf.spare)
+    print(box.id)
+}
