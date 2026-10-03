@@ -1,0 +1,345 @@
+{
+  "failed_required": [],
+  "host": {
+    "cc_version": {
+      "command": [
+        "cc",
+        "--version"
+      ],
+      "elapsed_seconds": 0.013886,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "Apple clang version 21.0.0 (clang-2100.1.1.101)\nTarget: arm64-apple-darwin25.5.0\nThread model: posix\nInstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+    },
+    "machine": "arm64",
+    "platform": "macOS-26.5.1-arm64-arm-64bit",
+    "python": "3.10.3",
+    "staged_turbo_lsp": "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbo-lsp",
+    "staged_turbolang": "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+    "system": "Darwin",
+    "turbo_lsp_sha256": "85ce10ac7e820330ddec78ee53e4bde819060e6b47fe05a9e4b74f8d68f559cf",
+    "turbo_lsp_version": {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbo-lsp",
+        "--version"
+      ],
+      "elapsed_seconds": 0.107932,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "turbo-lsp 0.16.0"
+    },
+    "turbolang_sha256": "0d0fa91d2ec5a2736d082b3a7fa5db9366139e795db6267cb7b3b96eb6d958af",
+    "turbolang_version": {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "--version"
+      ],
+      "elapsed_seconds": 0.241275,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "turbolang 0.16.0"
+    },
+    "wasi_execution_required": true,
+    "wasmtime": "/opt/homebrew/Cellar/wasmtime/43.0.0/bin/wasmtime",
+    "wasmtime_version": {
+      "command": [
+        "/opt/homebrew/Cellar/wasmtime/43.0.0/bin/wasmtime",
+        "--version"
+      ],
+      "elapsed_seconds": 0.006426,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "wasmtime 43.0.0 (be23469ec 2026-03-20)"
+    },
+    "workspace": "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6"
+  },
+  "ok": true,
+  "steps": [
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "--version"
+      ],
+      "elapsed_seconds": 0.005243,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbolang --version",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "turbolang 0.16.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbo-lsp",
+        "--version"
+      ],
+      "elapsed_seconds": 0.003503,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbo-lsp --version",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "turbo-lsp 0.16.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "init",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/clean project with spaces"
+      ],
+      "elapsed_seconds": 0.00613,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "init 2027 project path",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Created project `/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/clean project with spaces`\n  cd /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/clean project with spaces && turbolang run\n",
+      "stdout": ""
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": false,
+      "name": "init generated 2027 edition manifest",
+      "note": "generated turbo.toml declares edition 2027 before qualification tweaks",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "check"
+      ],
+      "elapsed_seconds": 0.005865,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "check 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m No errors in `main.tb`\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "run"
+      ],
+      "elapsed_seconds": 0.008465,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "run 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "Turbo\nok\n12.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "test"
+      ],
+      "elapsed_seconds": 0.010774,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "test 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "  PASS  additionWorks\n1 passed, 0 failed in 0.01s\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "fmt",
+        "--check"
+      ],
+      "elapsed_seconds": 0.006562,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "fmt --check 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "build",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/clean project with spaces/native-smoke"
+      ],
+      "elapsed_seconds": 0.139313,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "build 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/clean project with spaces/native-smoke (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/clean project with spaces/native-smoke"
+      ],
+      "elapsed_seconds": 0.135338,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "execute 2027 AOT binary",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "Turbo\nok\n12.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "check",
+        "main.tb"
+      ],
+      "elapsed_seconds": 0.006018,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "check legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m No errors in `main.tb`\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "run",
+        "main.tb"
+      ],
+      "elapsed_seconds": 0.006541,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "run legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "7\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "build",
+        "main.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/legacy control with spaces/legacy-control"
+      ],
+      "elapsed_seconds": 0.138293,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "build legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/legacy control with spaces/legacy-control (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/legacy control with spaces/legacy-control"
+      ],
+      "elapsed_seconds": 0.102648,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "execute legacy AOT binary",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "7\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbo-lsp"
+      ],
+      "elapsed_seconds": 0.005681,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbo-lsp initialize/shutdown",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "turbo-lsp: I/O thread error: sending on a disconnected channel\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "lsp"
+      ],
+      "elapsed_seconds": 0.009634,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbolang lsp sibling initialize/shutdown",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "turbo-lsp: I/O thread error: sending on a disconnected channel\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/staged install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "--target",
+        "wasm",
+        "float_index_2027.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/wasm diagnostic/float_index.wasm"
+      ],
+      "elapsed_seconds": 0.160758,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "wasm build edition2027 numeric index/field/unary smoke",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/wasm diagnostic/float_index.wasm (Cranelift/WASM, target: wasm)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/wasmtime/43.0.0/bin/wasmtime",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification vzqxmpf6/wasm diagnostic/float_index.wasm"
+      ],
+      "elapsed_seconds": 0.009242,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "wasi execute edition2027 numeric index/field/unary smoke",
+      "note": "WASI execution oracle matched expected float index/field/unary output",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "1.5\n-2.5\n-2.5\n"
+    }
+  ]
+}

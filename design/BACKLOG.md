@@ -48,7 +48,7 @@ gains require semantic compatibility and reproducible comparisons; they are not
 current guarantees. Circular has no matching Turbo project, so this existing
 backlog remains the tracking surface.
 
-- [ ] **UQ-1 — Approved usability and native-quality follow-through. IN PROGRESS**
+- [x] **UQ-1 — Approved usability and native-quality checkpoint. DONE**
   on `codex/usability-qualification` (authorized 2026-09-30, base `a9e0a80`).
   Close the fresh-agent record-literal/shorthand/formatter gaps; repair bounded
   closure capture and nested COW invariants; simplify behavior-locked changed
@@ -58,6 +58,29 @@ backlog remains the tracking surface.
   honest platform qualification. Every delivered slice needs failing-before
   regressions, fresh gates and independent review. This is the six-point plan
   approved in this chat, not an implicit resumption of the older G1–G8 aggregate.
+  Delivered bounded compiler/converter/runtime work in `51bebec`; user approved
+  freezing scope and committing the verified batch on 2026-10-03. Contextual
+  records, safe formatting refusals, immutable retained callback snapshots and
+  nested COW writeback now have regressions. Record preparation was extracted
+  into an existing-boundary private module. Converter alias uncertainty fails
+  closed rather than pretending JavaScript references match Turbo values.
+  Final workspace: 903 tests in each normal/profile build; integration 407/0
+  with 10 helper skips; parity 39/0; WASM 12/0; both all-target Clippy modes,
+  fmt, C sanitizers and static checks pass. Independent code review APPROVE,
+  architecture CLEAR. Staged Mac CLI/LSP qualification passes 18 required checks;
+  the bounded WASI oracle and 912,384-value numeric-text audit pass. Retained
+  [native measurements](../benchmarks/edition_surface/README.md) include a
+  roughly 4.5% higher managed-workload sample median, not a general speed claim.
+  Source-build features remain unreleased. Field-push results, server teardown,
+  Linux/Windows execution qualification and broad WASM ownership remain outside
+  this checkpoint; AOT request-arena callbacks cannot escape via spawn/routes.
+
+- [ ] **UQ-2 — Field-receiver push results without bypassing COW.**
+  Make `const length = box.items.push(value)` return the new length with receiver
+  and RHS evaluated once, captured mutation rejected, and detached/rebound root
+  semantics preserved. Current value-position use is explicitly unsupported;
+  statement-position field push remains supported. Add alias, RHS-rebind and
+  allocation-balance regressions before changing the lowering.
 
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
