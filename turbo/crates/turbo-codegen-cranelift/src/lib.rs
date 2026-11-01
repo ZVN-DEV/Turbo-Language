@@ -86,6 +86,8 @@ pub(crate) use compile::compile_module;
 // ── Runtime C source for AOT linking ────────────────────────────────
 
 const RUNTIME_C: &str = include_str!("../runtime/turbo_rt.c");
+const UNICODE_H: &str = include_str!("../runtime/turbo_unicode.h");
+const UNICODE_DATA_H: &str = include_str!("../runtime/turbo_unicode_data.h");
 #[cfg(feature = "allocation-profile")]
 const PROFILE_C: &str = include_str!("../runtime/turbo_alloc_profile.c");
 #[cfg(feature = "allocation-profile")]

@@ -1128,20 +1128,38 @@ long long rt_option_value(const void *opt) {
 
 /* ── Standard library: string functions ─────────────────────────────── */
 
+#include "turbo_unicode.h"
+
+static void rt_unicode_check(int status) {
+    if (status != TU_OK) {
+        fprintf(stderr, "runtime error: %s in Unicode string operation\n",
+                status == TU_INVALID ? "invalid UTF-8 (NUL-free strings required)" : "output size overflow");
+        exit(1);
+    }
+}
+
 void* rt_str_split(const char *s, const char *sep) {
-    /* Count splits */
+    if (!s) s = "";
+    if (!sep) sep = "";
+    size_t scalars, ignored;
+    size_t slen = strlen(s);
+    rt_unicode_check(tu_validate((const unsigned char *)s, slen, &scalars));
+    rt_unicode_check(tu_validate((const unsigned char *)sep, strlen(sep), &ignored));
     size_t sep_len = strlen(sep);
     size_t count = 1;
     const char *p = s;
     if (sep_len > 0) {
-        while ((p = strstr(p, sep)) != NULL) { count++; p += sep_len; }
+        while ((p = strstr(p, sep)) != NULL) {
+            if (count == SIZE_MAX) rt_unicode_check(TU_OVERFLOW);
+            count++; p += sep_len;
+        }
     } else {
-        /* splitting by empty string: one element per character */
-        count = strlen(s);
-        if (count == 0) count = 1;
+        /* Rust/JIT-compatible scalar boundaries, including both empty ends. */
+        if (scalars > SIZE_MAX - 2) rt_unicode_check(TU_OVERFLOW);
+        count = scalars + 2;
     }
 
-    if (!rt_array_len_fits((long long)count)) {
+    if (count > LLONG_MAX || !rt_array_len_fits((long long)count)) {
         fprintf(stderr, "runtime error: array alloc size overflow (split count %zu)\n", count);
         exit(1);
     }
@@ -1150,18 +1168,19 @@ void* rt_str_split(const char *s, const char *sep) {
     arr[0] = (long long)count;
 
     if (sep_len == 0) {
-        /* split each character */
-        size_t slen = strlen(s);
-        if (slen == 0) {
-            arr[1] = (long long)(size_t)rt_str_empty();
-        } else {
-            for (size_t i = 0; i < slen; i++) {
-                char *ch = rt_str_alloc(1);
-                ch[0] = s[i];
-                ch[1] = '\0';
-                arr[1 + i] = (long long)(size_t)ch;
-            }
+        arr[1] = (long long)(size_t)rt_str_empty();
+        size_t offset = 0, index = 2;
+        while (offset < slen) {
+            size_t start = offset;
+            uint32_t cp;
+            rt_unicode_check(tu_next((const unsigned char *)s, slen, &offset, &cp));
+            size_t len = offset - start;
+            char *part = rt_str_alloc(len);
+            memcpy(part, s + start, len);
+            part[len] = '\0';
+            arr[index++] = (long long)(size_t)part;
         }
+        arr[index] = (long long)(size_t)rt_str_empty();
     } else {
         p = s;
         size_t idx = 0;
@@ -1187,39 +1206,30 @@ void* rt_str_split(const char *s, const char *sep) {
 
 const char* rt_str_trim(const char *s) {
     if (!s) return rt_str_empty();
-    const char *start = s;
-    while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') start++;
-    const char *end = s + strlen(s);
-    while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
-    size_t len = (size_t)(end - start);
+    size_t start, end;
+    rt_unicode_check(tu_trim((const unsigned char *)s, strlen(s), &start, &end));
+    size_t len = end - start;
     char *result = rt_str_alloc(len);
-    memcpy(result, start, len);
+    memcpy(result, s + start, len);
     result[len] = '\0';
     return result;
 }
 
-const char* rt_str_upper(const char *s) {
+static const char *rt_str_case(const char *s, int upper) {
     if (!s) return rt_str_empty();
-    size_t len = strlen(s);
+    size_t input_len = strlen(s), len;
+    rt_unicode_check(tu_case((const unsigned char *)s, input_len, upper, NULL, 0, &len));
     char *result = rt_str_alloc(len);
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        result[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
-    }
+    rt_unicode_check(tu_case((const unsigned char *)s, input_len, upper,
+                             (unsigned char *)result, len, &len));
     result[len] = '\0';
     return result;
 }
+
+const char* rt_str_upper(const char *s) { return rt_str_case(s, 1); }
 
 const char* rt_str_lower(const char *s) {
-    if (!s) return rt_str_empty();
-    size_t len = strlen(s);
-    char *result = rt_str_alloc(len);
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        result[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
-    }
-    result[len] = '\0';
-    return result;
+    return rt_str_case(s, 0);
 }
 
 char rt_str_starts_with(const char *s, const char *prefix) {

@@ -960,13 +960,46 @@ pub(crate) extern "C" fn rt_option_value(opt: *const u8) -> i64 {
 
 // ── Standard library runtime functions ──────────────────────────────
 
+extern "C" {
+    fn turbo_unicode_case(
+        s: *const u8,
+        n: usize,
+        upper: std::ffi::c_int,
+        out: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+    ) -> std::ffi::c_int;
+    fn turbo_unicode_trim(
+        s: *const u8,
+        n: usize,
+        start: *mut usize,
+        end: *mut usize,
+    ) -> std::ffi::c_int;
+    fn turbo_unicode_validate(s: *const u8, n: usize, count: *mut usize) -> std::ffi::c_int;
+}
+
+fn unicode_check(status: std::ffi::c_int) {
+    if status != 0 {
+        let reason = if status == 1 {
+            "invalid UTF-8 (NUL-free strings required)"
+        } else {
+            "output size overflow"
+        };
+        eprintln!("runtime error: {reason} in Unicode string operation");
+        std::process::exit(1);
+    }
+}
+
+fn unicode_text(input: &std::ffi::CStr) -> &str {
+    let bytes = input.to_bytes();
+    let mut count = 0;
+    unicode_check(unsafe { turbo_unicode_validate(bytes.as_ptr(), bytes.len(), &mut count) });
+    std::str::from_utf8(bytes).expect("shared engine validated UTF-8")
+}
+
 pub(crate) extern "C" fn rt_str_split(s: *const u8, sep: *const u8) -> *mut u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let sep = unsafe { std::ffi::CStr::from_ptr(sep as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
+    let s = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
+    let sep = unicode_text(unsafe { std::ffi::CStr::from_ptr(sep.cast()) });
     let parts: Vec<&str> = s.split(sep).collect();
     let len = parts.len() as i64;
     let layout = match checked_array_layout(len as usize) {
@@ -1001,30 +1034,99 @@ pub(crate) extern "C" fn rt_str_split(s: *const u8, sep: *const u8) -> *mut u8 {
 }
 
 pub(crate) extern "C" fn rt_str_trim(s: *const u8) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let trimmed = s.trim();
-    let cs = cstring_or_empty(trimmed);
+    let bytes = unsafe { std::ffi::CStr::from_ptr(s.cast()) }.to_bytes();
+    let (mut start, mut end) = (0, 0);
+    unicode_check(unsafe { turbo_unicode_trim(bytes.as_ptr(), bytes.len(), &mut start, &mut end) });
+    let cs = cstring_or_empty(&bytes[start..end]);
     arena_str(cs)
+}
+
+fn unicode_case(s: *const u8, upper: bool) -> *const u8 {
+    let bytes = unsafe { std::ffi::CStr::from_ptr(s.cast()) }.to_bytes();
+    let mut len = 0;
+    unicode_check(unsafe {
+        turbo_unicode_case(
+            bytes.as_ptr(),
+            bytes.len(),
+            i32::from(upper),
+            std::ptr::null_mut(),
+            0,
+            &mut len,
+        )
+    });
+    let mut output = Vec::new();
+    if output.try_reserve_exact(len).is_err() {
+        eprintln!("turbo: fatal: memory allocation failed");
+        std::process::exit(1);
+    }
+    output.resize(len, 0);
+    unicode_check(unsafe {
+        turbo_unicode_case(
+            bytes.as_ptr(),
+            bytes.len(),
+            i32::from(upper),
+            output.as_mut_ptr(),
+            len,
+            &mut len,
+        )
+    });
+    arena_str(cstring_or_empty(output))
 }
 
 pub(crate) extern "C" fn rt_str_upper(s: *const u8) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let upper = s.to_uppercase();
-    let cs = cstring_or_empty(upper);
-    arena_str(cs)
+    unicode_case(s, true)
 }
 
 pub(crate) extern "C" fn rt_str_lower(s: *const u8) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let lower = s.to_lowercase();
-    let cs = cstring_or_empty(lower);
-    arena_str(cs)
+    unicode_case(s, false)
+}
+
+#[cfg(test)]
+mod unicode_tests {
+    use super::*;
+
+    #[test]
+    fn jit_rejects_malformed_utf8_explicitly() {
+        const CHILD: &str = "TURBO_TEST_UNICODE_INVALID_CHILD";
+        if let Ok(operation) = std::env::var(CHILD) {
+            let bad = [0xf0, 0x9f, 0];
+            match operation.as_str() {
+                "upper" => {
+                    rt_str_upper(bad.as_ptr());
+                }
+                "lower" => {
+                    rt_str_lower(bad.as_ptr());
+                }
+                "trim" => {
+                    rt_str_trim(bad.as_ptr());
+                }
+                "split_input" => {
+                    rt_str_split(bad.as_ptr(), c"".as_ptr().cast());
+                }
+                "split_separator" => {
+                    rt_str_split(c"ok".as_ptr().cast(), bad.as_ptr());
+                }
+                _ => panic!("unknown child operation"),
+            }
+            panic!("malformed UTF-8 was accepted");
+        }
+        for operation in ["upper", "lower", "trim", "split_input", "split_separator"] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runtime::unicode_tests::jit_rejects_malformed_utf8_explicitly",
+                    "--nocapture",
+                ])
+                .env(CHILD, operation)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{operation}: {output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("runtime error: invalid UTF-8"),
+                "{operation}: {output:?}"
+            );
+        }
+    }
 }
 
 pub(crate) extern "C" fn rt_str_starts_with(s: *const u8, prefix: *const u8) -> i8 {

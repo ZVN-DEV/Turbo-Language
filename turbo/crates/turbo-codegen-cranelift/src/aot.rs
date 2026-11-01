@@ -163,6 +163,15 @@ pub fn aot_compile(
         code: ErrorCode::E0400,
         message: format!("failed to write runtime: {e}"),
     })?;
+    for (name, contents) in [
+        ("turbo_unicode.h", UNICODE_H),
+        ("turbo_unicode_data.h", UNICODE_DATA_H),
+    ] {
+        std::fs::write(tmp_dir.path().join(name), contents).map_err(|e| CodegenError {
+            code: ErrorCode::E0400,
+            message: format!("failed to write Unicode runtime header: {e}"),
+        })?;
+    }
     #[cfg(feature = "allocation-profile")]
     for (name, contents) in [
         ("turbo_alloc_profile.c", PROFILE_C),

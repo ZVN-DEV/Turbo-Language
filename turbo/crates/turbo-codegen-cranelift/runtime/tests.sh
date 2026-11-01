@@ -81,4 +81,5 @@ echo "== allocation observer invariants + concurrency (ASan/UBSan) =="
 "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=address,undefined -fno-omit-frame-pointer \
     tests/test_alloc_profile.c turbo_alloc_profile.c -lpthread -o "$test_dir/test_alloc_profile"
 ASAN_OPTIONS="${ASAN_OPTIONS:-detect_leaks=0:halt_on_error=1}" "$test_dir/test_alloc_profile"
+bash unicode/tests.sh
 echo "== c-runtime-tests OK =="
