@@ -446,6 +446,7 @@ impl CEmitter {
             TypeExpr::HashMap(_, _) => true,
             TypeExpr::Array(inner)
             | TypeExpr::Buffer(inner)
+            | TypeExpr::View(inner)
             | TypeExpr::Optional(inner)
             | TypeExpr::Future(inner) => Self::type_expr_contains_hashmap(&inner.node),
             TypeExpr::Result { ok_type, err_type } => {
@@ -473,6 +474,7 @@ impl CEmitter {
             TypeExpr::FnType { .. } => true,
             TypeExpr::Array(inner)
             | TypeExpr::Buffer(inner)
+            | TypeExpr::View(inner)
             | TypeExpr::Optional(inner)
             | TypeExpr::Future(inner) => Self::type_expr_contains_fn_type(&inner.node),
             TypeExpr::Result { ok_type, err_type } => {
@@ -497,6 +499,7 @@ impl CEmitter {
             }
             TypeExpr::Array(inner)
             | TypeExpr::Buffer(inner)
+            | TypeExpr::View(inner)
             | TypeExpr::Optional(inner)
             | TypeExpr::Future(inner) => Self::type_expr_contains_fn_type(&inner.node),
             TypeExpr::Result { ok_type, err_type } => {

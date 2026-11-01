@@ -38,6 +38,10 @@ pub(crate) struct VarInfo {
 /// Scope for variable tracking
 pub(crate) struct Scope {
     pub(crate) vars: HashMap<String, VarInfo>,
+    pub(crate) binding_ids: HashMap<String, usize>,
+    pub(crate) view_roots: HashMap<usize, usize>,
+    pub(crate) loans: Vec<usize>,
+    pub(crate) has_defer: bool,
     /// Names of variables that have been referenced in this or child scopes
     pub(crate) used_vars: HashSet<String>,
 }
@@ -48,6 +52,10 @@ impl Checker {
     pub(crate) fn push_scope(&mut self) {
         self.scopes.push(Scope {
             vars: HashMap::new(),
+            binding_ids: HashMap::new(),
+            view_roots: HashMap::new(),
+            loans: Vec::new(),
+            has_defer: false,
             used_vars: HashSet::new(),
         });
         self.array_lengths.push(HashMap::new());
@@ -97,6 +105,10 @@ impl Checker {
                 info.span = span.clone();
             }
             scope.vars.insert(name.to_string(), info);
+            scope
+                .binding_ids
+                .insert(name.to_string(), self.next_binding_id);
+            self.next_binding_id += 1;
         }
     }
 

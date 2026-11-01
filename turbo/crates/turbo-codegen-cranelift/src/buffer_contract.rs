@@ -1,9 +1,58 @@
 //! Whole-AST native-only gate, including dead code that C emission can skip.
 use turbo_ast::*;
 
+pub(crate) fn ty_uses_view(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::View(_) => true,
+        TypeExpr::Array(t) | TypeExpr::Buffer(t) | TypeExpr::Optional(t) | TypeExpr::Future(t) => {
+            ty_uses_view(&t.node)
+        }
+        TypeExpr::FnType { params, ret } => {
+            params.iter().any(|p| ty_uses_view(&p.node)) || ty_uses_view(&ret.node)
+        }
+        TypeExpr::Result { ok_type, err_type } => {
+            ty_uses_view(&ok_type.node) || ty_uses_view(&err_type.node)
+        }
+        TypeExpr::HashMap(k, v) => ty_uses_view(&k.node) || ty_uses_view(&v.node),
+        _ => false,
+    }
+}
+
+/// Defense in depth for direct backend users that bypass semantic analysis.
+/// Reject storage as well, so a nominal parameter cannot conceal View fields.
+pub(crate) fn module_has_view_abi(module: &Module) -> bool {
+    let signature = |params: &[Param], ret: Option<&Spanned<TypeExpr>>| {
+        params.iter().any(|p| ty_uses_view(&p.ty.node))
+            || ret.is_some_and(|r| ty_uses_view(&r.node))
+    };
+    module.items.iter().any(|item| match &item.node {
+        Item::Function(f) => signature(&f.params, f.return_type.as_ref()),
+        Item::Struct(s) => s.fields.iter().any(|f| ty_uses_view(&f.ty.node)),
+        Item::Enum(e) => e
+            .variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .any(|t| ty_uses_view(&t.node)),
+        Item::Impl(i) => i
+            .methods
+            .iter()
+            .any(|f| signature(&f.node.params, f.node.return_type.as_ref())),
+        Item::Trait(t) => t
+            .methods
+            .iter()
+            .any(|m| signature(&m.params, m.return_type.as_ref())),
+        Item::Extern(e) => e
+            .functions
+            .iter()
+            .any(|f| signature(&f.node.params, f.node.return_type.as_ref())),
+        Item::Const(c) => c.ty.as_ref().is_some_and(|t| ty_uses_view(&t.node)),
+        Item::Import { .. } => false,
+    })
+}
+
 fn ty_uses_buffer(ty: &TypeExpr) -> bool {
     match ty {
-        TypeExpr::Buffer(_) => true,
+        TypeExpr::Buffer(_) | TypeExpr::View(_) => true,
         TypeExpr::Array(t) | TypeExpr::Optional(t) | TypeExpr::Future(t) => ty_uses_buffer(&t.node),
         TypeExpr::FnType { params, ret } => {
             params.iter().any(|t| ty_uses_buffer(&t.node)) || ty_uses_buffer(&ret.node)
@@ -217,8 +266,22 @@ mod tests {
     }
 
     #[test]
+    fn raw_native_backend_rejects_view_signatures_and_nominal_storage() {
+        for source in [
+            "function unused(v: View<u8>): void {} function main(): void {}",
+            "type Holder = { v: View<u8> }; function unused(h: Holder): void {} function main(): void {}",
+        ] {
+            let error = crate::jit::compile_jit_program(&module(source), &[]).err().expect("raw backend must reject View ABI");
+            assert_eq!(error.code, ErrorCode::E0403);
+        }
+    }
+
+    #[test]
     fn byte_buffer_wasm_gate_checks_unused_types_and_unreachable_constructors() {
         for source in [
+            "function unused(bytes: View<u8>): void {} function main(): void {}",
+            "function unused(): View<u8> { return buffer(0).view(); } function main(): void {}",
+            "function main(): void { if (false) { const b = buffer(1); const v = b.view(); } }",
             "function unused(bytes: Buffer<u8>): void {} function main(): void {}",
             "function main(): number { return 0; buffer(1); }",
             "function main(): void { if (false) { const b = buffer(1); } }",

@@ -122,6 +122,8 @@ Every compiler diagnostic includes a unique error code (e.g. `E0100`). Use `turb
 | E0516 | Compiler recursion limit exceeded (parser/codegen) |
 | E0525 | HashMap key type must be `int` or `str` |
 | E0530 | Value is not callable |
+| E0531 | Invalid lexical View use or escape |
+| E0532 | Buffer owner is borrowed by a lexical View |
 
 ## Runtime & Operational Errors (E0600-E0699)
 

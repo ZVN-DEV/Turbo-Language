@@ -315,6 +315,8 @@ pub enum TypeExpr {
     Array(Box<Spanned<TypeExpr>>),
     /// Native compact owned buffer (initially only `Buffer<u8>`).
     Buffer(Box<Spanned<TypeExpr>>),
+    /// Native lexical read-only byte window; never a function ABI value.
+    View(Box<Spanned<TypeExpr>>),
     /// Function type: `fn(T, T) -> T`
     FnType {
         params: Vec<Spanned<TypeExpr>>,

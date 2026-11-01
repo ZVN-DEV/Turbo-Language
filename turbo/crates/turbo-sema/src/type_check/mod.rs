@@ -1133,6 +1133,7 @@ impl Checker {
         self.current_return_type = ret_ty.clone();
         let prev_unsafe = self.in_unsafe_context;
         self.in_unsafe_context = f.is_unsafe;
+        self.view_forbidden += usize::from(f.is_async || f.is_unsafe);
 
         self.push_scope();
 
@@ -1218,6 +1219,7 @@ impl Checker {
 
         self.pop_scope();
         self.in_unsafe_context = prev_unsafe;
+        self.view_forbidden -= usize::from(f.is_async || f.is_unsafe);
     }
 
     /// Check a function body using a different name for looking up its signature (for methods).
@@ -1230,6 +1232,7 @@ impl Checker {
                 return;
             }
         };
+        self.view_forbidden += usize::from(f.is_async || f.is_unsafe);
         self.current_return_type = sig.ret.clone();
 
         self.push_scope();
@@ -1302,11 +1305,14 @@ impl Checker {
         }
 
         self.pop_scope();
+        self.view_forbidden -= usize::from(f.is_async || f.is_unsafe);
     }
 
     // === Expression type checking ===
 
     pub(crate) fn check_expr(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let allow_view = std::mem::take(&mut self.allow_view_result);
+        let allow_owner = std::mem::take(&mut self.allow_borrowed_owner);
         self.expr_depth += 1;
         if self.expr_depth > MAX_EXPR_DEPTH {
             self.error(
@@ -1318,6 +1324,19 @@ impl Checker {
             return Ty::Error;
         }
         let result = self.check_expr_inner(expr);
+        if crate::buffer_view::contains_view(&result)
+            && (!allow_view
+                || self.view_forbidden > 0
+                || self.in_unsafe_context
+                || !self.capture_contexts.is_empty())
+        {
+            self.error(ErrorCode::E0531, "View may only be used by a direct const initializer or a named read receiver, outside closure/async/unsafe/defer contexts".into(), expr.span.clone());
+        }
+        if result == Ty::Buffer && !allow_owner {
+            if let Expr::Ident(name) = &expr.node {
+                self.reject_borrowed_owner(name, &expr.span);
+            }
+        }
         if crate::contains_buffer(&result) {
             if result != Ty::Buffer {
                 self.error(

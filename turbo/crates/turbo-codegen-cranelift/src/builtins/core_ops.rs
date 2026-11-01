@@ -113,6 +113,12 @@ pub(crate) fn compile_print<M: Module>(
                 let ptr = cx.create_string("[Buffer<u8>]")?;
                 cx.rt_call("rt_print_str", &[ptr]);
             }
+            TurboTy::View => {
+                return Err(CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "View cannot be printed or converted".into(),
+                })
+            }
             TurboTy::HashMap(_, _) => {
                 let ptr = cx.create_string("[hashmap]")?;
                 cx.rt_call("rt_print_str", &[ptr]);
@@ -600,6 +606,12 @@ pub(crate) fn compile_type_of<M: Module>(
             TurboTy::Future(_) => "future",
             TurboTy::HashMap(_, _) => "hashmap",
             TurboTy::Buffer => "buffer",
+            TurboTy::View => {
+                return Err(CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "View cannot cross builtin call boundaries".into(),
+                })
+            }
         };
         release_expr_temp_if_needed(cx, value, tty, &args[0]);
         name.to_string()

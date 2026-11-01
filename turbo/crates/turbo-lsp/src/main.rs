@@ -949,6 +949,9 @@ pub(crate) fn format_type_with_edition(
         turbo_ast::TypeExpr::Buffer(inner) => {
             format!("Buffer<{}>", format_type_with_edition(&inner.node, edition))
         }
+        turbo_ast::TypeExpr::View(inner) => {
+            format!("View<{}>", format_type_with_edition(&inner.node, edition))
+        }
         turbo_ast::TypeExpr::HashMap(k, v) => {
             format!(
                 "HashMap<{}, {}>",
@@ -2059,6 +2062,21 @@ mod tests {
         assert!(content.contains("parameter"), "got: {content}");
         assert!(content.contains("count"), "got: {content}");
         assert!(content.contains("int"), "got: {content}");
+    }
+
+    #[test]
+    fn edition2027_hover_preserves_structural_view_annotation() {
+        let src = "function main(): void { const bytes = buffer(4); const window: View<u8> = bytes.view(); print(window.length); }";
+        let hover = compute_hover_with_edition(
+            src,
+            pos_of_nth(src, "window", 1),
+            turbo_frontend::Edition::TypeScript2027,
+        )
+        .expect("hover present");
+        let HoverContents::Scalar(MarkedString::String(content)) = hover.contents else {
+            panic!("unexpected hover contents");
+        };
+        assert!(content.contains("View<u8>"), "{content}");
     }
 
     #[test]

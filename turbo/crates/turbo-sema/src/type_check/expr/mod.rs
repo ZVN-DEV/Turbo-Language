@@ -910,9 +910,44 @@ impl Checker {
             }
         } else if let Expr::FieldAccess { object, field } = &callee.node {
             // Method call: object.method(args) — fallback for non-UFCS path
-            let obj_ty = self.check_expr(object);
+            let obj_ty = self.check_view_receiver(object);
+            if matches!(obj_ty, Ty::Buffer | Ty::View) && field == "view" {
+                if !matches!(object.node, Expr::Ident(_)) {
+                    self.error(
+                        ErrorCode::E0531,
+                        "View requires a direct named Buffer or View receiver".into(),
+                        object.span.clone(),
+                    );
+                }
+                if !args.is_empty() && args.len() != 2 {
+                    self.error(
+                        ErrorCode::E0531,
+                        "view() requires zero or two bounds".into(),
+                        expr.span.clone(),
+                    );
+                }
+                for arg in args {
+                    if crate::buffer_safety::contains_nonlocal_exit(arg) {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View bounds cannot contain nonlocal exits".into(),
+                            arg.span.clone(),
+                        );
+                    }
+                    let ty = self.check_expr(arg);
+                    if !ty.is_integer() && !ty.is_float() && !ty.is_error() {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View bounds require an integer or number".into(),
+                            arg.span.clone(),
+                        );
+                    }
+                }
+                return Ty::View;
+            }
             if obj_ty == Ty::Buffer && (field == "push" || field == "reserve") {
                 if let Expr::Ident(target) = &object.node {
+                    self.reject_borrowed_owner(target, &expr.span);
                     self.check_push_mutation_root(target, &expr.span);
                 } else {
                     self.error(ErrorCode::E0501, "Buffer mutation requires a direct binding receiver; nested receivers are not supported".into(), object.span.clone());
@@ -1271,6 +1306,9 @@ impl Checker {
         // checked while walking `stmts` see `None` and can't mis-borrow the
         // outer function's return type (BL-26).
         let tail_hint = self.fn_body_tail_hint.take();
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.has_defer = stmts.iter().any(|s| matches!(s.node, Stmt::Defer(_)));
+        }
 
         for stmt in stmts {
             self.check_stmt(stmt);
@@ -1294,8 +1332,16 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
+        self.reject_borrowed_owner(target, &expr.span);
 
         let target_exists = if let Some(info) = self.lookup_var(target) {
+            if info.ty == Ty::View {
+                self.error(
+                    ErrorCode::E0531,
+                    "View bindings cannot be reassigned".into(),
+                    expr.span.clone(),
+                );
+            }
             self.reject_captured_mutation(target, expr.span.clone());
             if !info.mutable {
                 self.error(
@@ -1493,6 +1539,9 @@ impl Checker {
         let val_ty = self.check_expr(value);
         let obj_ty = self.check_expr(object);
         let idx_ty = self.check_expr(index);
+        if let Expr::Ident(name) = &object.node {
+            self.reject_borrowed_owner(name, &expr.span);
+        }
         if obj_ty == Ty::Buffer
             && (crate::buffer_safety::contains_nonlocal_exit(index)
                 || crate::buffer_safety::contains_nonlocal_exit(value))

@@ -61,19 +61,79 @@ Invalid lengths/capacities report [E0604](errors/E0604.md); invalid indices
 report [E0602](errors/E0602.md). `type_of(bytes)` reports `"buffer"` and display
 uses an opaque `[Buffer<u8>]` label, not its address or byte serialization.
 
+## Lexical read-only views
+
+Native edition 2027 supports local `View<u8>` windows over an existing buffer:
+
+```turbo
+function main(): void {
+    const bytes = buffer(4);
+    bytes[1] = 7 as u8;
+    bytes[2] = 9 as u8;
+    {
+        const all: View<u8> = bytes.view();
+        const middle = all.view(1, 3);
+        const alias = middle;
+        let total: u64 = 0;
+        let i = 0;
+        while (i < alias.length) {
+            total += alias[i] as u64;
+            i += 1;
+        }
+        assert(total == 16 as u64);
+        // bytes.reserve(64); // E0532: owner is still borrowed
+    }
+    bytes.reserve(64); // the borrowing scope has ended
+}
+```
+
+`.view()` covers the receiver's live window. `.view(start, end)` selects a
+checked half-open range; a subview's bounds are relative to its parent view.
+Empty windows are valid, including `[length, length)`. There is no clamping or
+one-argument overload. Bounds and indices must be finite, nonnegative whole
+numbers within the live window; invalid input reports E0602. Spare buffer
+capacity is never accessible through a view.
+
+A view is an immutable local stack descriptor, not an ARC object. Construction,
+local aliases, subviews and indexed scan loops add no heap allocation or
+retain/release work. The owner still has its ordinary ARC lifetime and final
+release. This is a property of the view operations, not a transitive noalloc
+guarantee for arbitrary code called while scanning.
+
+Introduce views with `const` from a direct named buffer/view receiver, or from
+another named view. Read with `.length` and indexed `u8` access. Use indexed
+loops, not `for...of`: views are not ordinary slot arrays. A temporary receiver,
+chained temporary view, view reassignment, writable view or `.capacity` is not
+supported.
+
+The root buffer binding stays frozen until every borrowing lexical scope ends,
+not merely until the last read. Writing, pushing, reserving (even a no-op),
+rebinding or passing/transferring the whole owner reports E0532. Owner reads and
+additional views are allowed. A pre-existing owning alias may mutate through
+normal COW isolation without changing the viewed bytes. Shadowing a view name
+does not end its older loan; a same-spelling new buffer binding is a distinct
+owner.
+
+Views cannot cross function/signature, return, container, generic, cast, closure,
+async, unsafe or FFI boundaries. View-valued block/conditional/match expressions
+are rejected. A scope containing a view declaration cannot also contain `defer`
+in either declaration order, and live loans cannot cross `await` or `spawn`.
+These unsupported uses report E0531. Ordinary named functions may take an owned
+`Buffer<u8>`, create local views, and return scalar scan results. Scalar values
+read from views can be stored, returned or captured normally.
+
+View annotations, including unused signatures and unreachable declarations,
+remain native/2027-only; WASM and legacy reject them explicitly. There is no
+borrowed function ABI, pointer exposure or JavaScript typed-array compatibility.
+
 ## Deeper control is not implemented yet
 
-The intended progression is compact buffers, lexical read views, exclusive
-mutable views and transfer, regions, then transitive allocation/RC-effect
-checking. Familiar `.view()`-style APIs are the chosen direction. No current
-buffer is a borrowed view: keeping an ARC reference alive is not a proof of
-zero-RC borrowing, and a snapshot is not an exclusive mutable view.
-
-Views need explicit lifetime, resize, mutation and escape rules before they can
-be used safely. Regions need outward-promotion and resource-cleanup rules.
-No-allocation kernels must reject hidden allocation and RC effects through
-callbacks, generics and FFI—not merely omit an allocator call in the immediate
-function body. These remain acceptance gates, not delivered guarantees.
+Exclusive mutable views and owner transfer, regions, and transitive allocation/
+RC-effect checking remain future acceptance slices. Keeping an ARC reference
+alive is not a lexical borrow; an owning snapshot is not an exclusive view.
+Regions need outward-promotion and resource-cleanup rules. No-allocation kernels
+must reject hidden effects through callbacks, generics and FFI—not merely omit
+an allocator call in the immediate function body.
 
 See [the roadmap](ROADMAP.md), [current performance evidence](PERFORMANCE.md),
 and the [acceptance specification](../design/TURBO-ACCEPTANCE-SPEC.md).

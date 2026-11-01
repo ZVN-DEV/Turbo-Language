@@ -98,6 +98,7 @@ fn type_expr_mentions_type_param(ty: &TypeExpr, type_params: &[String]) -> bool 
         TypeExpr::Named(name) => type_params.contains(name),
         TypeExpr::Array(inner)
         | TypeExpr::Buffer(inner)
+        | TypeExpr::View(inner)
         | TypeExpr::Optional(inner)
         | TypeExpr::Future(inner) => type_expr_mentions_type_param(&inner.node, type_params),
         TypeExpr::Result { ok_type, err_type } => {
@@ -251,6 +252,12 @@ pub(crate) fn compile_module<M: Module>(
     main_linkage: Linkage,
     rename_main: bool,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    if crate::buffer_contract::module_has_view_abi(ast_module) {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "View is local-only and cannot occur in function ABI or stored types".into(),
+        });
+    }
     // Declare runtime functions
     let mut rt_fns: HashMap<String, FuncId> = HashMap::new();
     declare_rt_fn(module, &mut rt_fns, "rt_print_str", &[ptr_type], None)?;

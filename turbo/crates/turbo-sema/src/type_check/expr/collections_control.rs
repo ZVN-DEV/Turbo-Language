@@ -31,10 +31,19 @@ impl Checker {
     }
 
     pub(crate) fn check_await(&mut self, expr: &Spanned<Expr>) -> Ty {
+        if self.scopes.iter().any(|s| !s.loans.is_empty()) {
+            self.error(
+                ErrorCode::E0531,
+                "await cannot cross a live lexical View loan".into(),
+                expr.span.clone(),
+            );
+        }
         let Expr::Await(inner) = &expr.node else {
             unreachable!()
         };
+        self.view_forbidden += 1;
         let ty = self.check_expr(inner);
+        self.view_forbidden -= 1;
         // In Sprint 9, await on a Future<T> yields T.
         if crate::contains_buffer(&ty) {
             self.error(
@@ -52,6 +61,13 @@ impl Checker {
     }
 
     pub(crate) fn check_spawn(&mut self, expr: &Spanned<Expr>) -> Ty {
+        if self.scopes.iter().any(|s| !s.loans.is_empty()) {
+            self.error(
+                ErrorCode::E0531,
+                "spawn cannot cross a live lexical View loan".into(),
+                expr.span.clone(),
+            );
+        }
         let Expr::Spawn(inner) = &expr.node else {
             unreachable!()
         };
@@ -74,7 +90,9 @@ impl Checker {
                 return Ty::Error;
             }
         }
+        self.view_forbidden += 1;
         let ty = self.check_expr(inner);
+        self.view_forbidden -= 1;
         // spawn wraps the result in Future<T>
         if ty.is_error() {
             Ty::Error
@@ -236,7 +254,7 @@ impl Checker {
         let Expr::Index { object, index } = &expr.node else {
             unreachable!()
         };
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_view_receiver(object);
         let idx_ty = self.check_expr(index);
         if obj_ty == Ty::Buffer && crate::buffer_safety::contains_nonlocal_exit(index) {
             self.error(
@@ -252,7 +270,7 @@ impl Checker {
                 index.span.clone(),
             );
         }
-        if let Some(idx) = const_number(&index.node) {
+        if let Some(idx) = const_number(&index.node).filter(|_| obj_ty != Ty::View) {
             if !idx.is_finite() || idx.fract() != 0.0 {
                 self.error(
                     ErrorCode::E0123,
@@ -280,7 +298,7 @@ impl Checker {
         }
         match &obj_ty {
             Ty::Array(inner) => *inner.clone(),
-            Ty::Buffer => Ty::U8,
+            Ty::Buffer | Ty::View => Ty::U8,
             Ty::Error => Ty::Error,
             _ => {
                 self.error(
@@ -423,10 +441,19 @@ impl Checker {
             }
         }
 
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_view_receiver(object);
         match &obj_ty {
             Ty::Array(_) if field == "length" => Ty::F64,
             Ty::Buffer if field == "length" || field == "capacity" => Ty::F64,
+            Ty::View if field == "length" => Ty::F64,
+            Ty::View => {
+                self.error(
+                    ErrorCode::E0531,
+                    "View only exposes indexed reads, length and named subviews".into(),
+                    expr.span.clone(),
+                );
+                Ty::Error
+            }
             Ty::Struct(struct_name) => {
                 if let Some(struct_info) = self.structs.get(struct_name).cloned() {
                     if let Some((_, field_ty)) = struct_info.fields.iter().find(|(n, _)| n == field)

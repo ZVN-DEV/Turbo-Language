@@ -68,6 +68,7 @@ pub(crate) fn format_type_expr(ty: &turbo_ast::TypeExpr) -> String {
         turbo_ast::TypeExpr::Unit => "()".to_string(),
         turbo_ast::TypeExpr::Array(inner) => format!("[{}]", format_type_expr(&inner.node)),
         turbo_ast::TypeExpr::Buffer(inner) => format!("Buffer<{}>", format_type_expr(&inner.node)),
+        turbo_ast::TypeExpr::View(inner) => format!("View<{}>", format_type_expr(&inner.node)),
         turbo_ast::TypeExpr::FnType { params, ret } => {
             let p: Vec<String> = params.iter().map(|p| format_type_expr(&p.node)).collect();
             format!("fn({}) -> {}", p.join(", "), format_type_expr(&ret.node))

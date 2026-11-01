@@ -112,6 +112,7 @@ pub enum Ty {
     Array(Box<Ty>),
     /// Native ARC/COW-managed compact bytes; not an ordinary slot array.
     Buffer,
+    View,
     /// Struct type (by name)
     Struct(String),
     /// Enum type (by name)
@@ -137,6 +138,7 @@ pub enum Ty {
 }
 
 mod buffer_safety;
+mod buffer_view;
 
 pub(crate) fn contains_buffer(ty: &Ty) -> bool {
     match ty {
@@ -176,6 +178,7 @@ impl std::fmt::Display for Ty {
             Ty::Unit => write!(f, "()"),
             Ty::Array(inner) => write!(f, "[{}]", inner),
             Ty::Buffer => write!(f, "Buffer<u8>"),
+            Ty::View => write!(f, "View<u8>"),
             Ty::Struct(name) => write!(f, "{}", name),
             Ty::Enum(name) => write!(f, "{}", name),
             Ty::Fn(params, ret) => {
@@ -550,6 +553,10 @@ pub(crate) fn resolve_type_expr_with_params(
             Some(Ty::Buffer)
         }
         TypeExpr::Buffer(_) => None,
+        TypeExpr::View(inner) if matches!(&inner.node, TypeExpr::Named(name) if name == "u8") => {
+            Some(Ty::View)
+        }
+        TypeExpr::View(_) => None,
         TypeExpr::Array(inner) => {
             resolve_type_expr_with_params(&inner.node, structs, enums, type_params)
                 .map(|t| Ty::Array(Box::new(t)))
@@ -686,6 +693,10 @@ pub(crate) struct Checker {
     /// Statically known lengths for module-level array constants.
     pub(crate) constant_array_lengths: HashMap<String, usize>,
     pub(crate) scopes: Vec<Scope>,
+    pub(crate) next_binding_id: usize,
+    pub(crate) allow_view_result: bool,
+    pub(crate) allow_borrowed_owner: bool,
+    pub(crate) view_forbidden: usize,
     /// Statically known array lengths for simple local bindings. This is used
     /// only for compile-time index diagnostics; dynamic bounds checks remain in
     /// codegen.
@@ -754,6 +765,10 @@ impl Checker {
             constants: HashMap::new(),
             constant_array_lengths: HashMap::new(),
             scopes: Vec::new(),
+            next_binding_id: 0,
+            allow_view_result: false,
+            allow_borrowed_owner: false,
+            view_forbidden: 0,
             array_lengths: Vec::new(),
             current_return_type: Ty::Unit,
             closure_param_hint: None,

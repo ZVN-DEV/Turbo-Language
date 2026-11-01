@@ -922,6 +922,7 @@ fn rename_type(
         }
         TypeExpr::Array(inner)
         | TypeExpr::Buffer(inner)
+        | TypeExpr::View(inner)
         | TypeExpr::Optional(inner)
         | TypeExpr::Future(inner) => rename_type(&mut inner.node, rename_map, type_scope),
         TypeExpr::FnType { params, ret } => {
@@ -1468,6 +1469,7 @@ fn collect_names_in_type(ty: &TypeExpr, out: &mut HashSet<String>) {
         }
         TypeExpr::Array(inner)
         | TypeExpr::Buffer(inner)
+        | TypeExpr::View(inner)
         | TypeExpr::Optional(inner)
         | TypeExpr::Future(inner) => collect_names_in_type(&inner.node, out),
         TypeExpr::FnType { params, ret } => {

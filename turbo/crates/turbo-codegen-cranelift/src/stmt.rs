@@ -140,6 +140,12 @@ pub(crate) fn compile_stmt<M: Module>(
             if let Some(val_expr) = value {
                 let result = compile_expr(cx, val_expr)?;
                 if let Some((v, tty)) = result {
+                    if tty == TurboTy::View {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0403,
+                            message: "View cannot be returned across a function ABI".into(),
+                        });
+                    }
                     if (tty == TurboTy::Buffer
                         && !expr_produces_owned_rc_temp_or_fn_value(cx, val_expr))
                         || return_expr_needs_retain(cx, val_expr, &tty)

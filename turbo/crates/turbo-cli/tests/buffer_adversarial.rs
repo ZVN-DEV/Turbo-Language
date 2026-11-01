@@ -199,7 +199,6 @@ fn byte_buffer_unqualified_types_erasure_and_borrows_fail_closed() {
         ("spawn-argument", "function consume(b: Buffer<u8>): void { print(b.length); } function main(): void { const b = buffer(1); const task = spawn consume(b); await task; }", "Buffer"),
         ("await-alias", "function main(): void { let b = buffer(1); const alias = await b; b = buffer(2); print(alias.length); }", "Buffer"),
         ("pin-early-return", "function f(flag: boolean): number { const b = buffer(1); b.reserve({ if (flag) { return 7; } 32 }); return 8; } function main(): void { print(f(true)); }", "Buffer"),
-        ("borrow-view", "function main(): void { const b = buffer(1); const view = b.view(); }", "view"),
         ("capture-mutation", "function main(): void { const b = buffer(1); const f = () => b.push(2 as u8); f(); }", "captur"),
         ("raw-cast", "function main(): void { const address = buffer(1) as i64; }", "cast"),
         ("identity-cast", "function main(): void { let b = buffer(1); const alias = b as Buffer<u8>; b = buffer(2); print(alias.length); }", "Buffer"),

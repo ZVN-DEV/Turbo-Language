@@ -50,6 +50,7 @@ impl Checker {
     /// A key that cannot be resolved (an unknown/generic type parameter) is left
     /// alone — it is caught, if wrong, when the generic is instantiated.
     fn validate_type_expr_hashmap_keys(&mut self, te: &Spanned<TypeExpr>) {
+        self.reject_view_annotation(te);
         if let Some(ty) = resolve_type_expr(&te.node, Some(&self.structs), Some(&self.enums)) {
             if ty != Ty::Buffer && crate::contains_buffer(&ty) {
                 self.error(
@@ -146,6 +147,16 @@ impl Checker {
                         self.validate_type_expr_hashmap_keys(ty);
                     }
                 }
+                Item::Extern(ext) => {
+                    for f in &ext.functions {
+                        for p in &f.node.params {
+                            self.reject_view_annotation(&p.ty);
+                        }
+                        if let Some(ret) = &f.node.return_type {
+                            self.reject_view_annotation(ret);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -160,6 +171,32 @@ impl Checker {
                 ty,
                 value,
             } => {
+                let view_root = self.view_initializer_root(value);
+                if let Some(root) = view_root {
+                    if *mutable || self.scopes.last().is_some_and(|s| s.has_defer) {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View requires a const binding in a scope without defer".into(),
+                            stmt.span.clone(),
+                        );
+                    }
+                    // Freeze before evaluating either bound; shadowing the
+                    // receiver during argument evaluation cannot retarget it.
+                    if let Some(scope) = self.scopes.last_mut() {
+                        scope.loans.push(root);
+                    } else {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View requires a lexical function scope".into(),
+                            stmt.span.clone(),
+                        );
+                    }
+                }
+                if let Some(annotation) = ty {
+                    if !matches!(annotation.node, TypeExpr::View(_)) {
+                        self.reject_view_annotation(annotation);
+                    }
+                }
                 // Special case: empty array literal `[]` with a declared array type.
                 // Normally check_expr on an empty ArrayLit emits E0115 ("cannot infer
                 // type of empty array"). When the Let binding has an explicit array
@@ -177,7 +214,11 @@ impl Checker {
                     resolve_type_expr(&ty_expr.node, Some(&self.structs), Some(&self.enums))
                         .unwrap_or(Ty::Error)
                 } else {
-                    self.check_expr(value)
+                    if view_root.is_some() {
+                        self.check_view_initializer(value)
+                    } else {
+                        self.check_expr(value)
+                    }
                 };
 
                 let declared_ty = if let Some(ty_expr) = ty {
@@ -256,6 +297,13 @@ impl Checker {
                     },
                     &stmt.span,
                 );
+                if let Some(root) = view_root {
+                    if let Some(id) = self.binding_id(name) {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            scope.view_roots.insert(id, root);
+                        }
+                    }
+                }
                 let array_len = match &value.node {
                     Expr::ArrayLit(elems) => Some(elems.len()),
                     _ => None,
@@ -366,8 +414,10 @@ impl Checker {
                 }
             }
             Stmt::Defer(expr) => {
+                self.view_forbidden += 1;
                 // Type-check the deferred expression (it should be a valid expression, typically a call)
                 self.check_expr(expr);
+                self.view_forbidden -= 1;
             }
             Stmt::LetDestructure {
                 mutable,

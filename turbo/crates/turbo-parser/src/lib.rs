@@ -1166,28 +1166,68 @@ impl Parser {
 
         // This native foundation has one concrete compact element kind. Keep
         // the element structurally, never erase generic arguments.
-        if name == "Buffer" {
+        if name == "Buffer" || name == "View" {
             if !self.is_typescript() {
                 return Err(ParseError {
                     code: ErrorCode::E0001,
-                    message: "Buffer requires edition 2027".into(),
+                    message: format!("{name} requires edition 2027"),
                     span: start..end,
                 });
             }
             if type_args.len() != 1 {
                 return Err(ParseError {
                     code: ErrorCode::E0001,
-                    message: "Buffer takes exactly 1 type argument".into(),
+                    message: format!("{name} takes exactly 1 type argument"),
                     span: start..end,
                 });
             }
             if !matches!(&type_args[0].node, TypeExpr::Named(element) if element == "u8") {
-                return Err(ParseError { code: ErrorCode::E0001, message: "only Buffer<u8> is supported; generic or other Buffer elements are not supported".into(), span: start..end });
+                return Err(ParseError {
+                    code: ErrorCode::E0001,
+                    message: format!(
+                        "only {name}<u8> is supported; generic or other elements are not supported"
+                    ),
+                    span: start..end,
+                });
             }
             return self.finish_type_suffix(
-                Spanned::new(TypeExpr::Buffer(Box::new(type_args.remove(0))), start..end),
+                Spanned::new(
+                    if name == "View" {
+                        TypeExpr::View(Box::new(type_args.remove(0)))
+                    } else {
+                        TypeExpr::Buffer(Box::new(type_args.remove(0)))
+                    },
+                    start..end,
+                ),
                 start,
             );
+        }
+
+        // Nominal generics are otherwise erased below. Never erase a View
+        // annotation into a nominal type before semantic escape checking.
+        fn contains_view(ty: &TypeExpr) -> bool {
+            match ty {
+                TypeExpr::View(_) => true,
+                TypeExpr::Array(t)
+                | TypeExpr::Buffer(t)
+                | TypeExpr::Optional(t)
+                | TypeExpr::Future(t) => contains_view(&t.node),
+                TypeExpr::FnType { params, ret } => {
+                    params.iter().any(|p| contains_view(&p.node)) || contains_view(&ret.node)
+                }
+                TypeExpr::Result { ok_type, err_type } => {
+                    contains_view(&ok_type.node) || contains_view(&err_type.node)
+                }
+                TypeExpr::HashMap(k, v) => contains_view(&k.node) || contains_view(&v.node),
+                _ => false,
+            }
+        }
+        if type_args.iter().any(|arg| contains_view(&arg.node)) {
+            return Err(ParseError {
+                code: ErrorCode::E0001,
+                message: "View cannot be stored in generic type arguments".into(),
+                span: start..end,
+            });
         }
 
         // `HashMap<K, V>` is a first-class typed collection; capture its type

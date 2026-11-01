@@ -38,6 +38,8 @@ pub(crate) enum TurboTy {
     Unit,
     Array(Box<TurboTy>),
     Buffer,
+    /// Pointer to immutable two-word stack metadata, not an ARC allocation.
+    View,
     Struct(String),
     /// Enum type: name of the enum. Unit-only enums are i64 tags; data enums are heap pointers.
     Enum(String),
@@ -95,6 +97,7 @@ pub(crate) fn turbo_ty_from_type_expr_with_params(
         }
         TypeExpr::Unit => TurboTy::Unit,
         TypeExpr::Buffer(_) => TurboTy::Buffer,
+        TypeExpr::View(_) => TurboTy::View,
         TypeExpr::Array(inner) => {
             // Thread type_params so the element of a generic array like `[T]`
             // resolves to `Int` (the uniform type-param representation) rather

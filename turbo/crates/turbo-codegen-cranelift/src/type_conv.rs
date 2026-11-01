@@ -102,7 +102,7 @@ pub(crate) fn turbo_ty_to_cl_type(tty: &TurboTy, ptr_type: types::Type) -> types
         TurboTy::Str => ptr_type,
         TurboTy::Unit => types::I64,   // should not happen, but fallback
         TurboTy::Fn(_, _) => ptr_type, // function pointers are pointers
-        TurboTy::Array(_) | TurboTy::Buffer => ptr_type,
+        TurboTy::Array(_) | TurboTy::Buffer | TurboTy::View => ptr_type,
         TurboTy::Struct(_) => ptr_type,
         TurboTy::Enum(_) => types::I64, // both unit (tag) and data (ptr) enums fit in I64
         TurboTy::Result(_, _) => ptr_type,
@@ -361,6 +361,12 @@ fn resolve_cl_type_inner(
     enum_max_slots: &HashMap<String, usize>,
     ffi: bool,
 ) -> Result<types::Type, CodegenError> {
+    if crate::buffer_contract::ty_uses_view(ty) {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "View is local-only and has no function ABI representation".into(),
+        });
+    }
     match ty {
         TypeExpr::Named(name) => {
             // Type parameters are represented as I64 (same size as ptr on 64-bit)
@@ -424,6 +430,29 @@ mod typed_array_tests {
     use super::*;
     use cranelift_jit::{JITBuilder, JITModule};
     use cranelift_module::{default_libcall_names, Linkage};
+
+    #[test]
+    fn lexical_views_have_no_raw_function_or_ffi_abi() {
+        let view = TypeExpr::View(Box::new(Spanned::new(TypeExpr::Named("u8".into()), 0..0)));
+        for ty in [
+            view.clone(),
+            TypeExpr::Array(Box::new(Spanned::new(view, 0..0))),
+        ] {
+            for ffi in [false, true] {
+                let error = resolve_cl_type_inner(
+                    &ty,
+                    types::I64,
+                    &HashMap::new(),
+                    &[],
+                    &HashMap::new(),
+                    ffi,
+                )
+                .unwrap_err();
+                assert_eq!(error.code, ErrorCode::E0403);
+            }
+        }
+        assert!(!crate::expr::is_rc_heap_type(&TurboTy::View));
+    }
 
     #[test]
     fn typed_boundary_preserves_type_span_and_erased_fallback() {
