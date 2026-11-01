@@ -98,6 +98,12 @@ ignored files in compiler/configuration/data roots fail closed. Untracked
 benchmark evidence directories are not compiler inputs and do not invalidate
 the snapshot merely because the evaluator creates them.
 
+Use a pristine source worktree for the build receipt, with its target directory
+outside that worktree. An otherwise `git status`-clean development tree can
+still contain ignored compiler/fixture artifacts such as old benchmark binaries
+or Python caches; the strict guard rejects those rather than guessing their
+effect. Keep existing user artifacts and build from a fresh checkout instead.
+
 With `--compiler-attestation`, the evaluator checks the exact binary, revision
 and source snapshot before each workload compilation and again after collection.
 Any mismatch rejects the run; rebuild after source changes. Receipts are local
@@ -107,6 +113,11 @@ are not fully captured. Profile compilers are separate and remain unverified
 unless independently supplied with comparable evidence. Never use a local receipt
 to claim cross-host or whole-suite certification. Freeze source and stop other
 host jobs before collecting performance evidence.
+
+The [native-gap v8 diagnostic](results/native-gaps-fib-v8-diagnostic-20261031/README.md)
+retains a fresh source-matched compiler receipt and three measured Fibonacci
+pairs. Its observed subset misses the speed target and overall qualification is
+incomplete; it is not a matched improvement over older unbatched results.
 
 ## Frozen scope, actual readiness
 

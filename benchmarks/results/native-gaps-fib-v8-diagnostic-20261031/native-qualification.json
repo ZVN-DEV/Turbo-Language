@@ -1,0 +1,893 @@
+{
+  "capability_boundaries": {
+    "browser": "not run: this runner has no browser execution oracle",
+    "other_native_hosts": "not run: each host requires its own native execution evidence",
+    "release_promotion": "not evaluated: requires two consecutive passing release candidates and human review",
+    "wasi": "numeric index/field/unary fixture only; does not close BL-27B COW or certify general WASM parity"
+  },
+  "failed_required": [],
+  "fixtures": {
+    "clean caf\u00e9 project with spaces/src/main.tb": {
+      "sha256": "41a7717ff2f63b94d379aaf3a9f57c8d51f86b0feab687f819eec5f21f228f9e",
+      "source": "import { bonus } from \"./math.tb\";\n\nfunction main(): void {\n  const raw = \"\\{\\\"name\\\":\\\"Turbo\\\",\\\"kind\\\":\\\"native\\\"\\}\";\n  print(json_get(raw, \"name\"));\n  write_file(\"native-output.txt\", json_stringify(\"result\", \"ok\"));\n  print(json_get(read_file(\"native-output.txt\"), \"result\"));\n  print(bonus(5));\n  print(1.5);\n  print(true);\n}\n"
+    },
+    "clean caf\u00e9 project with spaces/src/math.tb": {
+      "sha256": "1e5ae4cb62a2d6092a09800d00bffda34112145b2afe67ffcaf88f3dcc973a40",
+      "source": "export function bonus(value: number): number {\n  return value + 7;\n}\n"
+    },
+    "clean caf\u00e9 project with spaces/tests/main_test.tb": {
+      "sha256": "598935062f9e64a340e2dcd2ffde7c8ec5a2a76167b5dce471f4d76fc25953db",
+      "source": "@test\nfunction additionWorks() {\n  assert(2 + 2 == 4);\n}\n"
+    },
+    "clean caf\u00e9 project with spaces/turbo.toml": {
+      "sha256": "71b15adaa702be5805c66498b1febbf2217fd2bc9d605b9751faffa996568fa5",
+      "source": "[package]\nname = \"native-smoke\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\n"
+    },
+    "deliberate error 2026.tb": {
+      "sha256": "a02f6376e730d534a39e947dec9d8c32fe8a61053de306cc580dfb4065477578",
+      "source": "fn main() { print(missing_qualification_value) }"
+    },
+    "deliberate error 2027.tb": {
+      "sha256": "a8426e265950454ab93927e7743a216996d8af74605c55cbceb4c3382a808dc1",
+      "source": "function main(): void { print(missing_qualification_value); }"
+    },
+    "formatter caf\u00e9 refusal.tb": {
+      "sha256": "427a6356e22083ec5b20dbe62f92be6ccd7c6235276cf24fa919f99c6bde65ec",
+      "source": "function main(): void {\n  /* keep */\n  print(\"hello\");\n}\n"
+    },
+    "legacy caf\u00e9 control with spaces/main.tb": {
+      "sha256": "f0f9cb6c9a1156ba8f7cf20dc7f0e81a40984b07cd930393c4b745eb5da6ec06",
+      "source": "import { legacy_bonus } from \"./math.tb\"\n\nfn main() {\n    let x = 3\n    print(legacy_bonus(x))\n}\n"
+    },
+    "legacy caf\u00e9 control with spaces/math.tb": {
+      "sha256": "262711a84015703ba7322d7852572d9263df2673ce3d0091e0cf2e7a8c61949b",
+      "source": "fn legacy_bonus(value: i64) -> i64 {\n    value + 4\n}\n"
+    },
+    "legacy caf\u00e9 control with spaces/tests/legacy_test.tb": {
+      "sha256": "8c69151c940f3bd9cdbd3b31da6662b4ae6fac96ac26d782e371e18413771627",
+      "source": "@test\nfn legacy_addition() {\n    assert(2 + 2 == 4)\n}\n"
+    },
+    "native field-push caf\u00e9.tb": {
+      "sha256": "29f0af76866883ddaf74a36bbf6db784ed653f58b56fc790e72acc2ca42d6cc4",
+      "source": "type Box = { values: number[] };\nfunction main(): void {\n  let box: Box = { values: [1, 2] };\n  const alias = box;\n  print(box.values.push(3));\n  print(box.values.length);\n  print(alias.values.length);\n  const grid = [[1]];\n  grid[0].push(2);\n  grid[0].push(3);\n  print(grid[0].push(4));\n  print(grid[0].length);\n  print(grid[0][3]);\n}\n"
+    },
+    "native unicode caf\u00e9.tb": {
+      "sha256": "c73c28546b68a126a036bbc02a4bd4febe6d27c994348c467d3b755d69615d00",
+      "source": "function main(): void {\n  print(upper(\"Stra\u00dfe\"));\n  print(lower(\"\u00c9\"));\n  print(trim(\"\u00a0x\u00a0\"));\n  print(len(split(\"\u00e9\", \"\")));\n  print(lower(\"\u039f\u03a3\"));\n  print(upper(\"\ufb03\"));\n  print(lower(\"\u0130\"));\n}\n"
+    },
+    "sqlite caf\u00e9 persistence with spaces/read.tb": {
+      "sha256": "6e4393d61584db270e3f6bda82f61f85d222d3667e169df1b877fd7ad90fc9c8",
+      "source": "fn qualification_load() -> i64 ! str {\n    let db = sqlite_open(\"persist caf\u00e9.db\")?\n    let stmt = sqlite_prepare(db, \"SELECT n, label, ratio FROM t\")?\n    while sqlite_step(stmt) == 1 {\n        print(sqlite_column_int(stmt, 0))\n        print(sqlite_column_str(stmt, 1))\n        print(sqlite_column_float(stmt, 2))\n    }\n    sqlite_finalize(stmt)\n    sqlite_close(db)\n    ok(0)\n}\nfn main() {\n    match qualification_load() {\n        ok(v) => assert(v == 0)\n        err(e) => print(\"error: {e}\")\n    }\n}\n"
+    },
+    "sqlite caf\u00e9 persistence with spaces/write.tb": {
+      "sha256": "5962d4af8165ae8f9ea7f8084d8572380a6fbf7d8da85165fd85c1fbd7f233a8",
+      "source": "fn qualification_store() -> i64 ! str {\n    let db = sqlite_open(\"persist caf\u00e9.db\")?\n    sqlite_exec(db, \"CREATE TABLE t (n INTEGER, label TEXT, ratio REAL)\")?\n    let stmt = sqlite_prepare(db, \"INSERT INTO t VALUES (?, ?, ?)\")?\n    sqlite_bind_int(stmt, 1, 7)\n    sqlite_bind_str(stmt, 2, \"seven caf\u00e9\")\n    sqlite_bind_float(stmt, 3, 3.5)\n    sqlite_step(stmt)\n    sqlite_finalize(stmt)\n    sqlite_close(db)\n    ok(0)\n}\nfn main() {\n    match qualification_store() {\n        ok(v) => print(\"stored\")\n        err(e) => print(\"error: {e}\")\n    }\n}\n"
+    },
+    "wasm diagnostic/float_index_2027.tb": {
+      "sha256": "11ae8c336007d5d0e2d75a4388f3e7fa1c2a8f29d2a9152ac3ec2f5758506630",
+      "source": "type Box = { value: number };\n\nfunction main(): void {\n  const xs: number[] = [1.5, 2.5];\n  const box: Box = { value: -2.5 };\n  print(xs[0]);\n  print(box.value);\n  print(-xs[1]);\n}\n"
+    }
+  },
+  "host": {
+    "cc_version": {
+      "command": [
+        "cc",
+        "--version"
+      ],
+      "elapsed_seconds": 0.07466,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "Apple clang version 21.0.0 (clang-2100.1.1.101)\nTarget: arm64-apple-darwin25.5.0\nThread model: posix\nInstalledDir: /Applications/Xcode.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+    },
+    "compiler_source_attestation": "not inferred from binary version; pair these hashes with build-owner evidence",
+    "harness_sha256": "e97f702481940058006c2dfe41a04ef0e6e81248750a1b0a969f43f637737c90",
+    "machine": "arm64",
+    "platform": "macOS-26.5.1-arm64-arm-64bit",
+    "python": "3.10.3",
+    "rustc_version": {
+      "command": [
+        "rustc",
+        "--version",
+        "--verbose"
+      ],
+      "elapsed_seconds": 0.177925,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "rustc 1.97.0 (2d8144b78 2026-07-07)\nbinary: rustc\ncommit-hash: 2d8144b7880597b6e6d3dfd63a9a9efae3f533d3\ncommit-date: 2026-07-07\nhost: aarch64-apple-darwin\nrelease: 1.97.0\nLLVM version: 22.1.6"
+    },
+    "staged_turbo_lsp": "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbo-lsp",
+    "staged_turbolang": "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+    "system": "Darwin",
+    "turbo_lsp_sha256": "fb742c728be71e0f8399e76873da815ba1d7f34c8d899ed5cd840228fd712105",
+    "turbo_lsp_version": {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbo-lsp",
+        "--version"
+      ],
+      "elapsed_seconds": 0.214576,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "turbo-lsp 0.16.0"
+    },
+    "turbolang_sha256": "d526021f3e78207c11673db81e1d7f4f9d8815e7df543bbfdde6c1bd7e4d2455",
+    "turbolang_version": {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--version"
+      ],
+      "elapsed_seconds": 0.292097,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "turbolang 0.16.0"
+    },
+    "wasi_execution_required": true,
+    "wasmtime": "/opt/homebrew/Cellar/wasmtime/43.0.0/bin/wasmtime",
+    "wasmtime_version": {
+      "command": [
+        "/opt/homebrew/Cellar/wasmtime/43.0.0/bin/wasmtime",
+        "--version"
+      ],
+      "elapsed_seconds": 0.021455,
+      "exit_code": 0,
+      "stderr": "",
+      "stdout": "wasmtime 43.0.0 (be23469ec 2026-03-20)"
+    },
+    "workspace": "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3"
+  },
+  "incomplete": [
+    "Windows AOT non-core fail-loud contracts"
+  ],
+  "ok": true,
+  "qualification_scope": "this actual host and these exact executable hashes only; not release-candidate promotion",
+  "steps": [
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--version"
+      ],
+      "elapsed_seconds": 0.008361,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbolang --version",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "turbolang 0.16.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbo-lsp",
+        "--version"
+      ],
+      "elapsed_seconds": 0.007044,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbo-lsp --version",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "turbo-lsp 0.16.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "init",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/clean caf\u00e9 project with spaces"
+      ],
+      "elapsed_seconds": 0.009675,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "init 2027 project path",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Created project `/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/clean caf\u00e9 project with spaces`\n  cd /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/clean caf\u00e9 project with spaces && turbolang run\n",
+      "stdout": ""
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": false,
+      "name": "init generated 2027 edition manifest",
+      "note": "generated turbo.toml declares edition 2027 before qualification tweaks",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "check"
+      ],
+      "elapsed_seconds": 0.009713,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "check 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m No errors in `main.tb`\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "run"
+      ],
+      "elapsed_seconds": 0.014381,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "run 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "Turbo\nok\n12.0\n1.5\ntrue\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "test"
+      ],
+      "elapsed_seconds": 0.017142,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "test 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "  PASS  additionWorks\n1 passed, 0 failed in 0.01s\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "fmt",
+        "--check"
+      ],
+      "elapsed_seconds": 0.009091,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "fmt --check 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/clean caf\u00e9 project with spaces/native-smoke"
+      ],
+      "elapsed_seconds": 0.224181,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "build 2027 staged project",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/clean caf\u00e9 project with spaces/native-smoke (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/clean caf\u00e9 project with spaces/native-smoke"
+      ],
+      "elapsed_seconds": 0.165595,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "execute 2027 AOT binary",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "Turbo\nok\n12.0\n1.5\ntrue\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "check",
+        "main.tb"
+      ],
+      "elapsed_seconds": 0.007516,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "check legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m No errors in `main.tb`\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "run",
+        "main.tb"
+      ],
+      "elapsed_seconds": 0.008847,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "run legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "7\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "test"
+      ],
+      "elapsed_seconds": 0.016,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "test legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "  PASS  legacy_addition\n1 passed, 0 failed in 0.01s\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "fmt",
+        "--check",
+        "main.tb"
+      ],
+      "elapsed_seconds": 0.008446,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "fmt --check legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "build",
+        "main.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/legacy caf\u00e9 control with spaces/legacy-control"
+      ],
+      "elapsed_seconds": 0.183605,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "build legacy control",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/legacy caf\u00e9 control with spaces/legacy-control (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/legacy caf\u00e9 control with spaces/legacy-control"
+      ],
+      "elapsed_seconds": 0.166348,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "execute legacy AOT binary",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "7\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "fmt",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/formatter caf\u00e9 refusal.tb"
+      ],
+      "elapsed_seconds": 0.009591,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "fmt 2027 refusal",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "error: /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/formatter caf\u00e9 refusal.tb was not formatted: block comments are not formatter-safe yet (file left unchanged)\n",
+      "stdout": ""
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": false,
+      "name": "fmt refusal left bytes unchanged",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "fmt",
+        "--check",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/formatter caf\u00e9 refusal.tb"
+      ],
+      "elapsed_seconds": 0.010204,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "fmt --check 2027 refusal",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "error: /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/formatter caf\u00e9 refusal.tb was not formatted: block comments are not formatter-safe yet (file left unchanged)\n",
+      "stdout": ""
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": false,
+      "name": "fmt --check refusal left bytes unchanged",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "check",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/deliberate error 2027.tb"
+      ],
+      "elapsed_seconds": 0.009985,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "check 2027 deliberate semantic error",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[31mError:\u001b[0m error[E0300]: undefined variable `missing_qualification_value`\n   \u001b[38;5;246m\u256d\u001b[0m\u001b[38;5;246m\u2500\u001b[0m\u001b[38;5;246m[\u001b[0mdeliberate error 2027.tb:1:31\u001b[38;5;246m]\u001b[0m\n   \u001b[38;5;246m\u2502\u001b[0m\n \u001b[38;5;246m1 \u2502\u001b[0m \u001b[38;5;249mf\u001b[0m\u001b[38;5;249mu\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mc\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mm\u001b[0m\u001b[38;5;249ma\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m:\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mv\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249md\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m{\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mp\u001b[0m\u001b[38;5;249mr\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[31mm\u001b[0m\u001b[31mi\u001b[0m\u001b[31ms\u001b[0m\u001b[31ms\u001b[0m\u001b[31mi\u001b[0m\u001b[31mn\u001b[0m\u001b[31mg\u001b[0m\u001b[31m_\u001b[0m\u001b[31mq\u001b[0m\u001b[31mu\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mi\u001b[0m\u001b[31mf\u001b[0m\u001b[31mi\u001b[0m\u001b[31mc\u001b[0m\u001b[31ma\u001b[0m\u001b[31mt\u001b[0m\u001b[31mi\u001b[0m\u001b[31mo\u001b[0m\u001b[31mn\u001b[0m\u001b[31m_\u001b[0m\u001b[31mv\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mu\u001b[0m\u001b[31me\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m;\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m}\u001b[0m\n \u001b[38;5;240m  \u2502\u001b[0m                               \u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u252c\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m  \n \u001b[38;5;240m  \u2502\u001b[0m                                            \u001b[31m\u2570\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m undefined variable `missing_qualification_value`\n \u001b[38;5;240m  \u2502\u001b[0m \n \u001b[38;5;240m  \u2502\u001b[0m \u001b[38;5;115mHelp\u001b[0m: did you mean to declare `missing_qualification_value` with `let missing_qualification_value = ...`?\n  more info: https://github.com/ZVN-DEV/Turbo-Language/blob/master/docs/errors/E0300.md\n\u001b[38;5;246m\u2500\u2500\u2500\u256f\u001b[0m\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "run",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/deliberate error 2027.tb"
+      ],
+      "elapsed_seconds": 0.01113,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "run 2027 deliberate semantic error",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[31mError:\u001b[0m error[E0300]: undefined variable `missing_qualification_value`\n   \u001b[38;5;246m\u256d\u001b[0m\u001b[38;5;246m\u2500\u001b[0m\u001b[38;5;246m[\u001b[0mdeliberate error 2027.tb:1:31\u001b[38;5;246m]\u001b[0m\n   \u001b[38;5;246m\u2502\u001b[0m\n \u001b[38;5;246m1 \u2502\u001b[0m \u001b[38;5;249mf\u001b[0m\u001b[38;5;249mu\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mc\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mm\u001b[0m\u001b[38;5;249ma\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m:\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mv\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249md\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m{\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mp\u001b[0m\u001b[38;5;249mr\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[31mm\u001b[0m\u001b[31mi\u001b[0m\u001b[31ms\u001b[0m\u001b[31ms\u001b[0m\u001b[31mi\u001b[0m\u001b[31mn\u001b[0m\u001b[31mg\u001b[0m\u001b[31m_\u001b[0m\u001b[31mq\u001b[0m\u001b[31mu\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mi\u001b[0m\u001b[31mf\u001b[0m\u001b[31mi\u001b[0m\u001b[31mc\u001b[0m\u001b[31ma\u001b[0m\u001b[31mt\u001b[0m\u001b[31mi\u001b[0m\u001b[31mo\u001b[0m\u001b[31mn\u001b[0m\u001b[31m_\u001b[0m\u001b[31mv\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mu\u001b[0m\u001b[31me\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m;\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m}\u001b[0m\n \u001b[38;5;240m  \u2502\u001b[0m                               \u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u252c\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m  \n \u001b[38;5;240m  \u2502\u001b[0m                                            \u001b[31m\u2570\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m undefined variable `missing_qualification_value`\n \u001b[38;5;240m  \u2502\u001b[0m \n \u001b[38;5;240m  \u2502\u001b[0m \u001b[38;5;115mHelp\u001b[0m: did you mean to declare `missing_qualification_value` with `let missing_qualification_value = ...`?\n  more info: https://github.com/ZVN-DEV/Turbo-Language/blob/master/docs/errors/E0300.md\n\u001b[38;5;246m\u2500\u2500\u2500\u256f\u001b[0m\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/deliberate error 2027.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/must-not-exist-2027"
+      ],
+      "elapsed_seconds": 0.009856,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "build 2027 deliberate semantic error",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[31mError:\u001b[0m error[E0300]: undefined variable `missing_qualification_value`\n   \u001b[38;5;246m\u256d\u001b[0m\u001b[38;5;246m\u2500\u001b[0m\u001b[38;5;246m[\u001b[0mdeliberate error 2027.tb:1:31\u001b[38;5;246m]\u001b[0m\n   \u001b[38;5;246m\u2502\u001b[0m\n \u001b[38;5;246m1 \u2502\u001b[0m \u001b[38;5;249mf\u001b[0m\u001b[38;5;249mu\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mc\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mm\u001b[0m\u001b[38;5;249ma\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m:\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mv\u001b[0m\u001b[38;5;249mo\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249md\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m{\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mp\u001b[0m\u001b[38;5;249mr\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[31mm\u001b[0m\u001b[31mi\u001b[0m\u001b[31ms\u001b[0m\u001b[31ms\u001b[0m\u001b[31mi\u001b[0m\u001b[31mn\u001b[0m\u001b[31mg\u001b[0m\u001b[31m_\u001b[0m\u001b[31mq\u001b[0m\u001b[31mu\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mi\u001b[0m\u001b[31mf\u001b[0m\u001b[31mi\u001b[0m\u001b[31mc\u001b[0m\u001b[31ma\u001b[0m\u001b[31mt\u001b[0m\u001b[31mi\u001b[0m\u001b[31mo\u001b[0m\u001b[31mn\u001b[0m\u001b[31m_\u001b[0m\u001b[31mv\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mu\u001b[0m\u001b[31me\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m;\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m}\u001b[0m\n \u001b[38;5;240m  \u2502\u001b[0m                               \u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u252c\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m  \n \u001b[38;5;240m  \u2502\u001b[0m                                            \u001b[31m\u2570\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m undefined variable `missing_qualification_value`\n \u001b[38;5;240m  \u2502\u001b[0m \n \u001b[38;5;240m  \u2502\u001b[0m \u001b[38;5;115mHelp\u001b[0m: did you mean to declare `missing_qualification_value` with `let missing_qualification_value = ...`?\n  more info: https://github.com/ZVN-DEV/Turbo-Language/blob/master/docs/errors/E0300.md\n\u001b[38;5;246m\u2500\u2500\u2500\u256f\u001b[0m\n",
+      "stdout": ""
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": false,
+      "name": "2027 failed build emitted no binary",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "check",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/deliberate error 2026.tb"
+      ],
+      "elapsed_seconds": 0.008438,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "check 2026 deliberate semantic error",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[31mError:\u001b[0m error[E0300]: undefined variable `missing_qualification_value`\n   \u001b[38;5;246m\u256d\u001b[0m\u001b[38;5;246m\u2500\u001b[0m\u001b[38;5;246m[\u001b[0mdeliberate error 2026.tb:1:19\u001b[38;5;246m]\u001b[0m\n   \u001b[38;5;246m\u2502\u001b[0m\n \u001b[38;5;246m1 \u2502\u001b[0m \u001b[38;5;249mf\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mm\u001b[0m\u001b[38;5;249ma\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m{\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mp\u001b[0m\u001b[38;5;249mr\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[31mm\u001b[0m\u001b[31mi\u001b[0m\u001b[31ms\u001b[0m\u001b[31ms\u001b[0m\u001b[31mi\u001b[0m\u001b[31mn\u001b[0m\u001b[31mg\u001b[0m\u001b[31m_\u001b[0m\u001b[31mq\u001b[0m\u001b[31mu\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mi\u001b[0m\u001b[31mf\u001b[0m\u001b[31mi\u001b[0m\u001b[31mc\u001b[0m\u001b[31ma\u001b[0m\u001b[31mt\u001b[0m\u001b[31mi\u001b[0m\u001b[31mo\u001b[0m\u001b[31mn\u001b[0m\u001b[31m_\u001b[0m\u001b[31mv\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mu\u001b[0m\u001b[31me\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m}\u001b[0m\n \u001b[38;5;240m  \u2502\u001b[0m                   \u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u252c\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m  \n \u001b[38;5;240m  \u2502\u001b[0m                                \u001b[31m\u2570\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m undefined variable `missing_qualification_value`\n \u001b[38;5;240m  \u2502\u001b[0m \n \u001b[38;5;240m  \u2502\u001b[0m \u001b[38;5;115mHelp\u001b[0m: did you mean to declare `missing_qualification_value` with `let missing_qualification_value = ...`?\n  more info: https://github.com/ZVN-DEV/Turbo-Language/blob/master/docs/errors/E0300.md\n\u001b[38;5;246m\u2500\u2500\u2500\u256f\u001b[0m\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "run",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/deliberate error 2026.tb"
+      ],
+      "elapsed_seconds": 0.009769,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "run 2026 deliberate semantic error",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[31mError:\u001b[0m error[E0300]: undefined variable `missing_qualification_value`\n   \u001b[38;5;246m\u256d\u001b[0m\u001b[38;5;246m\u2500\u001b[0m\u001b[38;5;246m[\u001b[0mdeliberate error 2026.tb:1:19\u001b[38;5;246m]\u001b[0m\n   \u001b[38;5;246m\u2502\u001b[0m\n \u001b[38;5;246m1 \u2502\u001b[0m \u001b[38;5;249mf\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mm\u001b[0m\u001b[38;5;249ma\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m{\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mp\u001b[0m\u001b[38;5;249mr\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[31mm\u001b[0m\u001b[31mi\u001b[0m\u001b[31ms\u001b[0m\u001b[31ms\u001b[0m\u001b[31mi\u001b[0m\u001b[31mn\u001b[0m\u001b[31mg\u001b[0m\u001b[31m_\u001b[0m\u001b[31mq\u001b[0m\u001b[31mu\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mi\u001b[0m\u001b[31mf\u001b[0m\u001b[31mi\u001b[0m\u001b[31mc\u001b[0m\u001b[31ma\u001b[0m\u001b[31mt\u001b[0m\u001b[31mi\u001b[0m\u001b[31mo\u001b[0m\u001b[31mn\u001b[0m\u001b[31m_\u001b[0m\u001b[31mv\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mu\u001b[0m\u001b[31me\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m}\u001b[0m\n \u001b[38;5;240m  \u2502\u001b[0m                   \u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u252c\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m  \n \u001b[38;5;240m  \u2502\u001b[0m                                \u001b[31m\u2570\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m undefined variable `missing_qualification_value`\n \u001b[38;5;240m  \u2502\u001b[0m \n \u001b[38;5;240m  \u2502\u001b[0m \u001b[38;5;115mHelp\u001b[0m: did you mean to declare `missing_qualification_value` with `let missing_qualification_value = ...`?\n  more info: https://github.com/ZVN-DEV/Turbo-Language/blob/master/docs/errors/E0300.md\n\u001b[38;5;246m\u2500\u2500\u2500\u256f\u001b[0m\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "build",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/deliberate error 2026.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/must-not-exist-2026"
+      ],
+      "elapsed_seconds": 0.009351,
+      "exit_code": 1,
+      "incomplete": false,
+      "name": "build 2026 deliberate semantic error",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[31mError:\u001b[0m error[E0300]: undefined variable `missing_qualification_value`\n   \u001b[38;5;246m\u256d\u001b[0m\u001b[38;5;246m\u2500\u001b[0m\u001b[38;5;246m[\u001b[0mdeliberate error 2026.tb:1:19\u001b[38;5;246m]\u001b[0m\n   \u001b[38;5;246m\u2502\u001b[0m\n \u001b[38;5;246m1 \u2502\u001b[0m \u001b[38;5;249mf\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mm\u001b[0m\u001b[38;5;249ma\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m{\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249mp\u001b[0m\u001b[38;5;249mr\u001b[0m\u001b[38;5;249mi\u001b[0m\u001b[38;5;249mn\u001b[0m\u001b[38;5;249mt\u001b[0m\u001b[38;5;249m(\u001b[0m\u001b[31mm\u001b[0m\u001b[31mi\u001b[0m\u001b[31ms\u001b[0m\u001b[31ms\u001b[0m\u001b[31mi\u001b[0m\u001b[31mn\u001b[0m\u001b[31mg\u001b[0m\u001b[31m_\u001b[0m\u001b[31mq\u001b[0m\u001b[31mu\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mi\u001b[0m\u001b[31mf\u001b[0m\u001b[31mi\u001b[0m\u001b[31mc\u001b[0m\u001b[31ma\u001b[0m\u001b[31mt\u001b[0m\u001b[31mi\u001b[0m\u001b[31mo\u001b[0m\u001b[31mn\u001b[0m\u001b[31m_\u001b[0m\u001b[31mv\u001b[0m\u001b[31ma\u001b[0m\u001b[31ml\u001b[0m\u001b[31mu\u001b[0m\u001b[31me\u001b[0m\u001b[38;5;249m)\u001b[0m\u001b[38;5;249m \u001b[0m\u001b[38;5;249m}\u001b[0m\n \u001b[38;5;240m  \u2502\u001b[0m                   \u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u252c\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m  \n \u001b[38;5;240m  \u2502\u001b[0m                                \u001b[31m\u2570\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m\u001b[31m\u2500\u001b[0m undefined variable `missing_qualification_value`\n \u001b[38;5;240m  \u2502\u001b[0m \n \u001b[38;5;240m  \u2502\u001b[0m \u001b[38;5;115mHelp\u001b[0m: did you mean to declare `missing_qualification_value` with `let missing_qualification_value = ...`?\n  more info: https://github.com/ZVN-DEV/Turbo-Language/blob/master/docs/errors/E0300.md\n\u001b[38;5;246m\u2500\u2500\u2500\u256f\u001b[0m\n",
+      "stdout": ""
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": false,
+      "name": "2026 failed build emitted no binary",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "run",
+        "write.tb"
+      ],
+      "elapsed_seconds": 0.011675,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "SQLite JIT write persistent database",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "stored\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "run",
+        "read.tb"
+      ],
+      "elapsed_seconds": 0.010762,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "SQLite JIT read reopened typed values",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "7\nseven caf\u00e9\n3.5\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "build",
+        "write.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/sqlite caf\u00e9 persistence with spaces/write"
+      ],
+      "elapsed_seconds": 0.22398,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "SQLite AOT build write",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/sqlite caf\u00e9 persistence with spaces/write (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/sqlite caf\u00e9 persistence with spaces/write"
+      ],
+      "elapsed_seconds": 0.178774,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "SQLite AOT execute write",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "stored\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2026",
+        "build",
+        "read.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/sqlite caf\u00e9 persistence with spaces/read"
+      ],
+      "elapsed_seconds": 0.192282,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "SQLite AOT build read",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/sqlite caf\u00e9 persistence with spaces/read (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/sqlite caf\u00e9 persistence with spaces/read"
+      ],
+      "elapsed_seconds": 0.185468,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "SQLite AOT execute read",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "7\nseven caf\u00e9\n3.5\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "run",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native field-push caf\u00e9.tb"
+      ],
+      "elapsed_seconds": 0.01145,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "native field push JIT oracle",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "3.0\n3.0\n2.0\n4.0\n4.0\n4.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native field-push caf\u00e9.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native-field-push"
+      ],
+      "elapsed_seconds": 0.252495,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "native field push AOT build",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native-field-push (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native-field-push"
+      ],
+      "elapsed_seconds": 0.165697,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "native field push AOT oracle",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "3.0\n3.0\n2.0\n4.0\n4.0\n4.0\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "run",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native unicode caf\u00e9.tb"
+      ],
+      "elapsed_seconds": 0.00947,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "native Unicode JIT oracle",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "STRASSE\n\u00e9\nx\n3\n\u03bf\u03c2\nFFI\ni\u0307\n"
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native unicode caf\u00e9.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native-unicode"
+      ],
+      "elapsed_seconds": 0.178882,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "native Unicode AOT build",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native-unicode (Cranelift)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/native-unicode"
+      ],
+      "elapsed_seconds": 0.194389,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "native Unicode AOT oracle",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "STRASSE\n\u00e9\nx\n3\n\u03bf\u03c2\nFFI\ni\u0307\n"
+    },
+    {
+      "command": null,
+      "elapsed_seconds": null,
+      "exit_code": null,
+      "incomplete": true,
+      "name": "Windows AOT non-core fail-loud contracts",
+      "note": "not run: requires an actual Windows host, not cross-compilation",
+      "ok": false,
+      "required": false,
+      "stderr": "",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbo-lsp"
+      ],
+      "elapsed_seconds": 0.009842,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbo-lsp initialize/shutdown",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "turbo-lsp: I/O thread error: sending on a disconnected channel\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "lsp"
+      ],
+      "elapsed_seconds": 0.015285,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "turbolang lsp sibling initialize/shutdown",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "turbo-lsp: I/O thread error: sending on a disconnected channel\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/staged caf\u00e9 install with spaces/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "--target",
+        "wasm",
+        "float_index_2027.tb",
+        "-o",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/wasm diagnostic/float_index.wasm"
+      ],
+      "elapsed_seconds": 0.471716,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "wasm build edition2027 numeric index/field/unary smoke",
+      "note": "",
+      "ok": true,
+      "required": true,
+      "stderr": "\u001b[32m\u2713\u001b[0m Compiled to /var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/wasm diagnostic/float_index.wasm (Cranelift/WASM, target: wasm)\n",
+      "stdout": ""
+    },
+    {
+      "command": [
+        "/opt/homebrew/Cellar/wasmtime/43.0.0/bin/wasmtime",
+        "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-native-qualification 324mq6j3/wasm diagnostic/float_index.wasm"
+      ],
+      "elapsed_seconds": 0.033547,
+      "exit_code": 0,
+      "incomplete": false,
+      "name": "wasi execute edition2027 numeric index/field/unary smoke",
+      "note": "WASI execution oracle matched expected float index/field/unary output",
+      "ok": true,
+      "required": true,
+      "stderr": "",
+      "stdout": "1.5\n-2.5\n-2.5\n"
+    }
+  ]
+}
