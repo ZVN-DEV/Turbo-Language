@@ -135,6 +135,22 @@ backlog remains the tracking surface.
   hosts and the tracked parallel JIT SIGBUS remain unqualified. Postfix-Try
   cleanup has no public edition-2027 syntax regression; no such syntax is claimed.
 
+- [x] **MC-2 — Captured native array iteration lifetimes. DONE** in `9560c59`
+  on `codex/iteration-lifetime-fixes` (2026-11-01 continuation of ENG-7672).
+  Array loops now own their evaluated iterable and each managed iteration value,
+  preserve captured values across source rebinding/COW mutation, and unwind the
+  crossed owners on break/continue/return. Shared typed slot decoding preserves
+  narrow scalar representations. Cast ownership is transparent; synchronous
+  await produces an owned result consistently with joined futures. Packed
+  buffers are rejected as ordinary slot-array iterables rather than read at
+  the wrong stride. Seven native JIT/AOT allocation regressions cover temporary
+  arrays, managed returns/mutation, nested exits, narrow types and wrapped/
+  awaited iterables. Fresh gates: 955 workspace tests in each normal/profile
+  mode, both strict Clippy modes, fmt, 407 integration/10 helper skips, 39 native
+  parity and 12 WASM. Existing generic-erasure ownership and the separate JIT
+  SIGBUS are not promoted by this bounded repair. Read-view work remains a
+  separate acceptance slice; the memory-control parent is still open.
+
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
   symlinked/non-directory parents must be rejected without modifying user files

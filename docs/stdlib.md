@@ -432,6 +432,14 @@ See [memory control](MEMORY-CONTROL.md) for examples and the capability boundary
 
 ## Array Operations
 
+Native array `for...of` (legacy `for...in`) loops evaluate and capture their
+input once. The captured array stays alive until the loop exits, including
+early returns. Rebinding or COW-mutating the source binding does not change
+that captured sequence. Managed element bindings own independent references;
+where element mutation is allowed, COW keeps it isolated from the array slot.
+Use explicit array indexing to replace an entry. Packed buffers are not
+ordinary slot-array iterables; use indexed loops for compact byte storage.
+
 ### len (array)
 
 ```turbo
