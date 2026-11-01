@@ -1274,6 +1274,7 @@ fn compile_expr_inner<M: Module>(
                 TurboTy::Array(inner) => *inner.clone(),
                 _ => TurboTy::Int,
             };
+            let primitive_slot = primitive_array_slot(&elem_tty, &expr.span)?;
             let (idx, _) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
@@ -1284,10 +1285,13 @@ fn compile_expr_inner<M: Module>(
                     let idx_i64 = cx.builder.ins().fcvt_to_sint_sat(types::I64, idx);
                     let roundtrip = cx.builder.ins().fcvt_from_sint(idx_ty, idx_i64);
                     let is_integral = cx.builder.ins().fcmp(FloatCC::Equal, idx, roundtrip);
-                    let len = cx
-                        .builder
-                        .ins()
-                        .load(types::I64, MemFlags::trusted(), arr, 0i32);
+                    let length_offset = primitive_slot
+                        .as_ref()
+                        .map_or(0, |slot| slot.layout().length_offset());
+                    let len =
+                        cx.builder
+                            .ins()
+                            .load(types::I64, MemFlags::trusted(), arr, length_offset);
                     let bad_index_block = cx.builder.create_block();
                     let ok_index_block = cx.builder.create_block();
                     cx.builder
@@ -1315,7 +1319,11 @@ fn compile_expr_inner<M: Module>(
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
 
-            let val = value_to_i64_slot(cx, val, &elem_tty);
+            let val = if let Some(slot) = &primitive_slot {
+                encode_primitive_array_slot(cx, val, slot)
+            } else {
+                value_to_i64_slot(cx, val, &elem_tty)
+            };
 
             let trusted = MemFlags::trusted();
             let elem_is_rc = is_rc_managed_type(cx, &elem_tty);
@@ -1346,9 +1354,13 @@ fn compile_expr_inner<M: Module>(
             };
             if cx.is_unsafe {
                 // @unsafe: skip COW check and bounds check — direct store
-                let data_base = cx.builder.ins().iadd_imm(arr, 8);
-                let byte_offset = cx.builder.ins().ishl_imm(idx, 3);
-                let elem_ptr = cx.builder.ins().iadd(data_base, byte_offset);
+                let elem_ptr = if let Some(slot) = &primitive_slot {
+                    primitive_array_element_address(&mut cx.builder, arr, idx, slot)?
+                } else {
+                    let data_base = cx.builder.ins().iadd_imm(arr, 8);
+                    let byte_offset = cx.builder.ins().ishl_imm(idx, 3);
+                    cx.builder.ins().iadd(data_base, byte_offset)
+                };
                 let old_val = if elem_is_rc {
                     Some(cx.builder.ins().load(cx.ptr_type, trusted, elem_ptr, 0i32))
                 } else {
@@ -1366,10 +1378,13 @@ fn compile_expr_inner<M: Module>(
                     release_direct_lvalue_pin_if_only_artificial_share(cx, lvalue);
                 }
                 // COW check: if refcount > 1, call rt_array_set (slow/copy path)
+                let refcount_offset = primitive_slot
+                    .as_ref()
+                    .map_or(-8, |slot| slot.layout().refcount_offset());
                 let rc = cx
                     .builder
                     .ins()
-                    .load(types::I64, MemFlags::new(), arr, -8i32);
+                    .load(types::I64, MemFlags::new(), arr, refcount_offset);
                 let shared = cx.builder.ins().icmp_imm(IntCC::SignedGreaterThan, rc, 1);
 
                 let slow_block = cx.builder.create_block();
@@ -1394,7 +1409,13 @@ fn compile_expr_inner<M: Module>(
                 // Fast path: inline bounds check + store
                 cx.builder.switch_to_block(fast_block);
                 cx.builder.seal_block(fast_block);
-                let len = cx.builder.ins().load(types::I64, trusted, arr, 0i32);
+                let length_offset = primitive_slot
+                    .as_ref()
+                    .map_or(0, |slot| slot.layout().length_offset());
+                let len = cx
+                    .builder
+                    .ins()
+                    .load(types::I64, trusted, arr, length_offset);
                 let oob = cx
                     .builder
                     .ins()
@@ -1413,9 +1434,13 @@ fn compile_expr_inner<M: Module>(
 
                 cx.builder.switch_to_block(store_block);
                 cx.builder.seal_block(store_block);
-                let data_base = cx.builder.ins().iadd_imm(arr, 8);
-                let byte_offset = cx.builder.ins().ishl_imm(idx, 3);
-                let elem_ptr = cx.builder.ins().iadd(data_base, byte_offset);
+                let elem_ptr = if let Some(slot) = &primitive_slot {
+                    primitive_array_element_address(&mut cx.builder, arr, idx, slot)?
+                } else {
+                    let data_base = cx.builder.ins().iadd_imm(arr, 8);
+                    let byte_offset = cx.builder.ins().ishl_imm(idx, 3);
+                    cx.builder.ins().iadd(data_base, byte_offset)
+                };
                 let old_val = if elem_is_rc {
                     Some(cx.builder.ins().load(cx.ptr_type, trusted, elem_ptr, 0i32))
                 } else {
@@ -1738,6 +1763,11 @@ fn compile_expr_inner<M: Module>(
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
+            let elem_tty = match &arr_tty {
+                TurboTy::Array(inner) => *inner.clone(),
+                _ => TurboTy::Int,
+            };
+            let primitive_slot = primitive_array_slot(&elem_tty, &expr.span)?;
             let (idx, _) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
@@ -1748,10 +1778,13 @@ fn compile_expr_inner<M: Module>(
                     let idx_i64 = cx.builder.ins().fcvt_to_sint_sat(types::I64, idx);
                     let roundtrip = cx.builder.ins().fcvt_from_sint(idx_ty, idx_i64);
                     let is_integral = cx.builder.ins().fcmp(FloatCC::Equal, idx, roundtrip);
-                    let len = cx
-                        .builder
-                        .ins()
-                        .load(types::I64, MemFlags::trusted(), arr, 0i32);
+                    let length_offset = primitive_slot
+                        .as_ref()
+                        .map_or(0, |slot| slot.layout().length_offset());
+                    let len =
+                        cx.builder
+                            .ins()
+                            .load(types::I64, MemFlags::trusted(), arr, length_offset);
                     let bad_index_block = cx.builder.create_block();
                     let ok_index_block = cx.builder.create_block();
                     cx.builder
@@ -1779,7 +1812,13 @@ fn compile_expr_inner<M: Module>(
 
             if !cx.is_unsafe {
                 // Bounds check: load length, compare, branch to OOB handler
-                let len = cx.builder.ins().load(types::I64, trusted, arr, 0i32);
+                let length_offset = primitive_slot
+                    .as_ref()
+                    .map_or(0, |slot| slot.layout().length_offset());
+                let len = cx
+                    .builder
+                    .ins()
+                    .load(types::I64, trusted, arr, length_offset);
                 let oob = cx
                     .builder
                     .ins()
@@ -1798,6 +1837,10 @@ fn compile_expr_inner<M: Module>(
 
                 cx.builder.switch_to_block(ok_block);
                 cx.builder.seal_block(ok_block);
+            }
+
+            if let Some(slot) = &primitive_slot {
+                return load_primitive_array_slot(cx, arr, idx, slot).map(Some);
             }
 
             // data starts at arr+8 (skip length field)
@@ -1849,6 +1892,7 @@ fn compile_expr_inner<M: Module>(
                 })?
                 .clone();
 
+            let fixed_slots = crate::layout::FixedSlots::new(struct_layout.len())?;
             let num_fields = struct_layout.len() as i64;
             let num_fields_val = cx.builder.ins().iconst(types::I64, num_fields);
 
@@ -1879,7 +1923,7 @@ fn compile_expr_inner<M: Module>(
                     retain_if_needed(cx, val, &tty);
                 }
                 concrete_fields.push((field_name.clone(), tty.clone()));
-                let offset = (field_index * 8) as i32;
+                let offset = fixed_slots.field_offset(field_index)?;
 
                 let val = value_to_i64_slot(cx, val, &tty);
 
@@ -4550,19 +4594,34 @@ fn compile_named_fn_value<M: Module>(
     let fn_ptr = cx.builder.ins().func_addr(cx.ptr_type, adapter_ref);
 
     // Allocate the closure pair [fn_ptr, env_ptr, release_env_ptr] with a null env.
-    let three = cx.builder.ins().iconst(types::I64, 3);
+    let fixed_slots = crate::layout::FixedSlots::new(3)?;
+    let three = cx
+        .builder
+        .ins()
+        .iconst(types::I64, (fixed_slots.payload_bytes() / 8) as i64);
     let alloc_fid = cx.rt_fns["rt_struct_alloc"];
     let alloc_fref = cx.module.declare_func_in_func(alloc_fid, cx.builder.func);
     let call = cx.builder.ins().call(alloc_fref, &[three]);
     let pair_ptr = cx.builder.inst_results(call)[0];
     let null_env = cx.builder.ins().iconst(cx.ptr_type, 0);
-    cx.builder.ins().store(MemFlags::new(), fn_ptr, pair_ptr, 0);
-    cx.builder
-        .ins()
-        .store(MemFlags::new(), null_env, pair_ptr, 8);
-    cx.builder
-        .ins()
-        .store(MemFlags::new(), null_env, pair_ptr, 16);
+    cx.builder.ins().store(
+        MemFlags::new(),
+        fn_ptr,
+        pair_ptr,
+        fixed_slots.field_offset(0)?,
+    );
+    cx.builder.ins().store(
+        MemFlags::new(),
+        null_env,
+        pair_ptr,
+        fixed_slots.field_offset(1)?,
+    );
+    cx.builder.ins().store(
+        MemFlags::new(),
+        null_env,
+        pair_ptr,
+        fixed_slots.field_offset(2)?,
+    );
 
     Ok(Some(Some((
         pair_ptr,

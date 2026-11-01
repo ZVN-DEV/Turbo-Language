@@ -33,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use turbo_ast::*;
 
+mod layout;
 mod turbo_types;
 pub(crate) use turbo_types::*;
 
