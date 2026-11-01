@@ -430,6 +430,12 @@ binding `.reserve(minCapacity)` / `.push(value)` mutation. Aliases use ARC/COW
 value semantics, not JavaScript shared-reference mutation or exclusive borrows.
 See [memory control](MEMORY-CONTROL.md) for examples and the capability boundary.
 
+`bytes.view()` and `bytes.view(start, end)` create local read-only `View<u8>`
+windows with `.length`, indexed reads and named subviews. Their stack metadata
+adds no heap allocation or RC work. The root binding is frozen for the lexical
+loan; views cannot cross function, container, capture or suspension boundaries.
+Use indexed loops rather than `for...of` for byte windows.
+
 ## Array Operations
 
 Native array `for...of` (legacy `for...in`) loops evaluate and capture their

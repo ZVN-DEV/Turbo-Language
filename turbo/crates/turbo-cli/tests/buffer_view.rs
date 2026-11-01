@@ -269,11 +269,15 @@ fn view_formatter_roundtrips_structural_type_and_method_syntax() {
     let (_, sema) = turbo_sema::prepare(&module, false);
     assert!(sema.errors.is_empty(), "{:?}", sema.errors);
     let (tokens, _) = turbo_lexer::tokenize("fn f(v: View<u8>) {} fn main() {}");
-    let (_, errors) = turbo_parser::parse(tokens);
+    let (legacy, errors) = turbo_parser::parse(tokens);
     assert!(
-        errors
-            .iter()
-            .any(|e| e.code == turbo_ast::ErrorCode::E0001 && e.message.contains("View")),
-        "{errors:?}"
+        errors.is_empty(),
+        "legacy nominal type syntax remains valid"
+    );
+    let (_, checked) = turbo_sema::prepare(&legacy, false);
+    assert!(
+        checked.errors.iter().any(|e| e.message.contains("View")),
+        "legacy has no builtin View type: {:?}",
+        checked.errors
     );
 }

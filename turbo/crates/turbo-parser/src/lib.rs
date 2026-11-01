@@ -1166,14 +1166,9 @@ impl Parser {
 
         // This native foundation has one concrete compact element kind. Keep
         // the element structurally, never erase generic arguments.
-        if name == "Buffer" || name == "View" {
-            if !self.is_typescript() {
-                return Err(ParseError {
-                    code: ErrorCode::E0001,
-                    message: format!("{name} requires edition 2027"),
-                    span: start..end,
-                });
-            }
+        // New-edition builtin spellings must not reserve existing nominal
+        // names in legacy modules (including imported or generic records).
+        if self.is_typescript() && (name == "Buffer" || name == "View") {
             if type_args.len() != 1 {
                 return Err(ParseError {
                     code: ErrorCode::E0001,

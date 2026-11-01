@@ -223,3 +223,26 @@ fn views_and_borrowed_owners_fail_closed_at_all_unqualified_boundaries() {
         }
     }
 }
+
+#[test]
+fn legacy_view_and_buffer_nominal_names_keep_their_original_meaning() {
+    for (source, expected) in [
+        ("struct View { value: i64 } struct Buffer { value: i64 } fn add(v: View, b: Buffer) -> i64 { v.value + b.value } fn main() { print(add(View { value: 7 }, Buffer { value: 8 })) }", b"15\n".as_slice()),
+        ("struct View<T> { value: T } struct Buffer<T> { value: T } fn main() { let v: View<i64> = View { value: 9 } let b: Buffer<i64> = Buffer { value: 10 } print(v.value) print(b.value) }", b"9\n10\n".as_slice()),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("legacy-names.tb");
+        let binary = dir.path().join("legacy-names.exe");
+        std::fs::write(&path, source).unwrap();
+        let compiler = env!("CARGO_BIN_EXE_turbolang");
+        success(&Command::new(compiler).arg("check").arg(&path).output().unwrap());
+        success(&Command::new(compiler).arg("build").arg(&path).arg("-o").arg(&binary).output().unwrap());
+        let mut jit = Command::new(compiler);
+        jit.arg("run").arg(&path);
+        for mut command in [jit, Command::new(binary)] {
+            let out = command.env_remove("TURBO_ALLOC_PROFILE").output().unwrap();
+            success(&out);
+            assert_eq!(out.stdout, expected);
+        }
+    }
+}

@@ -125,6 +125,8 @@ read from views can be stored, returned or captured normally.
 View annotations, including unused signatures and unreachable declarations,
 remain native/2027-only; WASM and legacy reject them explicitly. There is no
 borrowed function ABI, pointer exposure or JavaScript typed-array compatibility.
+Ordinary legacy user-defined records named `View` or `Buffer` keep their nominal
+meaning; they do not become the new built-in types.
 
 ## Deeper control is not implemented yet
 
