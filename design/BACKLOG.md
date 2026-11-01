@@ -151,6 +151,28 @@ backlog remains the tracking surface.
   SIGBUS are not promoted by this bounded repair. Read-view work remains a
   separate acceptance slice; the memory-control parent is still open.
 
+- [x] **MC-3 — Local lexical read-only byte views. DONE** in `5102c8f`, with
+  legacy nominal-name correction `bf14f4b`, on `codex/lexical-read-views-delivery`.
+  Native edition 2027 now supports `const scan: View<u8> = bytes.view()` and
+  checked half-open ranges, aliases, subviews, indexed reads and `.length`.
+  Immutable stack metadata adds no heap/RC work: exact native profile regressions
+  require one Buffer allocation/free, zero retains and one final owner release.
+  Binding-identity lexical loans survive shadowing and freeze owner writes,
+  resize, rebinding and whole-owner transfer until scope exit. Views cannot
+  escape through signatures, calls, containers, generics, captures, casts,
+  suspension, deferred work or unsafe contexts. Raw native ABI and whole-AST
+  WASM guards fail closed. Parser/preparation/formatter/LSP/error docs move
+  together; legacy records named View/Buffer retain their nominal meaning.
+  Independent plans and source review are recorded in Circular ENG-7672.
+  Final source `bf14f4b` passes 970 workspace tests in each normal/profile mode,
+  407 integration/10 helper skips, 39 native parity, 12 WASM, both strict Clippy
+  modes, fmt/static/panic-budget checks, C sanitizers, 52 evaluator/20 script
+  tests and all 44 required staged Mac checks. The documented example passes
+  formatter/idempotence/check/JIT/release AOT execution. Broader numeric buffers,
+  borrowed function ABI, exclusive views/transfer, regions and transitive
+  noalloc/no-RC remain open; this does not qualify Rust speed, whole-heap memory,
+  other native hosts or the separate unreproduced JIT SIGBUS. ENG-7672 remains open.
+
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
   symlinked/non-directory parents must be rejected without modifying user files
