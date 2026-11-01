@@ -214,7 +214,6 @@ impl PrepareCtx {
                 self.prepare_expr_with(value, None);
             }
             Stmt::Expr(expr) | Stmt::Defer(expr) => {
-                self.rewrite_statement_field_push(expr);
                 self.prepare_expr_with(expr, None);
             }
             Stmt::Return(Some(expr)) => {
@@ -642,34 +641,6 @@ impl PrepareCtx {
         }
     }
 
-    fn rewrite_statement_field_push(&self, expr: &mut Spanned<Expr>) {
-        let Expr::Call { callee, args } = &expr.node else {
-            return;
-        };
-        if !matches!(&callee.node, Expr::Ident(name) if name == "push") || args.is_empty() {
-            return;
-        }
-        if self.lookup("push").is_some() {
-            return;
-        }
-        let Expr::FieldAccess { object, field } = &args[0].node else {
-            return;
-        };
-        let mut value = expr.clone();
-        if let Expr::Call {
-            callee: value_callee,
-            ..
-        } = &mut value.node
-        {
-            value_callee.span = value.span.clone();
-        }
-        expr.node = Expr::FieldAssign {
-            object: object.clone(),
-            field: field.clone(),
-            value: Box::new(value),
-        };
-    }
-
     fn prepare_special_call(
         &mut self,
         callee: &mut Box<Spanned<Expr>>,
@@ -677,18 +648,29 @@ impl PrepareCtx {
         span: &Span,
     ) -> Option<(Expr, Ty)> {
         if let Expr::FieldAccess { object, field } = &mut callee.node {
-            if field == "push" && args.len() == 1 {
-                if let Expr::Ident(target) = &object.node {
-                    if let Some(Ty::Array(elem_ty)) = self.lookup(target) {
-                        self.prepare_expr_with(&mut args[0], Some(&elem_ty));
-                        return Some((
-                            Expr::ArrayPush {
-                                target: target.clone(),
-                                value: Box::new(args.remove(0)),
-                            },
-                            Ty::F64,
-                        ));
+            if field == "push" {
+                if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(object, None) {
+                    for arg in args.iter_mut() {
+                        self.prepare_expr_with(arg, Some(&elem_ty));
                     }
+                    if let Expr::Ident(target) = &object.node {
+                        if args.len() == 1 {
+                            return Some((
+                                Expr::ArrayPush {
+                                    target: target.clone(),
+                                    value: Box::new(args.remove(0)),
+                                },
+                                Ty::F64,
+                            ));
+                        }
+                    }
+                    return Some((
+                        Expr::Call {
+                            callee: callee.clone(),
+                            args: std::mem::take(args),
+                        },
+                        Ty::F64,
+                    ));
                 }
             }
         }
@@ -704,47 +686,43 @@ impl PrepareCtx {
                 ));
             }
 
-            if name == "push" && args.len() == 2 {
+            if name == "push" && !args.is_empty() {
                 let is_method_style = callee.span.start > span.start;
                 if is_method_style {
-                    if let Expr::Ident(target) = &args[0].node {
-                        let target = target.clone();
-                        if let Some(Ty::Array(elem_ty)) = self.lookup(&target) {
-                            self.prepare_expr_with(&mut args[1], Some(&elem_ty));
-                            return Some((
-                                Expr::ArrayPush {
-                                    target,
-                                    value: Box::new(args.remove(1)),
-                                },
-                                Ty::F64,
-                            ));
+                    if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(&mut args[0], None) {
+                        for arg in args.iter_mut().skip(1) {
+                            self.prepare_expr_with(arg, Some(&elem_ty));
                         }
-                    }
-                    if matches!(
-                        &args[0].node,
-                        Expr::FieldAccess { object, .. }
-                            if matches!(&object.node, Expr::Ident(_))
-                    ) {
-                        if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(&mut args[0], None)
-                        {
-                            self.prepare_expr_with(&mut args[1], Some(&elem_ty));
-                            let receiver = args.remove(0);
-                            let value = args.remove(0);
-                            return Some((
-                                Expr::Call {
-                                    callee: Box::new(Spanned::new(
-                                        Expr::FieldAccess {
-                                            object: Box::new(receiver),
-                                            field: "push".to_string(),
-                                        },
-                                        span.clone(),
-                                    )),
-                                    args: vec![value],
-                                },
-                                Ty::F64,
-                            ));
+                        if let Expr::Ident(target) = &args[0].node {
+                            let target = target.clone();
+                            if args.len() == 2 {
+                                return Some((
+                                    Expr::ArrayPush {
+                                        target,
+                                        value: Box::new(args.remove(1)),
+                                    },
+                                    Ty::F64,
+                                ));
+                            }
                         }
+                        let receiver = args.remove(0);
+                        return Some((
+                            Expr::Call {
+                                callee: Box::new(Spanned::new(
+                                    Expr::FieldAccess {
+                                        object: Box::new(receiver),
+                                        field: "push".to_string(),
+                                    },
+                                    span.clone(),
+                                )),
+                                args: std::mem::take(args),
+                            },
+                            Ty::F64,
+                        ));
                     }
+                }
+                if args.len() != 2 {
+                    return None;
                 }
                 if let Some(Ty::Array(elem_ty)) = self.prepare_expr_with(&mut args[0], None) {
                     self.prepare_expr_with(&mut args[1], Some(&elem_ty));

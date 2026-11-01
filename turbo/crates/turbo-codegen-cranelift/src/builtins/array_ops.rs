@@ -5,6 +5,7 @@ use cranelift::prelude::*;
 use cranelift_module::Module;
 use turbo_ast::*;
 
+use crate::expr::expr_result_borrows_existing_rc;
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
     compile_expr, expr_produces_owned_rc_temp_or_fn_value, release_if_needed,
@@ -503,6 +504,13 @@ pub(crate) fn compile_builtin_push<M: Module>(
         TurboTy::Array(inner) => *inner.clone(),
         _ => TurboTy::Int,
     };
+    // Functional push must not use spare capacity in an existing value. The
+    // pin also keeps a borrowed receiver alive if its root is rebound by RHS.
+    let borrowed_input = expr_result_borrows_existing_rc(cx, &args[0]);
+    let owned_input = expr_produces_owned_rc_temp_or_fn_value(cx, &args[0]);
+    if borrowed_input {
+        retain_if_needed(cx, arr_val, &arr_tty);
+    }
     let old_len = cx
         .builder
         .ins()
@@ -512,10 +520,7 @@ pub(crate) fn compile_builtin_push<M: Module>(
         message: "compile_builtin_push: `&args[1]` produced no value during code generation"
             .to_string(),
     })?;
-    if matches!(
-        &args[1].node,
-        Expr::Ident(_) | Expr::Index { .. } | Expr::FieldAccess { .. }
-    ) {
+    if expr_result_borrows_existing_rc(cx, &args[1]) {
         retain_if_needed(cx, elem_val, &elem_val_tty);
     }
     let elem_slot = value_to_i64_slot(cx, elem_val, &elem_tty);
@@ -533,6 +538,9 @@ pub(crate) fn compile_builtin_push<M: Module>(
     cx.builder.switch_to_block(copied_block);
     cx.builder.seal_block(copied_block);
     retain_array_prefix_if_needed(cx, result, &elem_tty, old_len);
+    if borrowed_input || owned_input {
+        release_if_needed(cx, arr_val, &arr_tty);
+    }
     cx.builder.ins().jump(done_block, &[]);
 
     cx.builder.switch_to_block(done_block);

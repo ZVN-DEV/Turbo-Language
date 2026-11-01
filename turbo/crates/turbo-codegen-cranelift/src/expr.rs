@@ -878,6 +878,22 @@ fn compile_expr_inner<M: Module>(
         }
 
         Expr::Assign { target, value } => {
+            // The legacy parser spells statement push as self-assignment.
+            // A pure RHS cannot detach the receiver, so transfer the result
+            // directly instead of forcing a functional copy on every append.
+            if let Expr::Call { callee, args } = &value.node {
+                if matches!(&callee.node, Expr::Ident(name) if name == "push")
+                    && !cx.extern_fns.contains("push")
+                    && !cx.vars.contains_key("push")
+                    && args.len() == 2
+                    && matches!(&args[0].node, Expr::Ident(name) if name == target)
+                    && push_rhs_cannot_rebind(&args[1].node)
+                    && matches!(cx.vars.get(target), Some((_, _, TurboTy::Array(_))))
+                {
+                    compile_array_push_expr(cx, target, &args[1])?;
+                    return Ok(None);
+                }
+            }
             // Optimize s = s + expr → rt_str_concat_inplace(s, expr)
             if let Expr::BinaryOp {
                 left,
@@ -3121,41 +3137,53 @@ fn compile_update_expr<M: Module>(
     Ok(Some((result, tty)))
 }
 
+fn push_rhs_cannot_rebind(expr: &Expr) -> bool {
+    match expr {
+        Expr::IntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::BoolLit(_)
+        | Expr::StringLit(_)
+        | Expr::Ident(_) => true,
+        Expr::Cast { expr, .. } | Expr::UnaryOp { expr, .. } => push_rhs_cannot_rebind(&expr.node),
+        Expr::BinaryOp { left, right, .. } => {
+            push_rhs_cannot_rebind(&left.node) && push_rhs_cannot_rebind(&right.node)
+        }
+        Expr::FieldAccess { object, .. } => push_rhs_cannot_rebind(&object.node),
+        Expr::Index { object, index } => {
+            push_rhs_cannot_rebind(&object.node) && push_rhs_cannot_rebind(&index.node)
+        }
+        _ => false,
+    }
+}
+
 fn compile_array_push_expr<M: Module>(
     cx: &mut Ctx<'_, M>,
     target: &str,
     value: &Spanned<Expr>,
 ) -> Result<MaybeTyped, CodegenError> {
-    let (var, _cl_ty, arr_tty) = cx.vars.get(target).ok_or_else(|| CodegenError {
-        code: ErrorCode::E0401,
-        message: format!("undefined variable: {target}"),
+    let receiver = Spanned::new(Expr::Ident(target.to_string()), value.span.clone());
+    compile_lvalue_push(cx, &receiver, value)
+}
+
+fn compile_lvalue_push<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    receiver: &Spanned<Expr>,
+    value: &Spanned<Expr>,
+) -> Result<MaybeTyped, CodegenError> {
+    let lvalue = compile_lvalue_for_mutation(cx, receiver)?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message: "cannot push to a non-assignable expression".to_string(),
     })?;
-    let var = *var;
-    let arr_tty = arr_tty.clone();
-    if cx.captured_env_vars.contains(&var) {
-        return Err(CodegenError {
-            code: ErrorCode::E0400,
-            message: format!(
-                "cannot assign to captured variable `{target}`; closure captures are immutable snapshots"
-            ),
-        });
-    }
-    let elem_tty = match &arr_tty {
+    let elem_tty = match &lvalue.tty {
         TurboTy::Array(inner) => *inner.clone(),
         _ => {
             return Err(CodegenError {
                 code: ErrorCode::E0400,
-                message: format!("array push target `{target}` is not an array"),
+                message: "array push receiver is not an array".to_string(),
             })
         }
     };
-
-    let arr_val = cx.builder.use_var(var);
-    let old_len = cx
-        .builder
-        .ins()
-        .load(types::I64, MemFlags::new(), arr_val, 0);
-
+    let arr_val = lvalue.value;
     let (elem_val, elem_val_tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "array push value produced no value during code generation".to_string(),
@@ -3165,6 +3193,41 @@ fn compile_array_push_expr<M: Module>(
     }
     let elem_slot = value_to_i64_slot(cx, elem_val, &elem_tty);
 
+    // The captured path stays alive throughout RHS evaluation. A leaf may
+    // drop its pin only if every ancestor has exactly its slot and capture
+    // references. Real aliases to the leaf itself remain visible to push's
+    // COW check. This preserves capacity growth through unique nested paths.
+    let attached = lvalue_still_attached(cx, &lvalue);
+    let mut release_leaf_pin = attached;
+    for step in &lvalue.steps {
+        let parent = match step {
+            CompiledLValueStep::Field { parent, .. }
+            | CompiledLValueStep::ArrayIndex { parent, .. } => *parent,
+        };
+        let rc = cx
+            .builder
+            .ins()
+            .load(types::I64, MemFlags::new(), parent, -8i32);
+        let unique = cx.builder.ins().icmp_imm(IntCC::Equal, rc, 2);
+        release_leaf_pin = cx.builder.ins().band(release_leaf_pin, unique);
+    }
+    {
+        let unpin = cx.builder.create_block();
+        let ready = cx.builder.create_block();
+        cx.builder
+            .ins()
+            .brif(release_leaf_pin, unpin, &[], ready, &[]);
+        cx.builder.switch_to_block(unpin);
+        cx.builder.seal_block(unpin);
+        release_if_needed(cx, arr_val, &lvalue.tty);
+        cx.builder.ins().jump(ready, &[]);
+        cx.builder.switch_to_block(ready);
+        cx.builder.seal_block(ready);
+    }
+    let old_len = cx
+        .builder
+        .ins()
+        .load(types::I64, MemFlags::new(), arr_val, 0);
     let push_fid = cx.rt_fns["rt_array_push"];
     let push_ref = cx.module.declare_func_in_func(push_fid, cx.builder.func);
     let call = cx.builder.ins().call(push_ref, &[arr_val, elem_slot]);
@@ -3180,17 +3243,50 @@ fn compile_array_push_expr<M: Module>(
     cx.builder.switch_to_block(copied_block);
     cx.builder.seal_block(copied_block);
     retain_array_prefix_if_needed(cx, new_arr, &elem_tty, old_len);
-    release_if_needed(cx, arr_val, &arr_tty);
     cx.builder.ins().jump(done_block, &[]);
 
     cx.builder.switch_to_block(done_block);
     cx.builder.seal_block(done_block);
-    cx.builder.def_var(var, new_arr);
-
     let new_len = cx
         .builder
         .ins()
         .load(types::I64, MemFlags::new(), new_arr, 0);
+
+    let writeback = cx.builder.create_block();
+    let detached = cx.builder.create_block();
+    let finished = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(attached, writeback, &[], detached, &[]);
+    cx.builder.switch_to_block(writeback);
+    cx.builder.seal_block(writeback);
+    {
+        let unpin = cx.builder.create_block();
+        let ready = cx.builder.create_block();
+        cx.builder
+            .ins()
+            .brif(release_leaf_pin, ready, &[], unpin, &[]);
+        cx.builder.switch_to_block(unpin);
+        cx.builder.seal_block(unpin);
+        // push borrows rather than consumes a retained leaf. Parent COW
+        // writeback consumes each parent pin and releases the replaced slot.
+        release_if_needed(cx, arr_val, &lvalue.tty);
+        cx.builder.ins().jump(ready, &[]);
+        cx.builder.switch_to_block(ready);
+        cx.builder.seal_block(ready);
+    }
+    writeback_lvalue(cx, &lvalue, new_arr, lvalue.tty.clone())?;
+    cx.builder.ins().jump(finished, &[]);
+
+    cx.builder.switch_to_block(detached);
+    cx.builder.seal_block(detached);
+    // An RHS/index replacement wins. Discard the append, but return its length
+    // from the captured receiver. In-place growth is already owned by its pin.
+    release_slot_if_replaced(cx, new_arr, arr_val, &lvalue.tty);
+    release_lvalue_pins(cx, &lvalue);
+    cx.builder.ins().jump(finished, &[]);
+    cx.builder.switch_to_block(finished);
+    cx.builder.seal_block(finished);
     let len_as_number = cx.builder.ins().fcvt_from_sint(types::F64, new_len);
     Ok(Some((len_as_number, TurboTy::Float)))
 }
@@ -3645,106 +3741,19 @@ fn compile_call<M: Module>(
         ref field,
     } = callee.node
     {
+        if field == "push" && matches!(static_expr_turbo_ty(cx, object), Some(TurboTy::Array(_))) {
+            if args.len() != 1 {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: "push() requires exactly 1 argument".to_string(),
+                });
+            }
+            return compile_lvalue_push(cx, object, &args[0]);
+        }
         let (obj_val, obj_tty) = compile_expr(cx, object)?.ok_or_else(|| CodegenError {
             code: ErrorCode::E0400,
             message: "compile_call: `object` produced no value during code generation".to_string(),
         })?;
-        if field == "push" {
-            if let TurboTy::Array(elem_tty) = &obj_tty {
-                if args.len() != 1 {
-                    return Err(CodegenError {
-                        code: ErrorCode::E0400,
-                        message: "push() requires exactly 1 argument".to_string(),
-                    });
-                }
-                let old_len = cx
-                    .builder
-                    .ins()
-                    .load(types::I64, MemFlags::new(), obj_val, 0);
-                let (elem_val, elem_val_tty) =
-                    compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-                        code: ErrorCode::E0400,
-                        message: "array push value produced no value during code generation"
-                            .to_string(),
-                    })?;
-                if expr_result_borrows_existing_rc(cx, &args[0]) {
-                    retain_if_needed(cx, elem_val, &elem_val_tty);
-                }
-                let elem_slot = value_to_i64_slot(cx, elem_val, elem_tty);
-                let push_fid = cx.rt_fns["rt_array_push"];
-                let push_ref = cx.module.declare_func_in_func(push_fid, cx.builder.func);
-                let call = cx.builder.ins().call(push_ref, &[obj_val, elem_slot]);
-                let new_arr = cx.builder.inst_results(call)[0];
-
-                let same_ptr = cx.builder.ins().icmp(IntCC::Equal, obj_val, new_arr);
-                let copied_block = cx.builder.create_block();
-                let done_block = cx.builder.create_block();
-                cx.builder
-                    .ins()
-                    .brif(same_ptr, done_block, &[], copied_block, &[]);
-
-                cx.builder.switch_to_block(copied_block);
-                cx.builder.seal_block(copied_block);
-                retain_array_prefix_if_needed(cx, new_arr, elem_tty, old_len);
-                release_if_needed(cx, obj_val, &obj_tty);
-                cx.builder.ins().jump(done_block, &[]);
-
-                cx.builder.switch_to_block(done_block);
-                cx.builder.seal_block(done_block);
-
-                if let Expr::Ident(name) = &object.node {
-                    if let Some((var, _cl_ty, _tty)) = cx.vars.get(name) {
-                        cx.builder.def_var(*var, new_arr);
-                    }
-                } else if let Expr::FieldAccess {
-                    object: base_object,
-                    field: receiver_field,
-                } = &object.node
-                {
-                    let (base_ptr, base_tty) =
-                        compile_expr(cx, base_object)?.ok_or_else(|| CodegenError {
-                            code: ErrorCode::E0400,
-                            message: "compile_call: field receiver base produced no value"
-                                .to_string(),
-                        })?;
-                    let TurboTy::Struct(struct_name) = &base_tty else {
-                        return Err(CodegenError {
-                            code: ErrorCode::E0400,
-                            message: "array push field receiver base is not a struct".to_string(),
-                        });
-                    };
-                    let struct_layout =
-                        cx.struct_fields
-                            .get(struct_name)
-                            .ok_or_else(|| CodegenError {
-                                code: ErrorCode::E0400,
-                                message: format!("undefined struct: {struct_name}"),
-                            })?;
-                    let field_index = struct_layout
-                        .iter()
-                        .position(|(name, _)| name == receiver_field)
-                        .ok_or_else(|| CodegenError {
-                            code: ErrorCode::E0400,
-                            message: format!(
-                                "struct `{struct_name}` has no field `{receiver_field}`"
-                            ),
-                        })?;
-                    cx.builder.ins().store(
-                        MemFlags::new(),
-                        new_arr,
-                        base_ptr,
-                        (field_index * 8) as i32,
-                    );
-                }
-
-                let new_len = cx
-                    .builder
-                    .ins()
-                    .load(types::I64, MemFlags::new(), new_arr, 0);
-                let len_as_number = cx.builder.ins().fcvt_from_sint(types::F64, new_len);
-                return Ok(Some((len_as_number, TurboTy::Float)));
-            }
-        }
         if let TurboTy::Struct(ref type_name) = obj_tty {
             let mangled = format!("{}__{}", type_name, field);
             if let Some(&fid) = cx.user_fns.get(&mangled) {

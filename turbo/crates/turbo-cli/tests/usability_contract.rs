@@ -122,11 +122,9 @@ function main(): void {
 }
 
 #[test]
-fn edition2027_field_receiver_method_push_value_context_is_explicitly_unsupported() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let source_path = dir.path().join("field-receiver-method-push-value.tb");
-    std::fs::write(
-        &source_path,
+fn edition2027_field_receiver_method_push_value_returns_length() {
+    assert_inline_source_modes_output(
+        "field-receiver-method-push-value",
         r#"
 type Box = {
   items: number[];
@@ -139,29 +137,14 @@ function main(): void {
   print(box.items.length);
 }
 "#,
-    )
-    .unwrap_or_else(|e| panic!("write inline field receiver push fixture: {e}"));
-    let output = run_turbo(&[
-        "--edition",
-        "2027",
-        "check",
-        source_path.to_str().expect("utf8 source path"),
-    ]);
-    assert_failure_contains(
-        &output,
-        "field receiver push value context",
-        &["cannot call method `push` on type `[float]`"],
+        b"2.0\n2.0\n",
     );
 }
 
 #[test]
-fn edition2027_field_receiver_method_push_typed_array_value_context_is_explicitly_unsupported() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let source_path = dir
-        .path()
-        .join("field-receiver-method-push-typed-array-value.tb");
-    std::fs::write(
-        &source_path,
+fn edition2027_field_receiver_method_push_typed_number_returns_length() {
+    assert_inline_source_modes_output(
+        "field-receiver-method-push-typed-number",
         r#"
 type Box = {
   items: number[];
@@ -169,23 +152,12 @@ type Box = {
 
 function main(): void {
   const box: Box = { items: [1] };
-  const result: number[] = box.items.push(2);
-  print(result.length);
+  const result: number = box.items.push(2);
+  print(result);
   print(box.items.length);
 }
 "#,
-    )
-    .unwrap_or_else(|e| panic!("write inline field receiver typed push fixture: {e}"));
-    let output = run_turbo(&[
-        "--edition",
-        "2027",
-        "check",
-        source_path.to_str().expect("utf8 source path"),
-    ]);
-    assert_failure_contains(
-        &output,
-        "field receiver push typed array value context",
-        &["cannot call method `push` on type `[float]`"],
+        b"2.0\n2.0\n",
     );
 }
 

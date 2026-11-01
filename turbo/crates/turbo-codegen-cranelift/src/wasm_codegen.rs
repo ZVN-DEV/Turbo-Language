@@ -149,6 +149,7 @@ impl CEmitter {
     /// diagnostics so the message identifies the offending construct.
     fn expr_kind_name(expr: &Expr) -> &'static str {
         match expr {
+            Expr::ArrayPush { .. } => "mutating array push expressions",
             Expr::Spawn(_) => "spawn expressions",
             Expr::Await(_) => "await expressions",
             Expr::Cast { .. } => "cast (`as`) expressions",
@@ -1511,6 +1512,10 @@ impl CEmitter {
         let fn_name = match &callee.node {
             Expr::Ident(name) => name.clone(),
             Expr::FieldAccess { object, field } => {
+                if field == "push" {
+                    self.record_unsupported("COW-safe receiver push", Some(&callee.span));
+                    return "0 /* unsupported receiver push */".to_string();
+                }
                 // Static method call like Enum.Variant -- just use the field name
                 let obj_name = self.emit_expr(&object.node);
                 return format!("{obj_name}_{field}");
@@ -3256,6 +3261,26 @@ pub fn generate_c(module: &turbo_ast::Module) -> Result<String, CodegenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn receiver_push_is_explicitly_native_only() {
+        for source in [
+            "function main(): void { const xs = [1]; print(xs.push(2)); }",
+            "function main(): void { const xs = [[1]]; print(xs[0].push(2)); }",
+        ] {
+            let (tokens, lex_errors) = turbo_lexer::tokenize(source);
+            assert!(lex_errors.is_empty());
+            let (module, parse_errors) =
+                turbo_parser::parse_with_edition(tokens, Edition::TypeScript2027);
+            assert!(parse_errors.is_empty());
+            let (checked, sema) = turbo_sema::prepare(&module, false);
+            assert!(sema.errors.is_empty(), "{:?}", sema.errors);
+            let error =
+                generate_c(&checked).expect_err("receiver push needs native lvalue writeback");
+            assert_eq!(error.code, ErrorCode::E0403);
+            assert!(error.message.contains("push"), "{error:?}");
+        }
+    }
 
     fn compile_to_c(source: &str) -> String {
         let (tokens, lex_errors) = turbo_lexer::tokenize(source);

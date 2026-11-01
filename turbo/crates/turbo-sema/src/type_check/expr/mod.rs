@@ -235,7 +235,6 @@ impl Checker {
             );
             return Ty::Error;
         };
-        self.reject_captured_mutation(target, expr.span.clone());
         let Some(info) = self.lookup_var(target) else {
             self.error(
                 ErrorCode::E0300,
@@ -257,17 +256,31 @@ impl Checker {
             }
             return Ty::Error;
         };
-        if !info.value_mutable {
+        self.check_push_mutation_root(target, &expr.span);
+        self.check_push_value(value, elem_ty);
+        self.increment_array_len(target);
+        Ty::F64
+    }
+
+    fn check_push_mutation_root(&mut self, target: &str, span: &Span) {
+        self.reject_captured_mutation(target, span.clone());
+        if self
+            .lookup_var(target)
+            .is_some_and(|info| !info.value_mutable)
+        {
             self.error(
                 ErrorCode::E0501,
                 format!("cannot mutate readonly array `{target}`"),
-                expr.span.clone(),
+                span.clone(),
             );
         }
-        let value_ty = self.check_expr(value);
+    }
+
+    fn check_push_value(&mut self, value: &Spanned<Expr>, elem_ty: &Ty) {
+        let value_ty = self.check_expr_expecting(value, elem_ty);
         if !value_ty.is_error()
             && !elem_ty.contains_error()
-            && value_ty != **elem_ty
+            && value_ty != *elem_ty
             && !types_compatible(elem_ty, &value_ty)
             && !literal_coerces_to(&value.node, elem_ty)
         {
@@ -277,8 +290,6 @@ impl Checker {
                 value.span.clone(),
             );
         }
-        self.increment_array_len(target);
-        Ty::F64
     }
 
     /// If `name` is a top-level user function usable as a first-class value,
@@ -848,6 +859,40 @@ impl Checker {
         } else if let Expr::FieldAccess { object, field } = &callee.node {
             // Method call: object.method(args) — fallback for non-UFCS path
             let obj_ty = self.check_expr(object);
+            if self.edition == Edition::TypeScript2027 && field == "push" {
+                if let Ty::Array(elem_ty) = &obj_ty {
+                    // Only concrete identifier/field/index paths have a writeback slot.
+                    fn root(expr: &Spanned<Expr>) -> Option<&str> {
+                        match &expr.node {
+                            Expr::Ident(name) => Some(name),
+                            Expr::FieldAccess { object, .. } | Expr::Index { object, .. } => {
+                                root(object)
+                            }
+                            _ => None,
+                        }
+                    }
+                    if let Some(target) = root(object) {
+                        self.check_push_mutation_root(target, &expr.span);
+                    } else {
+                        self.error(
+                            ErrorCode::E0501,
+                            "cannot push to a non-assignable expression".to_string(),
+                            object.span.clone(),
+                        );
+                    }
+                    if args.len() != 1 {
+                        self.error(
+                            ErrorCode::E0100,
+                            format!("push() requires exactly 1 argument, got {}", args.len()),
+                            expr.span.clone(),
+                        );
+                    }
+                    for arg in args {
+                        self.check_push_value(arg, elem_ty);
+                    }
+                    return Ty::F64;
+                }
+            }
             if let Ty::Struct(ref type_name) = obj_ty {
                 if let Some(method_sig) = self
                     .methods
