@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -515,6 +516,8 @@ class EvidenceTests(unittest.TestCase):
             code, report, _ = self.invoke(Path(temp) / "run", check=True, case="json_transform")
             self.assertEqual(code, 3)
             self.assertEqual(report["qualification"]["status"], "incomplete")
+            self.assertIsNone(report["tools"]["compiler_build_receipt"])
+            self.assertIn("compiler source provenance not independently attested", report["qualification"]["blockers"])
             self.assertIn("json_transform: equivalent parse-once JSON and counter-entry API paths remain unimplemented",
                           report["qualification"]["blockers"])
 
@@ -566,6 +569,107 @@ class EvidenceTests(unittest.TestCase):
                 report = json.loads((output / "report.json").read_text())
                 self.assertEqual(report["qualification"]["status"], "not_evaluated")
                 self.assertEqual((output / "samples.jsonl").read_text(), "")
+
+
+class AttestationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.git("init", "-q")
+        self.source = self.root / "turbo/crates/turbo-cli/src/main.rs"
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text("fn main() {}\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        self.binary = self.root / "artifact/turbolang"
+        self.binary.parent.mkdir()
+        self.binary.write_bytes(b"compiler")
+        self.root_patch = patch.object(ev, "ROOT", self.root)
+        self.root_patch.start()
+        self.addCleanup(self.root_patch.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+    def build(self):
+        artifact = dict(reason="compiler-artifact", target=dict(kind=["bin"], name="turbolang",
+                        src_path=str(self.source)), executable=str(self.binary), fresh=False)
+        with patch.object(ev, "run_process", return_value=dict(status="ok", stdout=json.dumps(artifact), stderr="")), \
+             patch.object(ev, "compiler_toolchain", return_value=dict(rust="rustc test", cargo="cargo test", cc="cc test")):
+            return ev.build_compiler_attestation(self.root / "target")
+
+    def test_receipt_binds_source_artifact_command_and_toolchain(self):
+        receipt = self.build()
+        self.assertEqual(receipt["source"]["files"]["turbo/crates/turbo-cli/src/main.rs"], ev.file_digest(self.source))
+        self.assertEqual(receipt["binary_sha256"], ev.file_digest(self.binary))
+        self.assertIn("--locked", receipt["command"])
+        self.assertEqual(receipt["artifact"]["target"]["name"], "turbolang")
+        self.assertEqual(receipt["toolchain"]["rust"], "rustc test")
+        ev.verify_compiler_attestation(receipt, self.binary)
+
+    def test_postbuild_source_binary_and_revision_changes_fail_closed(self):
+        for change in ("source", "binary", "revision", "receipt"):
+            with self.subTest(change=change):
+                receipt = self.build()
+                if change == "source":
+                    self.source.write_text("changed")
+                elif change == "binary":
+                    self.binary.write_bytes(b"changed")
+                elif change == "revision":
+                    receipt["source"]["revision"] = "0" * 40
+                else:
+                    receipt["source"]["files"] = {}
+                with self.assertRaises(ev.EvaluationError):
+                    ev.verify_compiler_attestation(receipt, self.binary)
+                self.source.write_text("fn main() {}\n")
+                self.binary.write_bytes(b"compiler")
+
+    def test_dirty_and_untracked_compiler_inputs_rejected_but_evidence_allowed(self):
+        receipt = self.build()
+        output = self.root / "benchmarks/results/new-run/report.json"
+        output.parent.mkdir(parents=True)
+        output.write_text("{}")
+        ev.verify_compiler_attestation(receipt, self.binary)
+        untracked = self.source.with_name("injected.rs")
+        untracked.write_text("// untracked compiler input")
+        with self.assertRaisesRegex(ev.EvaluationError, "untracked"):
+            ev.verify_compiler_attestation(receipt, self.binary)
+        self.git("add", str(untracked.relative_to(self.root)))
+        with self.assertRaisesRegex(ev.EvaluationError, "clean"):
+            ev.build_compiler_attestation(self.root / "target")
+
+    def test_missing_or_wrong_cargo_artifact_is_not_attestation(self):
+        for output in ("", json.dumps(dict(reason="compiler-artifact", target=dict(kind=["bin"],
+                        name="other", src_path=str(self.source)), executable=str(self.binary)))):
+            with patch.object(ev, "run_process", return_value=dict(status="ok", stdout=output, stderr="")), \
+                 patch.object(ev, "compiler_toolchain", return_value=dict(rust="test", cargo="test", cc="test")), \
+                 self.assertRaises(ev.EvaluationError):
+                ev.build_compiler_attestation(self.root / "target")
+
+    def test_ignored_injected_source_and_cached_artifact_fail_closed(self):
+        receipt = self.build()
+        (self.root / ".git/info/exclude").write_text("injected.rs\n")
+        self.source.with_name("injected.rs").write_text("// ignored is still source")
+        with self.assertRaisesRegex(ev.EvaluationError, "untracked"):
+            ev.verify_compiler_attestation(receipt, self.binary)
+        self.source.with_name("injected.rs").unlink()
+        target = self.root / "target"
+        target.mkdir()
+        (target / "stale-binary").write_bytes(b"not a fresh build")
+        with self.assertRaisesRegex(ev.EvaluationError, "new/empty"):
+            ev.build_compiler_attestation(target)
+
+    def test_source_edit_during_build_rejected(self):
+        def mutate(*args, **kwargs):
+            self.source.write_text("changed during build")
+            artifact = dict(reason="compiler-artifact", target=dict(kind=["bin"], name="turbolang",
+                            src_path=str(self.source)), executable=str(self.binary), fresh=False)
+            return dict(status="ok", stdout=json.dumps(artifact), stderr="")
+        with patch.object(ev, "run_process", side_effect=mutate), \
+             patch.object(ev, "compiler_toolchain", return_value=dict(rust="test", cargo="test", cc="test")), \
+             self.assertRaisesRegex(ev.EvaluationError, "clean"):
+            ev.build_compiler_attestation(self.root / "target")
 
 
 if __name__ == "__main__":

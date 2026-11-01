@@ -8,11 +8,16 @@ No compiler optimization is part of this change. Python3.10+ standard library on
 ## Run and test
 
 ```sh
-cargo build --release --manifest-path turbo/Cargo.toml
 python3 -m unittest discover -s benchmarks -p test_evaluator.py -v
+
+# From a clean tracked checkout, observe a fresh local compiler build:
+python3 benchmarks/evaluator.py --build-attestation /tmp/turbo-build-receipt.json \
+  --attestation-target-dir /tmp/turbo-attested-build
 
 # Quick execution/format/oracle check, NOT a performance qualification:
 python3 benchmarks/evaluator.py --samples 2 --batches 1 --warmups 1 --bootstrap 100 \
+  --compiler /tmp/turbo-attested-build/release/turbolang \
+  --compiler-attestation /tmp/turbo-build-receipt.json \
   --output /tmp/turbo-evaluator-smoke
 
 # Three batches of20 measured pairs across the implemented cases:
@@ -71,11 +76,34 @@ missing work below is real, not because the numeric limits were relaxed.
 
 The approved targets remain in [the acceptance specification](../design/TURBO-ACCEPTANCE-SPEC.md).
 No allocation count or live-byte value is inferred from RSS: those fields are
-explicitly null / `not_instrumented`. Power/load configuration and compiler source
-provenance are not automatically attested; a supplied compiler binary is hashed,
-but its version string does not prove it was built from the reported checkout.
+explicitly null / `not_instrumented`. Power/load configuration is not automatically
+attested. A supplied compiler binary without a receipt is still diagnostic-only:
+its hash and version string do not establish source provenance, and the report
+retains the provenance qualification blocker.
 Only safe benchmark-specific environment overrides are introduced; inherited
 environment values/secrets are never dumped into reports.
+
+### Local source/build receipts
+
+`--build-attestation` observes a locked standard release Cargo build in a new or
+empty target directory. Reusing a cached compiler cannot establish provenance.
+The JSON receipt binds the clean Git revision, SHA256 of every tracked file
+(including symlink targets and spellings), build command, tool versions, safe
+environment overrides, Cargo's exact source-matched artifact message, build
+output and executable SHA256. Staged/unstaged tracked edits and untracked or
+ignored files in compiler/configuration/data roots fail closed. Untracked
+benchmark evidence directories are not compiler inputs and do not invalidate
+the snapshot merely because the evaluator creates them.
+
+With `--compiler-attestation`, the evaluator checks the exact binary, revision
+and source snapshot before each workload compilation and again after collection.
+Any mismatch rejects the run; rebuild after source changes. Receipts are local
+observations, not signed or tamper-resistant attestations, hermetic builds, or
+proof of an idle host. External dependencies, system SDKs and Cargo configuration
+are not fully captured. Profile compilers are separate and remain unverified
+unless independently supplied with comparable evidence. Never use a local receipt
+to claim cross-host or whole-suite certification. Freeze source and stop other
+host jobs before collecting performance evidence.
 
 ## Frozen scope, actual readiness
 
