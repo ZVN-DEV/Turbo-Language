@@ -75,6 +75,8 @@ def run_cmd(
     cwd: Path,
     required: bool = True,
     expect_stdout: str | None = None,
+    expect_exit: int = 0,
+    expect_stderr: str | None = None,
     timeout: int = TIMEOUT_SECONDS,
 ) -> Step:
     cmd = [str(part) for part in command]
@@ -88,7 +90,14 @@ def run_cmd(
             timeout=timeout,
             check=False,
         )
-    except Exception as exc:  # pragma: no cover - defensive OS failure path
+    except subprocess.TimeoutExpired as exc:
+        def decoded(output: str | bytes | None) -> str:
+            return output.decode("utf-8", "replace") if isinstance(output, bytes) else output or ""
+        return Step(name, required, False, command=cmd,
+                    elapsed_seconds=round(time.monotonic() - started, 6),
+                    stdout=decoded(exc.stdout), stderr=decoded(exc.stderr),
+                    note=f"timed out after {timeout}s; child killed and reaped")
+    except OSError as exc:  # pragma: no cover - defensive OS failure path
         return Step(
             name,
             required,
@@ -98,8 +107,12 @@ def run_cmd(
             note=f"spawn failed: {exc}",
         )
 
-    ok = proc.returncode == 0
-    note = ""
+    ok = proc.returncode == expect_exit
+    note = "" if ok else f"exit mismatch: expected {expect_exit}, got {proc.returncode}"
+    if ok and expect_stderr is not None:
+        ok = expect_stderr in proc.stderr
+        if not ok:
+            note = f"stderr missing required diagnostic: {expect_stderr!r}"
     if ok and expect_stdout is not None:
         got = normalize_newlines(proc.stdout)
         want = normalize_newlines(expect_stdout)
@@ -219,15 +232,26 @@ def lsp_initialize_shutdown(
 ) -> Step:
     rendered_command = [str(part) for part in command]
     started = time.monotonic()
-    proc = subprocess.Popen(
-        rendered_command,
-        cwd=root,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-    )
+    try:
+        proc = subprocess.Popen(
+            rendered_command, cwd=root, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+    except OSError as exc:
+        return Step(name, True, False, command=rendered_command, note=f"spawn failed: {exc}")
     assert proc.stdin is not None
     assert proc.stdout is not None
+    # Drain stderr concurrently so a noisy server cannot deadlock its handshake.
+    stderr_chunks: list[bytes] = []
+    def drain_stderr() -> None:
+        assert proc.stderr is not None
+        while chunk := proc.stderr.read(65536):
+            stderr_chunks.append(chunk)
+    stderr_reader = threading.Thread(target=drain_stderr, name="lsp-stderr-reader", daemon=True)
+    stderr_reader.start()
+    deadline = started + timeout
+    def remaining() -> float:
+        return max(0.001, deadline - time.monotonic())
     timeout_note = ""
     try:
         initialize = {
@@ -247,7 +271,7 @@ def lsp_initialize_shutdown(
             reaped = kill_and_reap(proc)
             timeout_note = "process killed and reaped after LSP timeout" if reaped else "process kill timed out"
 
-        response = read_lsp_message(proc.stdout, timeout=timeout, on_timeout=kill_after_timeout)
+        response = read_lsp_message(proc.stdout, timeout=remaining(), on_timeout=kill_after_timeout)
         ok = response.get("id") == 1 and "result" in response
         note = "" if ok else f"bad initialize response: {response!r}"
 
@@ -257,7 +281,7 @@ def lsp_initialize_shutdown(
         for payload in (initialized, shutdown):
             proc.stdin.write(json_rpc_frame(payload))
             proc.stdin.flush()
-        shutdown_response = read_lsp_message(proc.stdout, timeout=timeout, on_timeout=kill_after_timeout)
+        shutdown_response = read_lsp_message(proc.stdout, timeout=remaining(), on_timeout=kill_after_timeout)
         if ok:
             ok = shutdown_response.get("id") == 2 and "result" in shutdown_response
             if not ok:
@@ -266,12 +290,13 @@ def lsp_initialize_shutdown(
         proc.stdin.flush()
         proc.stdin.close()
         try:
-            proc.wait(timeout=5)
+            proc.wait(timeout=remaining())
         except subprocess.TimeoutExpired:
             kill_and_reap(proc)
             ok = False
             note = "LSP did not exit after shutdown/exit"
-        stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+        stderr_reader.join(timeout=1)
+        stderr = b"".join(stderr_chunks).decode("utf-8", "replace")
         close_process_pipes(proc)
         return Step(
             name,
@@ -285,7 +310,8 @@ def lsp_initialize_shutdown(
         )
     except Exception as exc:
         kill_and_reap(proc)
-        stderr = proc.stderr.read().decode("utf-8", "replace") if proc.stderr else ""
+        stderr_reader.join(timeout=1)
+        stderr = b"".join(stderr_chunks).decode("utf-8", "replace")
         close_process_pipes(proc)
         return Step(
             name,
@@ -300,7 +326,7 @@ def lsp_initialize_shutdown(
 
 
 def stage_install(turbolang: Path, lsp: Path, workspace: Path) -> tuple[Path, Path]:
-    install = workspace / "staged install with spaces"
+    install = workspace / "staged café install with spaces"
     install.mkdir()
     exe_suffix = ".exe" if os.name == "nt" else ""
     staged_cli = install / f"turbolang{exe_suffix}"
@@ -316,7 +342,7 @@ def write(path: Path, content: str) -> None:
 
 
 def qualify_edition2027_project(cli: Path, workspace: Path) -> list[Step]:
-    project = workspace / "clean project with spaces"
+    project = workspace / "clean café project with spaces"
     steps: list[Step] = []
     steps.append(run_cmd("init 2027 project path", [cli, "init", str(project)], cwd=workspace))
     if not steps[-1].ok:
@@ -366,6 +392,8 @@ def qualify_edition2027_project(cli: Path, workspace: Path) -> list[Step]:
           write_file("native-output.txt", json_stringify("result", "ok"));
           print(json_get(read_file("native-output.txt"), "result"));
           print(bonus(5));
+          print(1.5);
+          print(true);
         }
         ''',
     )
@@ -379,23 +407,23 @@ def qualify_edition2027_project(cli: Path, workspace: Path) -> list[Step]:
         """,
     )
 
-    expected = "Turbo\nok\n12.0\n"
+    expected = "Turbo\nok\n12.0\n1.5\ntrue\n"
     steps.extend(
         [
-            run_cmd("check 2027 staged project", [cli, "check"], cwd=project),
+            run_cmd("check 2027 staged project", [cli, "--edition", "2027", "check"], cwd=project),
             run_cmd(
                 "run 2027 staged project",
-                [cli, "run"],
+                [cli, "--edition", "2027", "run"],
                 cwd=project,
                 expect_stdout=expected,
             ),
-            run_cmd("test 2027 staged project", [cli, "test"], cwd=project),
-            run_cmd("fmt --check 2027 staged project", [cli, "fmt", "--check"], cwd=project),
+            run_cmd("test 2027 staged project", [cli, "--edition", "2027", "test"], cwd=project),
+            run_cmd("fmt --check 2027 staged project", [cli, "--edition", "2027", "fmt", "--check"], cwd=project),
         ]
     )
 
     binary = project / ("native-smoke.exe" if os.name == "nt" else "native-smoke")
-    steps.append(run_cmd("build 2027 staged project", [cli, "build", "-o", binary], cwd=project))
+    steps.append(run_cmd("build 2027 staged project", [cli, "--edition", "2027", "build", "-o", binary], cwd=project))
     if steps[-1].ok:
         steps.append(
             run_cmd(
@@ -409,18 +437,22 @@ def qualify_edition2027_project(cli: Path, workspace: Path) -> list[Step]:
 
 
 def qualify_legacy_control(cli: Path, workspace: Path) -> list[Step]:
-    project = workspace / "legacy control with spaces"
+    project = workspace / "legacy café control with spaces"
     project.mkdir()
+    write(project / "math.tb", "fn legacy_bonus(value: i64) -> i64 {\n    value + 4\n}\n")
     write(
         project / "main.tb",
         """
+        import { legacy_bonus } from "./math.tb"
+
         fn main() {
             let x = 3
-            print(x + 4)
+            print(legacy_bonus(x))
         }
         """,
     )
     binary = project / ("legacy-control.exe" if os.name == "nt" else "legacy-control")
+    write(project / "tests" / "legacy_test.tb", "@test\nfn legacy_addition() {\n    assert(2 + 2 == 4)\n}\n")
     steps = [
         run_cmd("check legacy control", [cli, "--edition", "2026", "check", "main.tb"], cwd=project),
         run_cmd(
@@ -429,6 +461,8 @@ def qualify_legacy_control(cli: Path, workspace: Path) -> list[Step]:
             cwd=project,
             expect_stdout="7\n",
         ),
+        run_cmd("test legacy control", [cli, "--edition", "2026", "test"], cwd=project),
+        run_cmd("fmt --check legacy control", [cli, "--edition", "2026", "fmt", "--check", "main.tb"], cwd=project),
         run_cmd(
             "build legacy control",
             [cli, "--edition", "2026", "build", "main.tb", "-o", binary],
@@ -437,6 +471,159 @@ def qualify_legacy_control(cli: Path, workspace: Path) -> list[Step]:
     ]
     if steps[-1].ok:
         steps.append(run_cmd("execute legacy AOT binary", [binary], cwd=project, expect_stdout="7\n"))
+    return steps
+
+
+def qualify_formatter_refusal(cli: Path, workspace: Path) -> list[Step]:
+    source = workspace / "formatter café refusal.tb"
+    write(source, 'function main(): void {\n  /* keep */\n  print("hello");\n}\n')
+    original = source.read_bytes()
+    steps = []
+    for mode in ([], ["--check"]):
+        label = "fmt --check" if mode else "fmt"
+        step = run_cmd(
+            f"{label} 2027 refusal", [cli, "--edition", "2027", "fmt", *mode, source],
+            cwd=workspace, expect_exit=1, expect_stderr="file left unchanged",
+        )
+        steps.append(step)
+        steps.append(Step(f"{label} refusal left bytes unchanged", True,
+                          source.is_file() and source.read_bytes() == original))
+    return steps
+
+
+def qualify_errors(cli: Path, workspace: Path) -> list[Step]:
+    steps = []
+    for edition, content in [("2027", "function main(): void { print(missing_qualification_value); }"),
+                             ("2026", "fn main() { print(missing_qualification_value) }")]:
+        source = workspace / f"deliberate error {edition}.tb"
+        write(source, content)
+        for verb in ("check", "run", "build"):
+            output = workspace / f"must-not-exist-{edition}"
+            command = [cli, "--edition", edition, verb, source]
+            if verb == "build":
+                command.extend(["-o", output])
+            steps.append(run_cmd(f"{verb} {edition} deliberate semantic error", command,
+                                 cwd=workspace, expect_exit=1, expect_stderr="missing_qualification_value"))
+            if verb == "build":
+                steps.append(Step(f"{edition} failed build emitted no binary", True, not output.exists()))
+    return steps
+
+
+def qualify_sqlite(cli: Path, workspace: Path) -> list[Step]:
+    """Verify typed SQLite values survive close and a fresh OS process, JIT/AOT."""
+    project = workspace / "sqlite café persistence with spaces"
+    project.mkdir()
+    write(project / "write.tb", '''
+        fn qualification_store() -> i64 ! str {
+            let db = sqlite_open("persist café.db")?
+            sqlite_exec(db, "CREATE TABLE t (n INTEGER, label TEXT, ratio REAL)")?
+            let stmt = sqlite_prepare(db, "INSERT INTO t VALUES (?, ?, ?)")?
+            sqlite_bind_int(stmt, 1, 7)
+            sqlite_bind_str(stmt, 2, "seven café")
+            sqlite_bind_float(stmt, 3, 3.5)
+            sqlite_step(stmt)
+            sqlite_finalize(stmt)
+            sqlite_close(db)
+            ok(0)
+        }
+        fn main() {
+            match qualification_store() {
+                ok(v) => print("stored")
+                err(e) => print("error: {e}")
+            }
+        }
+    ''')
+    write(project / "read.tb", '''
+        fn qualification_load() -> i64 ! str {
+            let db = sqlite_open("persist café.db")?
+            let stmt = sqlite_prepare(db, "SELECT n, label, ratio FROM t")?
+            while sqlite_step(stmt) == 1 {
+                print(sqlite_column_int(stmt, 0))
+                print(sqlite_column_str(stmt, 1))
+                print(sqlite_column_float(stmt, 2))
+            }
+            sqlite_finalize(stmt)
+            sqlite_close(db)
+            ok(0)
+        }
+        fn main() {
+            match qualification_load() {
+                ok(v) => assert(v == 0)
+                err(e) => print("error: {e}")
+            }
+        }
+    ''')
+    steps = [run_cmd("SQLite JIT write persistent database", [cli, "--edition", "2026", "run", "write.tb"],
+                     cwd=project, expect_stdout="stored\n"),
+             run_cmd("SQLite JIT read reopened typed values", [cli, "--edition", "2026", "run", "read.tb"],
+                     cwd=project, expect_stdout="7\nseven café\n3.5\n")]
+    # Separate AOT write/read pair uses the exact same source, but a clean DB.
+    for stem in ("write", "read"):
+        binary = project / (stem + (".exe" if os.name == "nt" else ""))
+        build = run_cmd(f"SQLite AOT build {stem}", [cli, "--edition", "2026", "build", f"{stem}.tb", "-o", binary], cwd=project)
+        steps.append(build)
+        if build.ok:
+            if stem == "write":
+                (project / "persist café.db").unlink(missing_ok=True)
+            steps.append(run_cmd(f"SQLite AOT execute {stem}", [binary], cwd=project,
+                                 expect_stdout="stored\n" if stem == "write" else "7\nseven café\n3.5\n"))
+    return steps
+
+
+def qualify_windows_noncore(cli: Path, workspace: Path) -> list[Step]:
+    if platform.system() != "Windows":
+        return [Step("Windows AOT non-core fail-loud contracts", False, False, incomplete=True,
+                     note="not run: requires an actual Windows host, not cross-compilation")]
+    steps = []
+    for feature, expression in [("http_get", 'http_get("http://127.0.0.1:9")'),
+                                ("channels", "channel()")]:
+        source = workspace / f"windows-{feature}.tb"
+        binary = workspace / f"windows-{feature}.exe"
+        write(source, f"fn main() {{ let value = {expression} }}")
+        build = run_cmd(f"Windows AOT {feature} build", [cli, "--edition", "2026", "build", source, "-o", binary], cwd=workspace)
+        steps.append(build)
+        if build.ok:
+            steps.append(run_cmd(f"Windows AOT {feature} fails loudly", [binary], cwd=workspace,
+                                 expect_exit=1, expect_stdout="", expect_stderr=f"runtime error: {feature} is not yet supported in Windows AOT"))
+    return steps
+
+
+def qualify_native_semantics(cli: Path, workspace: Path) -> list[Step]:
+    """Frozen native feature oracles, mandatory in both execution modes."""
+    fixtures = [
+        ("field push", "field-push", '''
+            type Box = { values: number[] };
+            function main(): void {
+              let box: Box = { values: [1, 2] };
+              const alias = box;
+              print(box.values.push(3));
+              print(box.values.length);
+              print(alias.values.length);
+            }
+        ''', "3.0\n3.0\n2.0\n"),
+        ("Unicode", "unicode", '''
+            function main(): void {
+              print(upper("Straße"));
+              print(lower("É"));
+              print(trim(" x "));
+              print(len(split("é", "")));
+              print(lower("ΟΣ"));
+              print(upper("ﬃ"));
+              print(lower("İ"));
+            }
+        ''', "STRASSE\né\nx\n3\nος\nFFI\ni̇\n"),
+    ]
+    steps = []
+    for label, stem, source, expected in fixtures:
+        path = workspace / f"native {stem} café.tb"
+        binary = workspace / (f"native-{stem}" + (".exe" if os.name == "nt" else ""))
+        write(path, source)
+        steps.append(run_cmd(f"native {label} JIT oracle", [cli, "--edition", "2027", "run", path],
+                             cwd=workspace, expect_stdout=expected))
+        build = run_cmd(f"native {label} AOT build", [cli, "--edition", "2027", "build", path, "-o", binary], cwd=workspace)
+        steps.append(build)
+        if build.ok:
+            steps.append(run_cmd(f"native {label} AOT oracle", [binary], cwd=workspace, expect_stdout=expected))
     return steps
 
 
@@ -491,7 +678,6 @@ def wasm_diagnostic(
     expected = "1.5\n-2.5\n-2.5\n"
     if not build.ok:
         if not require_execution:
-            build.ok = True
             build.incomplete = True
             build.note = (
                 "optional WASM build diagnostic failed/unavailable on this host; "
@@ -513,8 +699,8 @@ def wasm_diagnostic(
             Step(
                 "wasi execute edition2027 numeric index/field/unary smoke",
                 require_execution,
-                not require_execution,
-                incomplete=not require_execution,
+                False,
+                incomplete=True,
                 note=note,
             )
         )
@@ -562,6 +748,9 @@ def run_qualification(args: argparse.Namespace) -> dict[str, object]:
             "turbolang_version": command_text([str(cli), "--version"], workspace),
             "turbo_lsp_version": command_text([str(lsp), "--version"], workspace),
             "cc_version": command_text([os.environ.get("CC", "cc"), "--version"], workspace),
+            "rustc_version": command_text(["rustc", "--version", "--verbose"], workspace),
+            "harness_sha256": sha256_file(Path(__file__).resolve()),
+            "compiler_source_attestation": "not inferred from binary version; pair these hashes with build-owner evidence",
             "wasmtime": str(wasmtime) if wasmtime else None,
             "wasmtime_version": command_text([str(wasmtime), "--version"], workspace) if wasmtime else None,
             "wasi_execution_required": args.require_wasi_execution,
@@ -570,6 +759,11 @@ def run_qualification(args: argparse.Namespace) -> dict[str, object]:
         steps.append(run_cmd("turbo-lsp --version", [lsp, "--version"], cwd=workspace))
         steps.extend(qualify_edition2027_project(cli, workspace))
         steps.extend(qualify_legacy_control(cli, workspace))
+        steps.extend(qualify_formatter_refusal(cli, workspace))
+        steps.extend(qualify_errors(cli, workspace))
+        steps.extend(qualify_sqlite(cli, workspace))
+        steps.extend(qualify_native_semantics(cli, workspace))
+        steps.extend(qualify_windows_noncore(cli, workspace))
         steps.append(lsp_initialize_shutdown([lsp], workspace, "turbo-lsp initialize/shutdown"))
         steps.append(lsp_initialize_shutdown([cli, "lsp"], workspace, "turbolang lsp sibling initialize/shutdown"))
         if args.include_wasm_diagnostic or args.require_wasi_execution:
@@ -586,6 +780,19 @@ def run_qualification(args: argparse.Namespace) -> dict[str, object]:
             "ok": not failed_required,
             "host": host,
             "failed_required": failed_required,
+            "incomplete": [step.name for step in steps if step.incomplete],
+            "qualification_scope": "this actual host and these exact executable hashes only; not release-candidate promotion",
+            "capability_boundaries": {
+                "wasi": "numeric index/field/unary fixture only; does not close BL-27B COW or certify general WASM parity",
+                "browser": "not run: this runner has no browser execution oracle",
+                "other_native_hosts": "not run: each host requires its own native execution evidence",
+                "release_promotion": "not evaluated: requires two consecutive passing release candidates and human review",
+            },
+            "fixtures": {
+                str(path.relative_to(workspace)): {"sha256": sha256_file(path), "source": path.read_text(encoding="utf-8")}
+                for path in sorted(workspace.rglob("*"))
+                if path.is_file() and path.suffix in (".tb", ".toml")
+            },
             "steps": [step.to_json() for step in steps],
         }
     finally:

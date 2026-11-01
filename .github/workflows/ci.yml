@@ -128,7 +128,7 @@ jobs:
         run: cargo build --release --workspace --manifest-path turbo/Cargo.toml
 
       - name: Runner unit tests
-        run: python3 -m unittest scripts/test_native_qualification.py -v
+        run: python3 -W error::ResourceWarning -m unittest scripts/test_native_qualification.py -v
 
       - name: Staged CLI/LSP 2027 native smoke
         run: |
@@ -266,6 +266,10 @@ jobs:
             fi
           done
           exit "$fail"
+
+      - name: Native qualification runner unit tests
+        shell: bash
+        run: python -W error::ResourceWarning -m unittest scripts/test_native_qualification.py -v
 
       - name: Staged CLI/LSP 2027 native smoke (advisory)
         shell: bash
