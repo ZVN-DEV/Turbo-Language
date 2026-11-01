@@ -36,6 +36,14 @@ impl Checker {
         };
         let ty = self.check_expr(inner);
         // In Sprint 9, await on a Future<T> yields T.
+        if crate::contains_buffer(&ty) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer cannot cross an await ABI boundary".into(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        }
         // Await on a non-future type just passes through (sync await).
         match ty {
             Ty::Future(inner_ty) => *inner_ty,
@@ -48,6 +56,15 @@ impl Checker {
             unreachable!()
         };
         if let Expr::Call { args, .. } = &inner.node {
+            for arg in args {
+                if crate::contains_buffer(&self.check_expr(arg)) {
+                    self.error(
+                        ErrorCode::E0100,
+                        "Buffer cannot cross a spawn ABI boundary".into(),
+                        arg.span.clone(),
+                    );
+                }
+            }
             if args.len() > 64 {
                 self.error(
                     ErrorCode::E0403,
@@ -211,6 +228,13 @@ impl Checker {
         };
         let obj_ty = self.check_expr(object);
         let idx_ty = self.check_expr(index);
+        if obj_ty == Ty::Buffer && crate::buffer_safety::contains_nonlocal_exit(index) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer index cannot return, propagate errors, break, or continue".into(),
+                index.span.clone(),
+            );
+        }
         if !idx_ty.is_error() && !idx_ty.is_integer() && !idx_ty.is_float() {
             self.error(
                 ErrorCode::E0123,
@@ -246,6 +270,7 @@ impl Checker {
         }
         match &obj_ty {
             Ty::Array(inner) => *inner.clone(),
+            Ty::Buffer => Ty::U8,
             Ty::Error => Ty::Error,
             _ => {
                 self.error(
@@ -295,6 +320,13 @@ impl Checker {
                 Some(expected_ty) => self.check_expr_expecting(value, expected_ty),
                 None => self.check_expr(value),
             };
+            if crate::contains_buffer(&val_ty) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer storage in struct fields is not supported".into(),
+                    value.span.clone(),
+                );
+            }
             if let Some(expected_ty) = expected_fields.get(field_name.as_str()) {
                 if let Ty::TypeParam(ref tp_name) = expected_ty {
                     // Generic field: infer or check consistency
@@ -384,6 +416,7 @@ impl Checker {
         let obj_ty = self.check_expr(object);
         match &obj_ty {
             Ty::Array(_) if field == "length" => Ty::F64,
+            Ty::Buffer if field == "length" || field == "capacity" => Ty::F64,
             Ty::Struct(struct_name) => {
                 if let Some(struct_info) = self.structs.get(struct_name).cloned() {
                     if let Some((_, field_ty)) = struct_info.fields.iter().find(|(n, _)| n == field)

@@ -61,6 +61,11 @@ extern void *rt_array_alloc(long long len);
 extern long long rt_array_len(const void *arr);
 extern long long rt_array_get(const void *arr, long long index);
 extern void *rt_array_push(void *arr, long long value);
+extern void *rt_buffer_alloc(double length);
+extern long long rt_buffer_get(const void *buffer, double index);
+extern void *rt_buffer_set(void *buffer, double index, long long value);
+extern void *rt_buffer_reserve(void *buffer, double capacity);
+extern void *rt_buffer_push(void *buffer, long long value);
 extern void rt_release(void *data_ptr);
 extern void rt_retain(void *data_ptr);
 extern void *rt_struct_alloc(long long num_fields);
@@ -162,6 +167,25 @@ static long long reserve_loopback_port(void) {
 }
 
 /* ── 1: rt_str_repeat overflow ─────────────────────────────────────── */
+static void test_compact_buffer_arc_capacity(void) {
+    void *original = rt_buffer_alloc(3);
+    check("compact Buffer starts zeroed", rt_buffer_get(original, 0) == 0 && rt_buffer_get(original, 2) == 0);
+    check("compact Buffer payload is byte-strided", ((unsigned char *)original)[8] == 0 && ((unsigned char *)original)[10] == 0);
+    original = rt_buffer_set(original, 1, 255);
+    check("compact Buffer writes one byte", ((unsigned char *)original)[9] == 255);
+    void *reserved = rt_buffer_reserve(original, 64);
+    rt_release(original);
+    check("Buffer reserve does not change length", *(long long *)reserved == 3);
+    void *appended = rt_buffer_push(reserved, 7);
+    check("Buffer uses reserved capacity", appended == reserved && *(long long *)appended == 4);
+    rt_retain(appended);
+    void *private = rt_buffer_set(appended, 1, 42);
+    check("Buffer COW preserves aliases and capacity", private != appended && rt_buffer_get(appended, 1) == 255 && rt_buffer_get(private, 1) == 42 && ((long long *)private)[-2] == 64);
+    rt_release(appended);
+    rt_release(appended);
+    rt_release(private);
+}
+
 static void test_str_repeat_overflow(void) {
     /* 10-byte string * very large count would wrap size_t. The hardened
      * implementation must reject the overflow and return an empty string. */
@@ -1426,6 +1450,7 @@ int main(void) {
     test_str_repeat_normal();
     test_str_repeat_zero();
     test_str_repeat_negative();
+    test_compact_buffer_arc_capacity();
     test_http_get_rejects_file_scheme();
     test_http_get_rejects_flag_injection();
     test_http_get_rejects_gopher();

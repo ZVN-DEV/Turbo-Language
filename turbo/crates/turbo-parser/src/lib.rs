@@ -1164,6 +1164,32 @@ impl Parser {
             self.expect(&Token::Greater)?;
         }
 
+        // This native foundation has one concrete compact element kind. Keep
+        // the element structurally, never erase generic arguments.
+        if name == "Buffer" {
+            if !self.is_typescript() {
+                return Err(ParseError {
+                    code: ErrorCode::E0001,
+                    message: "Buffer requires edition 2027".into(),
+                    span: start..end,
+                });
+            }
+            if type_args.len() != 1 {
+                return Err(ParseError {
+                    code: ErrorCode::E0001,
+                    message: "Buffer takes exactly 1 type argument".into(),
+                    span: start..end,
+                });
+            }
+            if !matches!(&type_args[0].node, TypeExpr::Named(element) if element == "u8") {
+                return Err(ParseError { code: ErrorCode::E0001, message: "only Buffer<u8> is supported; generic or other Buffer elements are not supported".into(), span: start..end });
+            }
+            return self.finish_type_suffix(
+                Spanned::new(TypeExpr::Buffer(Box::new(type_args.remove(0))), start..end),
+                start,
+            );
+        }
+
         // `HashMap<K, V>` is a first-class typed collection; capture its type
         // arguments (other generics still lower to `Named`, discarding args).
         // A `HashMap` with any arity other than 2 is a hard parse error rather

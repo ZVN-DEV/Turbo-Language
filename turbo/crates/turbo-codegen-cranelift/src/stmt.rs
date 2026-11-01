@@ -4,6 +4,7 @@
 //! `Defer`, and `LetDestructure` statement variants.
 
 use super::*;
+use crate::expr::release_buffer_scopes_from;
 
 // ── Statement compilation ───────────────────────────────────────────
 
@@ -107,6 +108,11 @@ pub(crate) fn compile_stmt<M: Module>(
                     cx.generic_var_origins.remove(name);
                 }
             }
+            if turbo_ty == TurboTy::Buffer {
+                if let Some(scope) = cx.buffer_scopes.last_mut() {
+                    scope.push(var);
+                }
+            }
             cx.vars.insert(name.clone(), (var, cl_ty, turbo_ty));
             if let Some(field_overrides) = field_overrides {
                 cx.generic_struct_field_overrides
@@ -128,17 +134,23 @@ pub(crate) fn compile_stmt<M: Module>(
             if let Some(val_expr) = value {
                 let result = compile_expr(cx, val_expr)?;
                 if let Some((v, tty)) = result {
-                    if return_expr_needs_retain(cx, val_expr, &tty) {
+                    if (tty == TurboTy::Buffer
+                        && !expr_produces_owned_rc_temp_or_fn_value(cx, val_expr))
+                        || return_expr_needs_retain(cx, val_expr, &tty)
+                    {
                         retain_if_needed(cx, v, &tty);
                     }
                     retain_generic_return_if_needed(cx, v);
+                    release_buffer_scopes_from(cx, 0);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[v]);
                 } else {
+                    release_buffer_scopes_from(cx, 0);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[]);
                 }
             } else {
+                release_buffer_scopes_from(cx, 0);
                 release_mutable_param_vars(cx);
                 cx.builder.ins().return_(&[]);
             }

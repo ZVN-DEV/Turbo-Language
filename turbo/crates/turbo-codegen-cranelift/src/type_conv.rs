@@ -102,7 +102,7 @@ pub(crate) fn turbo_ty_to_cl_type(tty: &TurboTy, ptr_type: types::Type) -> types
         TurboTy::Str => ptr_type,
         TurboTy::Unit => types::I64,   // should not happen, but fallback
         TurboTy::Fn(_, _) => ptr_type, // function pointers are pointers
-        TurboTy::Array(_) => ptr_type,
+        TurboTy::Array(_) | TurboTy::Buffer => ptr_type,
         TurboTy::Struct(_) => ptr_type,
         TurboTy::Enum(_) => types::I64, // both unit (tag) and data (ptr) enums fit in I64
         TurboTy::Result(_, _) => ptr_type,

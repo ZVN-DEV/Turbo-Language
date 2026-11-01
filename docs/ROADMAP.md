@@ -104,6 +104,11 @@ by committed evidence or active work:
    string/token processing, hashmap churn, buffer scan, packed particles, and
    tree traversal all need reproducible fixtures, fair comparators, enough sample
    duration, host/provenance evidence, and explicit pass/fail status.
+8. **Progressive memory APIs.** The experimental 2027 native slice starts with
+   compact ARC/COW `Buffer<u8>` storage, reserve and checked byte access.
+   Ordinary arrays keep their existing representation. Broader numeric buffers,
+   lexical views, exclusive transfer, regions and allocation-effect checking
+   remain separate gates; see [memory control](MEMORY-CONTROL.md).
 
 ## Planned
 

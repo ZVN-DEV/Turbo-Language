@@ -746,6 +746,7 @@ pub(crate) fn convert_to_str<M: Module>(
         }
         TurboTy::Future(_) => cx.create_string("[future]"),
         TurboTy::HashMap(_, _) => cx.create_string("[hashmap]"),
+        TurboTy::Buffer => cx.create_string("[Buffer<u8>]"),
     }
 }
 

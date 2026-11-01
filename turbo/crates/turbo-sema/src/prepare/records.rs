@@ -171,7 +171,10 @@ impl PrepareCtx {
                     *name = canonical.clone();
                 }
             }
-            TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
+            TypeExpr::Array(inner)
+            | TypeExpr::Buffer(inner)
+            | TypeExpr::Optional(inner)
+            | TypeExpr::Future(inner) => {
                 self.rewrite_type_expr(&mut inner.node);
             }
             TypeExpr::FnType { params, ret } => {
@@ -399,6 +402,7 @@ fn type_expr_shape_key(ty: &TypeExpr, aliases: &HashMap<String, String>) -> Stri
         },
         TypeExpr::Unit => "void".to_string(),
         TypeExpr::Array(inner) => format!("[{}]", type_expr_shape_key(&inner.node, aliases)),
+        TypeExpr::Buffer(inner) => format!("Buffer<{}>", type_expr_shape_key(&inner.node, aliases)),
         TypeExpr::FnType { params, ret } => {
             let params = params
                 .iter()

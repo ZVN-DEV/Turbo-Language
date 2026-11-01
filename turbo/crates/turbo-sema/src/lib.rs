@@ -110,6 +110,8 @@ pub enum Ty {
     Unit,
     /// Array of a given element type
     Array(Box<Ty>),
+    /// Native ARC/COW-managed compact bytes; not an ordinary slot array.
+    Buffer,
     /// Struct type (by name)
     Struct(String),
     /// Enum type (by name)
@@ -134,6 +136,28 @@ pub enum Ty {
     Error,
 }
 
+mod buffer_safety;
+
+pub(crate) fn contains_buffer(ty: &Ty) -> bool {
+    match ty {
+        Ty::Buffer => true,
+        Ty::Array(t) | Ty::Optional(t) | Ty::Future(t) => contains_buffer(t),
+        Ty::Result(a, b) | Ty::HashMap(a, b) => contains_buffer(a) || contains_buffer(b),
+        Ty::Fn(args, ret) => args.iter().any(contains_buffer) || contains_buffer(ret),
+        _ => false,
+    }
+}
+
+pub(crate) fn contains_type_param(ty: &Ty) -> bool {
+    match ty {
+        Ty::TypeParam(_) => true,
+        Ty::Array(t) | Ty::Optional(t) | Ty::Future(t) => contains_type_param(t),
+        Ty::Result(a, b) | Ty::HashMap(a, b) => contains_type_param(a) || contains_type_param(b),
+        Ty::Fn(args, ret) => args.iter().any(contains_type_param) || contains_type_param(ret),
+        _ => false,
+    }
+}
+
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -151,6 +175,7 @@ impl std::fmt::Display for Ty {
             Ty::Str => write!(f, "str"),
             Ty::Unit => write!(f, "()"),
             Ty::Array(inner) => write!(f, "[{}]", inner),
+            Ty::Buffer => write!(f, "Buffer<u8>"),
             Ty::Struct(name) => write!(f, "{}", name),
             Ty::Enum(name) => write!(f, "{}", name),
             Ty::Fn(params, ret) => {
@@ -521,6 +546,10 @@ pub(crate) fn resolve_type_expr_with_params(
             }
         }
         TypeExpr::Unit => Some(Ty::Unit),
+        TypeExpr::Buffer(inner) if matches!(&inner.node, TypeExpr::Named(name) if name == "u8") => {
+            Some(Ty::Buffer)
+        }
+        TypeExpr::Buffer(_) => None,
         TypeExpr::Array(inner) => {
             resolve_type_expr_with_params(&inner.node, structs, enums, type_params)
                 .map(|t| Ty::Array(Box::new(t)))

@@ -860,6 +860,94 @@ static inline int rt_array_len_fits(long long new_len) {
     return rt_array_len_fits_hdr(new_len, RT_RC_HEADER_BYTES);
 }
 
+/* Compact byte buffers use the common ARC header, but never the array ABI. */
+static size_t rt_buffer_size(double value) {
+    if (!isfinite(value) || value < 0 || floor(value) != value || value >= (double)(PTRDIFF_MAX - 24)) {
+        rt_runtime_error("E0604", "invalid Buffer length or capacity", "use a finite nonnegative integer that fits the native allocation size");
+        exit(1);
+    }
+    return (size_t)value;
+}
+
+static void *rt_buffer_alloc_capacity(size_t len, size_t capacity) {
+    if (capacity > (size_t)PTRDIFF_MAX - 24) {
+        rt_runtime_error("E0604", "Buffer allocation overflow", "reduce the requested capacity");
+        exit(1);
+    }
+    void *buffer = rt_rc_alloc(8 + capacity, (long long)capacity);
+    *(long long *)buffer = (long long)len;
+    return buffer;
+}
+
+void *rt_buffer_alloc(double length) {
+    size_t len = rt_buffer_size(length);
+    return rt_buffer_alloc_capacity(len, len);
+}
+
+static size_t rt_buffer_index(double index, long long len) {
+    if (!isfinite(index) || floor(index) != index) {
+        rt_runtime_error("E0602", "Buffer index must be a finite integer", "use an integer index within the Buffer length");
+        exit(1);
+    }
+    if (index < 0 || index >= (double)len) {
+        long long bounded = index < (double)LLONG_MIN ? LLONG_MIN : index >= (double)LLONG_MAX ? LLONG_MAX : (long long)index;
+        rt_array_oob(bounded, len);
+    }
+    return (size_t)index;
+}
+
+long long rt_buffer_get(const void *buffer, double index) {
+    long long len = *(const long long *)buffer;
+    size_t i = rt_buffer_index(index, len);
+    return ((const unsigned char *)buffer)[8 + i];
+}
+
+void *rt_buffer_reserve(void *buffer, double capacity) {
+    size_t requested = rt_buffer_size(capacity);
+    size_t cap = (size_t)*rt_rc_cap_ptr(buffer);
+    if (requested <= cap) return buffer;
+    size_t len = (size_t)*(long long *)buffer;
+    void *target = rt_buffer_alloc_capacity(len, requested);
+    memcpy((char *)target + 8, (char *)buffer + 8, len);
+    return target;
+}
+
+static void *rt_buffer_make_unique(void *buffer, size_t capacity) {
+    size_t cap = (size_t)*rt_rc_cap_ptr(buffer);
+    long long rc = __atomic_load_n(rt_rc_refcount_ptr(buffer), __ATOMIC_ACQUIRE);
+    if (rc == 1 && capacity <= cap) return buffer;
+    size_t len = (size_t)*(long long *)buffer;
+    void *target = rt_buffer_alloc_capacity(len, capacity > cap ? capacity : cap);
+    memcpy((char *)target + 8, (char *)buffer + 8, len);
+    return target;
+}
+
+void *rt_buffer_set(void *buffer, double index, long long value) {
+    long long len = *(long long *)buffer;
+    size_t i = rt_buffer_index(index, len);
+    void *target = rt_buffer_make_unique(buffer, (size_t)len);
+    ((unsigned char *)target)[8 + i] = (unsigned char)value;
+    return target;
+}
+
+void *rt_buffer_push(void *buffer, long long value) {
+    size_t len = (size_t)*(long long *)buffer;
+    size_t cap = (size_t)*rt_rc_cap_ptr(buffer);
+    if (len >= (size_t)PTRDIFF_MAX - 25) { rt_runtime_error("E0603", "Buffer push overflow", "reduce the Buffer length"); exit(1); }
+    size_t next = len + 1;
+    size_t capacity = cap;
+    if (next > cap) {
+        size_t max = (size_t)PTRDIFF_MAX - 25;
+        capacity = cap > max / 2 ? max : cap * 2;
+        if (capacity < 4) capacity = 4;
+        if (capacity < next) capacity = next;
+    }
+    void *target = rt_buffer_make_unique(buffer, capacity);
+    ((unsigned char *)target)[8 + len] = (unsigned char)value;
+    *(long long *)target = (long long)next;
+    return target;
+}
+
 void* rt_array_alloc(long long len) {
     if (!rt_array_len_fits(len)) {
         fprintf(stderr, "runtime error: array alloc size overflow (length %lld)\n", len);

@@ -112,7 +112,21 @@ impl Checker {
             unreachable!()
         };
         if let Some(info) = self.lookup_var(name) {
-            info.ty.clone()
+            let ty = info.ty.clone();
+            if crate::contains_buffer(&ty)
+                && self.var_scope_index(name).is_some_and(|binding| {
+                    self.capture_contexts.iter().any(|context| {
+                        context.names.contains(name) && binding < context.outer_scope_depth
+                    })
+                })
+            {
+                self.error(
+                    ErrorCode::E0501,
+                    "Buffer capture is not supported in this native foundation".into(),
+                    expr.span.clone(),
+                );
+            }
+            ty
         } else if let Some(fn_ty) = self.named_fn_value_ty(name) {
             // A bare function name used as a value (not called): it becomes a
             // first-class function value with the function's signature. Only
@@ -359,6 +373,10 @@ impl Checker {
         };
         let lhs = self.check_expr(left);
         let rhs = self.check_expr(right);
+        if crate::contains_buffer(&lhs) || crate::contains_buffer(&rhs) {
+            self.error(ErrorCode::E0100, "Buffer comparisons and arithmetic are not supported; compare indexed bytes instead".into(), expr.span.clone());
+            return Ty::Error;
+        }
 
         if lhs.is_error() || rhs.is_error() {
             return Ty::Error;
@@ -537,6 +555,14 @@ impl Checker {
             // target type so downstream checks see something concrete.
             return target;
         }
+        if crate::contains_buffer(&from) || crate::contains_buffer(&target) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer casts, including identity casts, are not supported".into(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        }
         // Allowed casts: any numeric ↔ numeric conversion, plus a
         // no-op identity cast. Everything else (e.g. `str as i32`) is
         // rejected with the general type-mismatch code E0100 — there is
@@ -651,6 +677,17 @@ impl Checker {
                     // the parameter (e.g. `f([])` where `f(xs: [str])`)
                     // instead of failing with E0115 (BL-26).
                     let arg_ty = self.check_expr_expecting(arg, param_ty);
+                    if crate::contains_buffer(&arg_ty)
+                        && (crate::contains_type_param(param_ty)
+                            || sig.is_unsafe
+                            || self.extern_fns.contains(name))
+                    {
+                        self.error(
+                            ErrorCode::E0100,
+                            "Buffer cannot cross an erased generic or unsafe ABI boundary".into(),
+                            arg.span.clone(),
+                        );
+                    }
                     arg_types.push(arg_ty.clone());
 
                     self.infer_type_params_from_arg(
@@ -662,6 +699,13 @@ impl Checker {
                 }
 
                 // Now check argument types against substituted parameter types
+                if arg_types.iter().any(crate::contains_buffer)
+                    && args
+                        .iter()
+                        .any(crate::buffer_safety::contains_nonlocal_exit)
+                {
+                    self.error(ErrorCode::E0100, "calls with Buffer arguments cannot return, propagate errors, break, or continue inside an argument".into(), expr.span.clone());
+                }
                 for (i, arg) in args.iter().enumerate() {
                     let arg_ty = &arg_types[i];
                     let (ref param_name, ref param_ty) = &sig.params[i];
@@ -740,6 +784,14 @@ impl Checker {
                                 // Type-check arguments against variant field types
                                 for (i, arg) in args.iter().skip(1).enumerate() {
                                     let arg_ty = self.check_expr(arg);
+                                    if crate::contains_buffer(&arg_ty) {
+                                        self.error(
+                                            ErrorCode::E0100,
+                                            "Buffer storage in enum payloads is not supported"
+                                                .into(),
+                                            arg.span.clone(),
+                                        );
+                                    }
                                     // Skip type check for generic (TypeParam) fields
                                     if i < field_tys.len()
                                         && !matches!(&field_tys[i], Ty::TypeParam(_))
@@ -859,6 +911,48 @@ impl Checker {
         } else if let Expr::FieldAccess { object, field } = &callee.node {
             // Method call: object.method(args) — fallback for non-UFCS path
             let obj_ty = self.check_expr(object);
+            if obj_ty == Ty::Buffer && (field == "push" || field == "reserve") {
+                if let Expr::Ident(target) = &object.node {
+                    self.check_push_mutation_root(target, &expr.span);
+                } else {
+                    self.error(ErrorCode::E0501, "Buffer mutation requires a direct binding receiver; nested receivers are not supported".into(), object.span.clone());
+                }
+                if args.len() != 1 {
+                    self.error(
+                        ErrorCode::E0100,
+                        format!("Buffer.{field}() requires exactly 1 argument"),
+                        expr.span.clone(),
+                    );
+                }
+                for arg in args {
+                    if crate::buffer_safety::contains_nonlocal_exit(arg) {
+                        self.error(ErrorCode::E0100, "Buffer mutation arguments cannot return, propagate errors, break, or continue".into(), arg.span.clone());
+                    }
+                    let ty = self.check_expr(arg);
+                    if field == "push" && ty != Ty::U8 && !ty.is_error() {
+                        self.error(
+                            ErrorCode::E0100,
+                            "Buffer.push() expects u8".into(),
+                            arg.span.clone(),
+                        );
+                    } else if field == "reserve"
+                        && !ty.is_integer()
+                        && !ty.is_float()
+                        && !ty.is_error()
+                    {
+                        self.error(
+                            ErrorCode::E0100,
+                            "Buffer.reserve() expects an integer or number capacity".into(),
+                            arg.span.clone(),
+                        );
+                    }
+                }
+                return if field == "reserve" {
+                    Ty::Unit
+                } else {
+                    Ty::F64
+                };
+            }
             if self.edition == Edition::TypeScript2027 && field == "push" {
                 if let Ty::Array(elem_ty) = &obj_ty {
                     // Only concrete identifier/field/index paths have a writeback slot.
@@ -1317,6 +1411,13 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
+        if crate::contains_buffer(&val_ty) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer storage in struct fields is not supported".into(),
+                value.span.clone(),
+            );
+        }
         let obj_ty = self.check_expr(object);
 
         // Check mutability of the root variable
@@ -1392,6 +1493,17 @@ impl Checker {
         let val_ty = self.check_expr(value);
         let obj_ty = self.check_expr(object);
         let idx_ty = self.check_expr(index);
+        if obj_ty == Ty::Buffer
+            && (crate::buffer_safety::contains_nonlocal_exit(index)
+                || crate::buffer_safety::contains_nonlocal_exit(value))
+        {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer assignment index/RHS cannot return, propagate errors, break, or continue"
+                    .into(),
+                expr.span.clone(),
+            );
+        }
 
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
@@ -1428,6 +1540,18 @@ impl Checker {
 
         // Check object is array and value type matches element type
         match &obj_ty {
+            Ty::Buffer => {
+                if !matches!(&object.node, Expr::Ident(_)) {
+                    self.error(ErrorCode::E0501, "Buffer mutation requires a direct binding receiver; nested receivers are not supported".into(), object.span.clone());
+                }
+                if val_ty != Ty::U8 && !val_ty.is_error() {
+                    self.error(
+                        ErrorCode::E0113,
+                        "Buffer index assignment expects u8".into(),
+                        value.span.clone(),
+                    );
+                }
+            }
             Ty::Array(inner) => {
                 if !val_ty.is_error() && !inner.is_error() && val_ty != **inner {
                     self.error(

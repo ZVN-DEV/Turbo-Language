@@ -3,6 +3,7 @@
 //! All `extern "C" fn rt_*` functions live here. They are completely
 //! standalone — no Cranelift types, no `Ctx`, no compiler state.
 
+use crate::layout::ByteBufferLayout;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::{
@@ -478,6 +479,172 @@ pub(crate) extern "C" fn rt_int_overflow() {
         "integer overflow",
         "the result does not fit in a 64-bit signed integer; check the operands' magnitude",
     );
+}
+
+// Compact byte buffers share ARC's [capacity][refcount][length] header,
+// but use one byte per payload element, never the ordinary array slot ABI.
+fn buffer_size(value: f64) -> usize {
+    if !value.is_finite()
+        || value < 0.0
+        || value.fract() != 0.0
+        || value >= (isize::MAX - 24) as f64
+    {
+        runtime_error(
+            "E0604",
+            "invalid Buffer length or capacity",
+            "use a finite nonnegative integer that fits the native allocation size",
+        );
+    }
+    value as usize
+}
+
+fn buffer_index(index: f64, len: i64) -> usize {
+    if !index.is_finite() || index.fract() != 0.0 {
+        runtime_error(
+            "E0602",
+            "Buffer index must be a finite integer",
+            "use an integer index within the Buffer length",
+        );
+    }
+    if index < 0.0 || index >= len as f64 {
+        array_oob(index as i64, len);
+    }
+    index as usize
+}
+
+fn buffer_alloc_capacity(len: usize, cap: usize) -> *mut u8 {
+    let layout = ByteBufferLayout::allocation_layout(cap).unwrap_or_else(|_| {
+        runtime_error(
+            "E0604",
+            "Buffer allocation overflow",
+            "reduce the requested capacity",
+        )
+    });
+    let raw = unsafe { std::alloc::alloc_zeroed(layout) };
+    if raw.is_null() {
+        std::alloc::handle_alloc_error(layout);
+    }
+    register_alloc(raw, layout);
+    unsafe {
+        *(raw as *mut i64) = cap as i64;
+        *(raw.add(8) as *mut i64) = 1;
+        *(raw.add(16) as *mut i64) = len as i64;
+        raw.add(16)
+    }
+}
+
+pub(crate) extern "C" fn rt_buffer_alloc(len: f64) -> *mut u8 {
+    let len = buffer_size(len);
+    buffer_alloc_capacity(len, len)
+}
+
+pub(crate) extern "C" fn rt_buffer_get(buffer: *const u8, index: f64) -> i64 {
+    let len = unsafe { *(buffer as *const i64) };
+    let index = buffer_index(index, len);
+    unsafe { *buffer.add(8 + index) as i64 }
+}
+
+// Borrow the input. The compiler releases a replaced binding or its pin.
+pub(crate) extern "C" fn rt_buffer_reserve(buffer: *mut u8, capacity: f64) -> *mut u8 {
+    let requested = buffer_size(capacity);
+    let cap = unsafe { *(buffer.offset(ByteBufferLayout::CAPACITY_OFFSET as isize) as *const i64) }
+        as usize;
+    if requested <= cap {
+        return buffer;
+    }
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    let target = buffer_alloc_capacity(len, requested);
+    unsafe {
+        std::ptr::copy_nonoverlapping(buffer.add(8), target.add(8), len);
+    }
+    target
+}
+
+fn buffer_make_unique(buffer: *mut u8, capacity: usize) -> *mut u8 {
+    let cap = unsafe { *(buffer.offset(ByteBufferLayout::CAPACITY_OFFSET as isize) as *const i64) }
+        as usize;
+    let rc = unsafe {
+        (*(buffer.offset(ByteBufferLayout::REFCOUNT_OFFSET as isize) as *const AtomicI64))
+            .load(Ordering::Acquire)
+    };
+    if rc == 1 && capacity <= cap {
+        return buffer;
+    }
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    let target = buffer_alloc_capacity(len, capacity.max(cap));
+    unsafe {
+        std::ptr::copy_nonoverlapping(buffer.add(8), target.add(8), len);
+    }
+    target
+}
+
+pub(crate) extern "C" fn rt_buffer_set(buffer: *mut u8, index: f64, value: i64) -> *mut u8 {
+    let len = unsafe { *(buffer as *const i64) };
+    let index = buffer_index(index, len);
+    let target = buffer_make_unique(buffer, len as usize);
+    unsafe {
+        *target.add(8 + index) = value as u8;
+    }
+    target
+}
+
+pub(crate) extern "C" fn rt_buffer_push(buffer: *mut u8, value: i64) -> *mut u8 {
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    let cap = unsafe { *(buffer.sub(16) as *const i64) } as usize;
+    let next = len
+        .checked_add(1)
+        .filter(|n| *n < (isize::MAX - 24) as usize)
+        .unwrap_or_else(|| {
+            runtime_error("E0603", "Buffer push overflow", "reduce the Buffer length")
+        });
+    let capacity = if next > cap {
+        cap.saturating_mul(2)
+            .max(4)
+            .max(next)
+            .min((isize::MAX - 25) as usize)
+    } else {
+        cap
+    };
+    let target = buffer_make_unique(buffer, capacity);
+    unsafe {
+        *target.add(8 + len) = value as u8;
+        *(target as *mut i64) = next as i64;
+    }
+    target
+}
+
+#[cfg(test)]
+mod byte_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn compact_payload_capacity_and_cow_use_common_arc_ownership() {
+        let original = rt_buffer_alloc(3.0);
+        let layout = alloc_registry().lock().unwrap()[&(unsafe { original.sub(16) } as usize)];
+        assert_eq!(layout.size(), 27);
+        unsafe {
+            assert_eq!(std::slice::from_raw_parts(original.add(8), 3), &[0, 0, 0]);
+        }
+        let original = rt_buffer_set(original, 1.0, 255);
+        let reserved = rt_buffer_reserve(original, 64.0);
+        assert_ne!(original, reserved);
+        rt_release(original);
+        let appended = rt_buffer_push(reserved, 7);
+        assert_eq!(reserved, appended);
+        assert_eq!(rt_array_len(appended), 4);
+        rt_retain(appended);
+        let private = rt_buffer_set(appended, 1.0, 42);
+        assert_ne!(private, appended);
+        assert_eq!(rt_buffer_get(appended, 1.0), 255);
+        assert_eq!(rt_buffer_get(private, 1.0), 42);
+        unsafe {
+            assert_eq!(*(private.sub(16) as *const i64), 64);
+        }
+        // set borrows its input: the caller owns both existing references.
+        rt_release(appended);
+        rt_release(appended);
+        rt_release(private);
+    }
 }
 
 pub(crate) extern "C" fn rt_array_alloc(len: i64) -> *mut u8 {

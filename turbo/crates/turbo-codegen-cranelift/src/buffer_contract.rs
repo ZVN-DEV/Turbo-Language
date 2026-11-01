@@ -1,0 +1,246 @@
+//! Whole-AST native-only gate, including dead code that C emission can skip.
+use turbo_ast::*;
+
+fn ty_uses_buffer(ty: &TypeExpr) -> bool {
+    match ty {
+        TypeExpr::Buffer(_) => true,
+        TypeExpr::Array(t) | TypeExpr::Optional(t) | TypeExpr::Future(t) => ty_uses_buffer(&t.node),
+        TypeExpr::FnType { params, ret } => {
+            params.iter().any(|t| ty_uses_buffer(&t.node)) || ty_uses_buffer(&ret.node)
+        }
+        TypeExpr::Result { ok_type, err_type } => {
+            ty_uses_buffer(&ok_type.node) || ty_uses_buffer(&err_type.node)
+        }
+        TypeExpr::HashMap(k, v) => ty_uses_buffer(&k.node) || ty_uses_buffer(&v.node),
+        TypeExpr::Named(_) | TypeExpr::Unit | TypeExpr::Inferred => false,
+    }
+}
+
+fn signature_uses_buffer(params: &[Param], ret: Option<&Spanned<TypeExpr>>) -> bool {
+    params.iter().any(|p| ty_uses_buffer(&p.ty.node))
+        || ret.is_some_and(|t| ty_uses_buffer(&t.node))
+}
+
+fn function_uses_buffer(f: &FnDef, shadowed: bool) -> bool {
+    signature_uses_buffer(&f.params, f.return_type.as_ref())
+        || expr_uses_buffer(
+            &f.body,
+            shadowed || f.params.iter().any(|p| p.name == "buffer"),
+        )
+}
+
+pub(crate) fn module_uses_buffer(module: &Module) -> bool {
+    let shadowed = module.items.iter().any(|item| match &item.node {
+        Item::Function(f) => f.name == "buffer",
+        Item::Extern(ext) => ext.functions.iter().any(|f| f.node.name == "buffer"),
+        Item::Const(c) => c.name == "buffer",
+        _ => false,
+    });
+    module.items.iter().any(|item| match &item.node {
+        Item::Function(f) => function_uses_buffer(f, shadowed),
+        Item::Struct(s) => s.fields.iter().any(|f| ty_uses_buffer(&f.ty.node)),
+        Item::Enum(e) => e
+            .variants
+            .iter()
+            .flat_map(|v| &v.fields)
+            .any(|t| ty_uses_buffer(&t.node)),
+        Item::Impl(imp) => imp
+            .methods
+            .iter()
+            .any(|f| function_uses_buffer(&f.node, shadowed)),
+        Item::Trait(t) => t
+            .methods
+            .iter()
+            .any(|m| signature_uses_buffer(&m.params, m.return_type.as_ref())),
+        Item::Extern(ext) => ext
+            .functions
+            .iter()
+            .any(|f| signature_uses_buffer(&f.node.params, f.node.return_type.as_ref())),
+        Item::Const(c) => {
+            c.ty.as_ref().is_some_and(|t| ty_uses_buffer(&t.node))
+                || expr_uses_buffer(&c.value, shadowed)
+        }
+        Item::Import { .. } => false,
+    })
+}
+
+fn stmt_uses_buffer(stmt: &Spanned<Stmt>, shadowed: &mut bool) -> bool {
+    match &stmt.node {
+        Stmt::Let {
+            name, ty, value, ..
+        } => {
+            let found = ty.as_ref().is_some_and(|t| ty_uses_buffer(&t.node))
+                || expr_uses_buffer(value, *shadowed);
+            *shadowed |= name == "buffer";
+            found
+        }
+        Stmt::LetDestructure { fields, value, .. } => {
+            let found = expr_uses_buffer(value, *shadowed);
+            *shadowed |= fields.iter().any(|name| name == "buffer");
+            found
+        }
+        Stmt::Expr(e) | Stmt::Defer(e) => expr_uses_buffer(e, *shadowed),
+        Stmt::Return(e) => e.as_ref().is_some_and(|e| expr_uses_buffer(e, *shadowed)),
+    }
+}
+
+fn pattern_shadows_buffer(pattern: &Pattern) -> bool {
+    match pattern {
+        Pattern::Ident(name) | Pattern::Ok(name) | Pattern::Err(name) | Pattern::Some(name) => {
+            name == "buffer"
+        }
+        Pattern::VariantDestructure { bindings, .. } => {
+            bindings.iter().any(|name| name == "buffer")
+        }
+        _ => false,
+    }
+}
+
+fn expr_uses_buffer(expr: &Spanned<Expr>, shadowed: bool) -> bool {
+    let walk = |e: &Spanned<Expr>| expr_uses_buffer(e, shadowed);
+    match &expr.node {
+        Expr::Cast { expr, ty } => ty_uses_buffer(&ty.node) || walk(expr),
+        Expr::Call { callee, args } => {
+            (!shadowed && matches!(&callee.node, Expr::Ident(name) if name == "buffer"))
+                || walk(callee)
+                || args.iter().any(walk)
+        }
+        Expr::Block { stmts, tail_expr } => {
+            let mut shadowed = shadowed;
+            stmts
+                .iter()
+                .any(|stmt| stmt_uses_buffer(stmt, &mut shadowed))
+                || tail_expr
+                    .as_deref()
+                    .is_some_and(|e| expr_uses_buffer(e, shadowed))
+        }
+        Expr::Closure {
+            params,
+            return_type,
+            body,
+            ..
+        } => {
+            signature_uses_buffer(params, return_type.as_ref())
+                || expr_uses_buffer(body, shadowed || params.iter().any(|p| p.name == "buffer"))
+        }
+        Expr::UnaryOp { expr, .. }
+        | Expr::Await(expr)
+        | Expr::Spawn(expr)
+        | Expr::Try(expr)
+        | Expr::OkExpr(expr)
+        | Expr::ErrExpr(expr)
+        | Expr::SomeExpr(expr) => walk(expr),
+        Expr::Assign { value, .. }
+        | Expr::CompoundAssign { value, .. }
+        | Expr::ArrayPush { value, .. } => walk(value),
+        Expr::FieldAccess { object, .. } | Expr::OptionalChain { object, .. } => walk(object),
+        Expr::BinaryOp { left, right, .. } => walk(left) || walk(right),
+        Expr::Range { start, end } => walk(start) || walk(end),
+        Expr::Index { object, index } => walk(object) || walk(index),
+        Expr::While { condition, body } => walk(condition) || walk(body),
+        Expr::ForIn {
+            var_name,
+            iterable,
+            body,
+            ..
+        } => walk(iterable) || expr_uses_buffer(body, shadowed || var_name == "buffer"),
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            let mut inner_shadowed = shadowed;
+            init.as_deref()
+                .is_some_and(|s| stmt_uses_buffer(s, &mut inner_shadowed))
+                || expr_uses_buffer(condition, inner_shadowed)
+                || step
+                    .as_deref()
+                    .is_some_and(|e| expr_uses_buffer(e, inner_shadowed))
+                || expr_uses_buffer(body, inner_shadowed)
+        }
+        Expr::NullCoalesce { value, default } => walk(value) || walk(default),
+        Expr::FieldAssign { object, value, .. } => walk(object) || walk(value),
+        Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => walk(object) || walk(index) || walk(value),
+        Expr::If {
+            condition,
+            then_branch,
+            else_branch,
+        } => walk(condition) || walk(then_branch) || else_branch.as_deref().is_some_and(walk),
+        Expr::IfLet {
+            pattern,
+            value,
+            then_branch,
+            else_branch,
+        } => {
+            walk(value)
+                || expr_uses_buffer(
+                    then_branch,
+                    shadowed || pattern_shadows_buffer(&pattern.node),
+                )
+                || else_branch.as_deref().is_some_and(walk)
+        }
+        Expr::ArrayLit(items) => items.iter().any(walk),
+        Expr::StructLit { fields, .. } => fields.iter().any(|(_, value)| walk(value)),
+        Expr::MapLit(entries) => entries.iter().any(|(key, value)| walk(key) || walk(value)),
+        Expr::Match { subject, arms } => {
+            walk(subject)
+                || arms.iter().any(|arm| {
+                    let shadowed = shadowed || pattern_shadows_buffer(&arm.pattern.node);
+                    arm.guard
+                        .as_ref()
+                        .is_some_and(|e| expr_uses_buffer(e, shadowed))
+                        || expr_uses_buffer(&arm.body, shadowed)
+                })
+        }
+        Expr::Interpolation(parts) => parts
+            .iter()
+            .any(|part| matches!(part, InterpolPart::Expr(e) if walk(e))),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn module(source: &str) -> Module {
+        let (tokens, errors) = turbo_lexer::tokenize(source);
+        assert!(errors.is_empty());
+        let (module, errors) = turbo_parser::parse_with_edition(tokens, Edition::TypeScript2027);
+        assert!(errors.is_empty(), "{errors:?}");
+        module
+    }
+
+    #[test]
+    fn byte_buffer_wasm_gate_checks_unused_types_and_unreachable_constructors() {
+        for source in [
+            "function unused(bytes: Buffer<u8>): void {} function main(): void {}",
+            "function main(): number { return 0; buffer(1); }",
+            "function main(): void { if (false) { const b = buffer(1); } }",
+            "function main(): void { const f = () => { const b = buffer(1); }; }",
+        ] {
+            let module = module(source);
+            assert!(module_uses_buffer(&module), "{source}");
+            let err = crate::wasm_codegen::generate_c(&module).unwrap_err();
+            assert_eq!(err.code, ErrorCode::E0403);
+            assert!(err.message.contains("Buffer"));
+        }
+    }
+
+    #[test]
+    fn byte_buffer_wasm_gate_respects_user_functions_and_lexical_shadowing() {
+        for source in [
+            "function buffer(): number { return 7; } function main(): void { print(buffer()); }",
+            "function main(): void { const buffer = () => 8; print(buffer()); }",
+        ] {
+            assert!(!module_uses_buffer(&module(source)), "{source}");
+        }
+        let source = "function main(): void { { const buffer = () => 8; print(buffer()); } const bytes = buffer(1); }";
+        assert!(module_uses_buffer(&module(source)));
+    }
+}

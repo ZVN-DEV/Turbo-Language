@@ -458,8 +458,10 @@ pub(crate) fn compile_while<M: Module>(
     cx.builder.switch_to_block(body_block);
     cx.builder.seal_block(body_block);
     cx.loop_stack.push((header_block, exit_block));
+    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
+    cx.buffer_loop_depths.pop();
 
     if !cx.builder.is_unreachable() {
         cx.builder.ins().jump(header_block, &[]);
@@ -481,6 +483,7 @@ pub(crate) fn compile_for_classic<M: Module>(
     body: &Spanned<Expr>,
 ) -> Result<MaybeTyped, CodegenError> {
     let saved_vars = cx.vars.clone();
+    cx.buffer_scopes.push(Vec::new());
     let saved_generic_var_origins = cx.generic_var_origins.clone();
     let saved_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
 
@@ -509,8 +512,10 @@ pub(crate) fn compile_for_classic<M: Module>(
     cx.builder.switch_to_block(body_block);
     cx.builder.seal_block(body_block);
     cx.loop_stack.push((step_block, exit_block));
+    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
+    cx.buffer_loop_depths.pop();
 
     if !cx.builder.is_unreachable() {
         cx.builder.ins().jump(step_block, &[]);
@@ -530,6 +535,8 @@ pub(crate) fn compile_for_classic<M: Module>(
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
 
+    crate::expr::release_buffer_scopes_from(cx, cx.buffer_scopes.len() - 1);
+    cx.buffer_scopes.pop();
     cx.vars = saved_vars;
     cx.generic_var_origins = saved_generic_var_origins;
     cx.generic_struct_field_overrides = saved_generic_struct_field_overrides;
@@ -602,8 +609,10 @@ pub(crate) fn compile_for_in_range<M: Module>(
     cx.builder.seal_block(body_block);
 
     cx.loop_stack.push((continue_block, exit_block));
+    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
+    cx.buffer_loop_depths.pop();
 
     // Fall through to continue block
     if !cx.builder.is_unreachable() {
@@ -735,8 +744,10 @@ pub(crate) fn compile_for_in_array<M: Module>(
 
     // Compile loop body
     cx.loop_stack.push((continue_block, exit_block));
+    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
+    cx.buffer_loop_depths.pop();
 
     // Fall through to continue block
     if !cx.builder.is_unreachable() {

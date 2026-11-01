@@ -799,6 +799,7 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Block { stmts, tail_expr } => {
             let saved_vars = cx.vars.clone();
+            cx.buffer_scopes.push(Vec::new());
             let saved_generic_var_origins = cx.generic_var_origins.clone();
             let saved_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
 
@@ -843,7 +844,9 @@ fn compile_expr_inner<M: Module>(
                     .iter()
                     .filter_map(|(name, (var, _, tty))| match saved_vars.get(name) {
                         Some((saved_var, _, _)) if saved_var == var => None,
-                        _ if is_rc_managed_type(cx, tty) => Some((*var, tty.clone())),
+                        _ if *tty != TurboTy::Buffer && is_rc_managed_type(cx, tty) => {
+                            Some((*var, tty.clone()))
+                        }
                         _ => None,
                     })
                     .collect();
@@ -851,7 +854,9 @@ fn compile_expr_inner<M: Module>(
                     let value = cx.builder.use_var(var);
                     release_if_needed(cx, value, &tty);
                 }
+                release_buffer_scopes_from(cx, cx.buffer_scopes.len() - 1);
             }
+            cx.buffer_scopes.pop();
 
             // Restore variable scope: this ensures inner `let` bindings
             // that shadow outer names don't leak out of the block.
@@ -1263,6 +1268,9 @@ fn compile_expr_inner<M: Module>(
             index,
             value,
         } => {
+            if static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer) {
+                return compile_buffer_mutation(cx, object, "rt_buffer_set", &[index, value]);
+            }
             let compiled_lvalue = compile_lvalue_for_mutation(cx, object)?;
             let (arr, arr_tty) = if let Some(lvalue) = &compiled_lvalue {
                 (lvalue.value, lvalue.tty.clone())
@@ -1681,6 +1689,8 @@ fn compile_expr_inner<M: Module>(
             // err_block: propagate the error by returning the Result pointer
             cx.builder.switch_to_block(err_block);
             cx.builder.seal_block(err_block);
+            release_buffer_scopes_from(cx, 0);
+            release_mutable_param_vars(cx);
             cx.builder.ins().return_(&[result_ptr]);
 
             // ok_block: extract the ok value and continue
@@ -1712,6 +1722,7 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Break => {
             if let Some(&(_header, exit)) = cx.loop_stack.last() {
+                release_buffer_scopes_from(cx, *cx.buffer_loop_depths.last().unwrap_or(&0));
                 cx.builder.ins().jump(exit, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
                 let dead_block = cx.builder.create_block();
@@ -1723,6 +1734,7 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Continue => {
             if let Some(&(header, _exit)) = cx.loop_stack.last() {
+                release_buffer_scopes_from(cx, *cx.buffer_loop_depths.last().unwrap_or(&0));
                 cx.builder.ins().jump(header, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
                 let dead_block = cx.builder.create_block();
@@ -1766,6 +1778,23 @@ fn compile_expr_inner<M: Module>(
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
+            if arr_tty == TurboTy::Buffer {
+                // Pin the captured receiver across an effectful index.
+                retain_if_needed(cx, arr, &arr_tty);
+                let (idx, tty) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
+                    code: ErrorCode::E0400,
+                    message: "Buffer index must produce a value".into(),
+                })?;
+                let idx = buffer_number(cx, idx, &tty);
+                let fid = cx.rt_fns["rt_buffer_get"];
+                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+                let call = cx.builder.ins().call(fref, &[arr, idx]);
+                let value = cx.builder.inst_results(call)[0];
+                let value = cx.builder.ins().ireduce(types::I8, value);
+                release_if_needed(cx, arr, &arr_tty);
+                release_expr_temp_if_needed(cx, arr, &arr_tty, object);
+                return Ok(Some((value, TurboTy::U8)));
+            }
             let elem_tty = match &arr_tty {
                 TurboTy::Array(inner) => *inner.clone(),
                 _ => TurboTy::Int,
@@ -1977,6 +2006,22 @@ fn compile_expr_inner<M: Module>(
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
+
+            if obj_tty == TurboTy::Buffer && (field == "length" || field == "capacity") {
+                let value = cx.builder.ins().load(
+                    types::I64,
+                    MemFlags::new(),
+                    obj_ptr,
+                    if field == "length" {
+                        crate::layout::ByteBufferLayout::LENGTH_OFFSET
+                    } else {
+                        crate::layout::ByteBufferLayout::CAPACITY_OFFSET
+                    },
+                );
+                release_expr_temp_if_needed(cx, obj_ptr, &obj_tty, object);
+                let number = cx.builder.ins().fcvt_from_sint(types::F64, value);
+                return Ok(Some((number, TurboTy::Float)));
+            }
 
             let struct_name = match &obj_tty {
                 TurboTy::Struct(name) => name.clone(),
@@ -2333,6 +2378,7 @@ pub(crate) fn is_rc_heap_type(ty: &TurboTy) -> bool {
     matches!(
         ty,
         TurboTy::Str
+            | TurboTy::Buffer
             | TurboTy::Array(_)
             | TurboTy::Struct(_)
             | TurboTy::Fn(_, _)
@@ -3203,6 +3249,106 @@ fn push_rhs_cannot_rebind(expr: &Expr) -> bool {
     }
 }
 
+pub(crate) fn release_buffer_scopes_from<M: Module>(cx: &mut Ctx<'_, M>, depth: usize) {
+    let vars: Vec<_> = cx
+        .buffer_scopes
+        .iter()
+        .skip(depth)
+        .rev()
+        .flat_map(|scope| scope.iter().rev().copied())
+        .collect();
+    for var in vars {
+        let value = cx.builder.use_var(var);
+        release_if_needed(cx, value, &TurboTy::Buffer);
+    }
+}
+
+fn buffer_number<M: Module>(cx: &mut Ctx<'_, M>, value: Value, tty: &TurboTy) -> Value {
+    if cx.builder.func.dfg.value_type(value).is_float() {
+        value
+    } else if is_unsigned_int_tty(tty) {
+        cx.builder.ins().fcvt_from_uint(types::F64, value)
+    } else {
+        cx.builder.ins().fcvt_from_sint(types::F64, value)
+    }
+}
+
+fn compile_buffer_mutation<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    receiver: &Spanned<Expr>,
+    runtime: &str,
+    args: &[&Spanned<Expr>],
+) -> Result<MaybeTyped, CodegenError> {
+    let lvalue = compile_lvalue_for_mutation(cx, receiver)?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message: "Buffer mutation requires a direct binding".into(),
+    })?;
+    if !lvalue.is_direct_root() {
+        return Err(CodegenError {
+            code: ErrorCode::E0400,
+            message: "nested Buffer mutation is not supported".into(),
+        });
+    }
+    let old = lvalue.value;
+    let mut values = vec![old];
+    for (i, arg) in args.iter().enumerate() {
+        let (value, tty) = compile_expr(cx, arg)?.ok_or_else(|| CodegenError {
+            code: ErrorCode::E0400,
+            message: "Buffer argument must produce a value".into(),
+        })?;
+        values.push(
+            if runtime == "rt_buffer_reserve" || (runtime == "rt_buffer_set" && i == 0) {
+                buffer_number(cx, value, &tty)
+            } else {
+                value_to_i64_slot(cx, value, &tty)
+            },
+        );
+    }
+    let attached = lvalue_still_attached(cx, &lvalue);
+    let unpin = cx.builder.create_block();
+    let ready = cx.builder.create_block();
+    cx.builder.ins().brif(attached, unpin, &[], ready, &[]);
+    cx.builder.switch_to_block(unpin);
+    cx.builder.seal_block(unpin);
+    release_if_needed(cx, old, &TurboTy::Buffer);
+    cx.builder.ins().jump(ready, &[]);
+    cx.builder.switch_to_block(ready);
+    cx.builder.seal_block(ready);
+    let fid = cx.rt_fns[runtime];
+    let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+    let call = cx.builder.ins().call(fref, &values);
+    let new = cx.builder.inst_results(call)[0];
+    let length = cx.builder.ins().load(
+        types::I64,
+        MemFlags::new(),
+        new,
+        crate::layout::ByteBufferLayout::LENGTH_OFFSET,
+    );
+    let writeback = cx.builder.create_block();
+    let detached = cx.builder.create_block();
+    let done = cx.builder.create_block();
+    cx.builder
+        .ins()
+        .brif(attached, writeback, &[], detached, &[]);
+    cx.builder.switch_to_block(writeback);
+    cx.builder.seal_block(writeback);
+    writeback_lvalue(cx, &lvalue, new, TurboTy::Buffer)?;
+    cx.builder.ins().jump(done, &[]);
+    cx.builder.switch_to_block(detached);
+    cx.builder.seal_block(detached);
+    release_slot_if_replaced(cx, new, old, &TurboTy::Buffer);
+    release_lvalue_pins(cx, &lvalue);
+    cx.builder.ins().jump(done, &[]);
+    cx.builder.switch_to_block(done);
+    cx.builder.seal_block(done);
+    if runtime == "rt_buffer_push" {
+        let number = cx.builder.ins().fcvt_from_sint(types::F64, length);
+        Ok(Some((number, TurboTy::Float)))
+    } else {
+        Ok(None)
+    }
+}
+
 fn compile_array_push_expr<M: Module>(
     cx: &mut Ctx<'_, M>,
     target: &str,
@@ -3804,12 +3950,46 @@ fn compile_call<M: Module>(
     callee: &Spanned<Expr>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
+    if matches!(&callee.node, Expr::Ident(name) if name == "buffer" && !cx.user_fns.contains_key(name) && !cx.vars.contains_key(name))
+    {
+        if args.len() != 1 {
+            return Err(CodegenError {
+                code: ErrorCode::E0400,
+                message: "buffer() requires exactly 1 length argument".into(),
+            });
+        }
+        let (length, tty) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
+            code: ErrorCode::E0400,
+            message: "Buffer length must produce a value".into(),
+        })?;
+        let length = buffer_number(cx, length, &tty);
+        let fid = cx.rt_fns["rt_buffer_alloc"];
+        let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+        let call = cx.builder.ins().call(fref, &[length]);
+        return Ok(Some((cx.builder.inst_results(call)[0], TurboTy::Buffer)));
+    }
     // Handle method calls: expr.method(args)
     if let Expr::FieldAccess {
         ref object,
         ref field,
     } = callee.node
     {
+        if (field == "push" || field == "reserve")
+            && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer)
+        {
+            if args.len() != 1 {
+                return Err(CodegenError {
+                    code: ErrorCode::E0400,
+                    message: "Buffer mutation requires exactly 1 argument".into(),
+                });
+            }
+            let name = if field == "push" {
+                "rt_buffer_push"
+            } else {
+                "rt_buffer_reserve"
+            };
+            return compile_buffer_mutation(cx, object, name, &[&args[0]]);
+        }
         if field == "push" && matches!(static_expr_turbo_ty(cx, object), Some(TurboTy::Array(_))) {
             if args.len() != 1 {
                 return Err(CodegenError {
@@ -4214,6 +4394,12 @@ fn static_expr_turbo_ty<M: Module>(cx: &Ctx<'_, M>, expr: &Spanned<Expr>) -> Opt
         }
         Expr::Call { callee, args } => match &callee.node {
             Expr::Ident(name) => {
+                if name == "buffer"
+                    && !cx.user_fns.contains_key(name)
+                    && !cx.vars.contains_key(name)
+                {
+                    return Some(TurboTy::Buffer);
+                }
                 if let Some((_, _, TurboTy::Fn(_, ret_ty))) = cx.vars.get(name) {
                     return Some((**ret_ty).clone());
                 }
@@ -4257,6 +4443,7 @@ fn static_expr_turbo_ty<M: Module>(cx: &Ctx<'_, M>, expr: &Spanned<Expr>) -> Opt
         }
         Expr::Index { object, .. } => match static_expr_turbo_ty(cx, object)? {
             TurboTy::Array(inner) => Some(*inner),
+            TurboTy::Buffer => Some(TurboTy::U8),
             _ => None,
         },
         Expr::Block {

@@ -97,6 +97,7 @@ impl PrepareCtx {
                 }
             },
             TypeExpr::Unit => Some(Ty::Unit),
+            TypeExpr::Buffer(_) => Some(Ty::Buffer),
             TypeExpr::Array(inner) => self
                 .resolve_type(&inner.node)
                 .map(|inner| Ty::Array(Box::new(inner))),
@@ -320,6 +321,13 @@ impl PrepareCtx {
                 }
             }
             Expr::Call { callee, args } => {
+                if matches!(&callee.node, Expr::Ident(name) if name == "buffer" && self.lookup(name).is_none() && !self.signatures.contains_key(name))
+                {
+                    for arg in args {
+                        self.prepare_expr_with(arg, None);
+                    }
+                    return Some(Ty::Buffer);
+                }
                 let shadows_global =
                     matches!(&callee.node, Expr::Ident(name) if self.lookup(name).is_some());
                 if !shadows_global {
@@ -353,7 +361,10 @@ impl PrepareCtx {
                 }
             }
             Expr::FieldAccess { object, field } if field == "length" => {
-                if matches!(self.prepare_expr_with(object, None), Some(Ty::Array(_))) {
+                let object_ty = self.prepare_expr_with(object, None);
+                if object_ty == Some(Ty::Buffer) {
+                    Some(Ty::F64)
+                } else if matches!(object_ty, Some(Ty::Array(_))) {
                     let len_call = Expr::Call {
                         callee: Box::new(Spanned::new(
                             Expr::Ident("len".to_string()),
@@ -372,7 +383,9 @@ impl PrepareCtx {
             }
             Expr::FieldAccess { object, field } => {
                 let obj_ty = self.prepare_expr_with(object, None);
-                if let Some(Ty::Struct(struct_name)) = obj_ty {
+                if obj_ty == Some(Ty::Buffer) && field == "capacity" {
+                    Some(Ty::F64)
+                } else if let Some(Ty::Struct(struct_name)) = obj_ty {
                     self.struct_fields
                         .get(&struct_name)
                         .and_then(|fields| {
@@ -676,6 +689,29 @@ impl PrepareCtx {
         }
 
         if let Expr::Ident(name) = &callee.node {
+            if (name == "push" || name == "reserve")
+                && !args.is_empty()
+                && self.prepare_expr_with(&mut args[0], None) == Some(Ty::Buffer)
+            {
+                let object = Box::new(args.remove(0));
+                for arg in args.iter_mut() {
+                    self.prepare_expr_with(arg, None);
+                }
+                let ret = if name == "push" { Ty::F64 } else { Ty::Unit };
+                return Some((
+                    Expr::Call {
+                        callee: Box::new(Spanned::new(
+                            Expr::FieldAccess {
+                                object,
+                                field: name.clone(),
+                            },
+                            callee.span.clone(),
+                        )),
+                        args: std::mem::take(args),
+                    },
+                    ret,
+                ));
+            }
             if name == "args" && args.is_empty() {
                 return Some((
                     Expr::Call {
@@ -829,6 +865,7 @@ impl PrepareCtx {
                 _ => None,
             },
             Expr::FieldAccess { object, field } => match self.expr_type_hint(&object.node) {
+                Some(Ty::Buffer) if field == "length" || field == "capacity" => Some(Ty::F64),
                 Some(Ty::Struct(struct_name)) => {
                     self.struct_fields.get(&struct_name).and_then(|fields| {
                         fields
@@ -841,6 +878,7 @@ impl PrepareCtx {
             },
             Expr::Index { object, .. } => match self.expr_type_hint(&object.node) {
                 Some(Ty::Array(inner)) => Some(*inner),
+                Some(Ty::Buffer) => Some(Ty::U8),
                 _ => None,
             },
             Expr::StructLit { name, .. } => Some(Ty::Struct(
@@ -878,6 +916,7 @@ fn ty_to_type_expr(ty: &Ty) -> TypeExpr {
         Ty::Struct(name) | Ty::Enum(name) | Ty::TypeParam(name) => TypeExpr::Named(name.clone()),
         Ty::Unit => TypeExpr::Unit,
         Ty::Array(inner) => TypeExpr::Array(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0))),
+        Ty::Buffer => TypeExpr::Buffer(Box::new(Spanned::new(TypeExpr::Named("u8".into()), 0..0))),
         Ty::Optional(inner) => {
             TypeExpr::Optional(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0)))
         }

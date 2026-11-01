@@ -218,10 +218,12 @@ pub enum ErrorCode {
     // ── Runtime & operational errors (E0600-E0699) ──────────────────
     /// Division (or modulo) by zero at runtime
     E0601,
-    /// Index out of bounds at runtime (array or string)
+    /// Index out of bounds at runtime (array, string or buffer)
     E0602,
     /// Integer arithmetic overflowed at runtime
     E0603,
+    /// Buffer length or capacity is not a valid native allocation size
+    E0604,
     /// Import could not be resolved
     E0610,
     /// Source file not found or could not be read
@@ -333,6 +335,7 @@ impl ErrorCode {
             ErrorCode::E0601 => "E0601",
             ErrorCode::E0602 => "E0602",
             ErrorCode::E0603 => "E0603",
+            ErrorCode::E0604 => "E0604",
             ErrorCode::E0610 => "E0610",
             ErrorCode::E0611 => "E0611",
         }
@@ -442,6 +445,7 @@ impl ErrorCode {
             ErrorCode::E0601 => "division by zero",
             ErrorCode::E0602 => "index out of bounds",
             ErrorCode::E0603 => "integer overflow at runtime",
+            ErrorCode::E0604 => "invalid Buffer length or capacity",
             ErrorCode::E0610 => "import could not be resolved",
             ErrorCode::E0611 => "source file not found or could not be read",
         }
@@ -550,6 +554,7 @@ impl ErrorCode {
             ErrorCode::E0601,
             ErrorCode::E0602,
             ErrorCode::E0603,
+            ErrorCode::E0604,
             ErrorCode::E0610,
             ErrorCode::E0611,
         ]

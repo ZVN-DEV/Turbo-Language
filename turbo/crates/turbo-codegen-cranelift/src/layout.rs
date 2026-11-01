@@ -1,7 +1,8 @@
-//! Checked descriptions of the existing native eight-byte-slot ABI.
+//! Checked native storage descriptions.
 //!
-//! These describe storage, not a new packed representation. Managed and erased
-//! elements are deliberately outside the primitive typed-access contract.
+//! Ordinary arrays and records retain their eight-byte-slot ABI. Explicit byte
+//! buffers have a separate compact layout. Managed and erased array elements
+//! remain outside the primitive typed-access contract.
 
 use crate::turbo_types::TurboTy;
 use turbo_ast::Span;
@@ -28,6 +29,32 @@ impl From<LayoutError> for crate::turbo_types::CodegenError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LayoutId {
     NativeArraySlotsV1,
+}
+
+/// Compact native bytes keep ARC's header but do not use array element slots.
+/// The returned pointer addresses the live length; bytes begin eight bytes later.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ByteBufferLayout;
+
+impl ByteBufferLayout {
+    pub(crate) const STRIDE: usize = 1;
+    pub(crate) const ALIGNMENT: usize = 8;
+    pub(crate) const CAPACITY_OFFSET: i32 = -16;
+    pub(crate) const REFCOUNT_OFFSET: i32 = -8;
+    pub(crate) const LENGTH_OFFSET: i32 = 0;
+    pub(crate) const DATA_OFFSET: usize = 8;
+
+    pub(crate) fn allocation_layout(capacity: usize) -> Result<std::alloc::Layout, LayoutError> {
+        let payload = capacity
+            .checked_mul(Self::STRIDE)
+            .and_then(|bytes| bytes.checked_add(Self::DATA_OFFSET))
+            .ok_or(LayoutError::Overflow)?;
+        let total = payload
+            .checked_add((-Self::CAPACITY_OFFSET) as usize)
+            .ok_or(LayoutError::Overflow)?;
+        std::alloc::Layout::from_size_align(total, Self::ALIGNMENT)
+            .map_err(|_| LayoutError::Overflow)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -187,5 +214,33 @@ impl PrimitiveArraySlot {
     }
     pub(crate) fn ownership(&self) -> SlotOwnership {
         self.ownership
+    }
+}
+
+#[cfg(test)]
+mod byte_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn compact_byte_layout_is_distinct_and_checked() {
+        assert_eq!(ArrayLayout::new(1, 8), Err(LayoutError::Stride));
+        assert_eq!(ByteBufferLayout::STRIDE, 1);
+        assert_eq!(ByteBufferLayout::CAPACITY_OFFSET, -16);
+        assert_eq!(ByteBufferLayout::REFCOUNT_OFFSET, -8);
+        assert_eq!(ByteBufferLayout::LENGTH_OFFSET, 0);
+        assert_eq!(ByteBufferLayout::DATA_OFFSET, 8);
+        for capacity in [0, 1, 7, 8, 255, 33_554_432] {
+            let layout = ByteBufferLayout::allocation_layout(capacity).unwrap();
+            assert_eq!(layout.align(), 8);
+            assert_eq!(layout.size(), 24 + capacity);
+        }
+        assert_eq!(
+            ByteBufferLayout::allocation_layout(usize::MAX),
+            Err(LayoutError::Overflow)
+        );
+        assert_eq!(
+            ByteBufferLayout::allocation_layout(isize::MAX as usize),
+            Err(LayoutError::Overflow)
+        );
     }
 }

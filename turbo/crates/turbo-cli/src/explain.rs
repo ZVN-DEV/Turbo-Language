@@ -304,6 +304,7 @@ pub(crate) fn detailed_explanation(code: ErrorCode) -> Option<&'static str> {
         ErrorCode::E0601 => Some(include_str!("errors/E0601.md")),
         ErrorCode::E0602 => Some(include_str!("errors/E0602.md")),
         ErrorCode::E0603 => Some(include_str!("errors/E0603.md")),
+        ErrorCode::E0604 => Some(include_str!("errors/E0604.md")),
         ErrorCode::E0610 => Some(include_str!("errors/E0610.md")),
         ErrorCode::E0611 => Some(include_str!("errors/E0611.md")),
     }

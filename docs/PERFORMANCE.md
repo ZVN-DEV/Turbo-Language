@@ -102,7 +102,9 @@ The biggest known performance/memory work items are:
   where Rust stores data inline;
 - typed string, JSON, and hashmap paths that avoid repeated re-stringifying,
   parsing, copying, and allocation;
-- borrowed read-only views and owned buffers for zero-copy loops;
+- broader compact numeric buffers and borrowed read-only views for zero-copy
+  loops; the experimental native `Buffer<u8>` slice is still ARC/COW-managed,
+  not a zero-RC borrow (see [memory control](MEMORY-CONTROL.md));
 - region allocation and request/frame scopes for batch lifetimes;
 - noalloc kernel checking that rejects hidden formatting, closure allocation,
   dynamic allocation, RC traffic, and unsafe FFI effects;

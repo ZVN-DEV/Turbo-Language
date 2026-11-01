@@ -131,7 +131,8 @@ CLI itself (`error[E06NN]: …`), not during type-checking.
 | Code | Description |
 |------|-------------|
 | E0601 | Division by zero |
-| E0602 | Index out of bounds (array or string) |
+| E0602 | Index out of bounds (array, string or buffer) |
 | E0603 | Integer overflow at runtime |
+| E0604 | Invalid Buffer length or capacity |
 | E0610 | Import could not be resolved |
 | E0611 | Source file not found or could not be read |

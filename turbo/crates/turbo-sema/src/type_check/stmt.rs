@@ -51,15 +51,36 @@ impl Checker {
     /// alone — it is caught, if wrong, when the generic is instantiated.
     fn validate_type_expr_hashmap_keys(&mut self, te: &Spanned<TypeExpr>) {
         if let Some(ty) = resolve_type_expr(&te.node, Some(&self.structs), Some(&self.enums)) {
+            if ty != Ty::Buffer && crate::contains_buffer(&ty) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer storage in containers or function values is not supported".into(),
+                    te.span.clone(),
+                );
+            }
             self.report_bad_hashmap_keys(&ty, &te.span);
         }
     }
 
     fn validate_fn_hashmap_annotations(&mut self, f: &FnDef) {
         for p in &f.params {
+            if (f.is_unsafe || f.is_async) && matches!(p.ty.node, TypeExpr::Buffer(_)) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer cannot cross an unsafe or async ABI boundary".into(),
+                    p.ty.span.clone(),
+                );
+            }
             self.validate_type_expr_hashmap_keys(&p.ty);
         }
         if let Some(rt) = &f.return_type {
+            if (f.is_unsafe || f.is_async) && matches!(rt.node, TypeExpr::Buffer(_)) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer cannot cross an unsafe or async ABI boundary".into(),
+                    rt.span.clone(),
+                );
+            }
             self.validate_type_expr_hashmap_keys(rt);
         }
     }
@@ -73,12 +94,34 @@ impl Checker {
                 Item::Function(f) => self.validate_fn_hashmap_annotations(f),
                 Item::Struct(s) => {
                     for field in &s.fields {
+                        if resolve_type_expr(&field.ty.node, Some(&self.structs), Some(&self.enums))
+                            .is_some_and(|ty| crate::contains_buffer(&ty))
+                        {
+                            self.error(
+                                ErrorCode::E0100,
+                                "Buffer storage in struct fields is not supported".into(),
+                                field.ty.span.clone(),
+                            );
+                        }
                         self.validate_type_expr_hashmap_keys(&field.ty);
                     }
                 }
                 Item::Enum(e) => {
                     for variant in &e.variants {
                         for field_ty in &variant.fields {
+                            if resolve_type_expr(
+                                &field_ty.node,
+                                Some(&self.structs),
+                                Some(&self.enums),
+                            )
+                            .is_some_and(|ty| crate::contains_buffer(&ty))
+                            {
+                                self.error(
+                                    ErrorCode::E0100,
+                                    "Buffer storage in enum payloads is not supported".into(),
+                                    field_ty.span.clone(),
+                                );
+                            }
                             self.validate_type_expr_hashmap_keys(field_ty);
                         }
                     }
@@ -284,6 +327,13 @@ impl Checker {
                 } else {
                     Ty::Unit
                 };
+                if crate::contains_buffer(&ret_ty) && self.current_return_type.is_error() {
+                    self.error(
+                        ErrorCode::E0100,
+                        "Buffer cannot be returned through an erased generic return type".into(),
+                        stmt.span.clone(),
+                    );
+                }
 
                 if !ret_ty.contains_error()
                     && !self.current_return_type.contains_error()

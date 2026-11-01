@@ -313,6 +313,8 @@ pub enum TypeExpr {
     Unit,
     /// Array type: `[T]`
     Array(Box<Spanned<TypeExpr>>),
+    /// Native compact owned buffer (initially only `Buffer<u8>`).
+    Buffer(Box<Spanned<TypeExpr>>),
     /// Function type: `fn(T, T) -> T`
     FnType {
         params: Vec<Spanned<TypeExpr>>,

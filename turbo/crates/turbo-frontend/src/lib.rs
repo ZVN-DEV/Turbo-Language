@@ -920,9 +920,10 @@ fn rename_type(
                 rename_named(name, rename_map);
             }
         }
-        TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-            rename_type(&mut inner.node, rename_map, type_scope)
-        }
+        TypeExpr::Array(inner)
+        | TypeExpr::Buffer(inner)
+        | TypeExpr::Optional(inner)
+        | TypeExpr::Future(inner) => rename_type(&mut inner.node, rename_map, type_scope),
         TypeExpr::FnType { params, ret } => {
             for param in params {
                 rename_type(&mut param.node, rename_map, type_scope);
@@ -1465,9 +1466,10 @@ fn collect_names_in_type(ty: &TypeExpr, out: &mut HashSet<String>) {
         TypeExpr::Named(name) => {
             out.insert(name.clone());
         }
-        TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-            collect_names_in_type(&inner.node, out)
-        }
+        TypeExpr::Array(inner)
+        | TypeExpr::Buffer(inner)
+        | TypeExpr::Optional(inner)
+        | TypeExpr::Future(inner) => collect_names_in_type(&inner.node, out),
         TypeExpr::FnType { params, ret } => {
             for param in params {
                 collect_names_in_type(&param.node, out);

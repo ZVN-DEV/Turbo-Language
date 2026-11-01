@@ -946,6 +946,9 @@ pub(crate) fn format_type_with_edition(
         turbo_ast::TypeExpr::Future(inner) => {
             format!("Future<{}>", format_type_with_edition(&inner.node, edition))
         }
+        turbo_ast::TypeExpr::Buffer(inner) => {
+            format!("Buffer<{}>", format_type_with_edition(&inner.node, edition))
+        }
         turbo_ast::TypeExpr::HashMap(k, v) => {
             format!(
                 "HashMap<{}, {}>",

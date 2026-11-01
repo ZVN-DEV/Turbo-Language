@@ -33,6 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use turbo_ast::*;
 
+mod buffer_contract;
 mod layout;
 mod turbo_types;
 pub(crate) use turbo_types::*;
@@ -339,6 +340,10 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) struct_derives: &'a HashMap<String, Vec<String>>,
     /// Stack of loop contexts for break/continue: (header_block, exit_block)
     pub(crate) loop_stack: Vec<(cranelift::prelude::Block, cranelift::prelude::Block)>,
+    /// Buffer owners include shadowed bindings; unlike the name map these
+    /// lexical scopes can be unwound precisely on return/break/continue.
+    pub(crate) buffer_scopes: Vec<Vec<Variable>>,
+    pub(crate) buffer_loop_depths: Vec<usize>,
     /// Whether the current function is @unsafe (skips bounds checks on array access)
     pub(crate) is_unsafe: bool,
 }

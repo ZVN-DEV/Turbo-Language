@@ -96,9 +96,10 @@ fn emit_spawn_fn_record_release<M: Module>(
 fn type_expr_mentions_type_param(ty: &TypeExpr, type_params: &[String]) -> bool {
     match ty {
         TypeExpr::Named(name) => type_params.contains(name),
-        TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-            type_expr_mentions_type_param(&inner.node, type_params)
-        }
+        TypeExpr::Array(inner)
+        | TypeExpr::Buffer(inner)
+        | TypeExpr::Optional(inner)
+        | TypeExpr::Future(inner) => type_expr_mentions_type_param(&inner.node, type_params),
         TypeExpr::Result { ok_type, err_type } => {
             type_expr_mentions_type_param(&ok_type.node, type_params)
                 || type_expr_mentions_type_param(&err_type.node, type_params)
@@ -303,6 +304,19 @@ pub(crate) fn compile_module<M: Module>(
         &[ptr_type, ptr_type],
         Some(types::I8),
     )?;
+    for (name, params, result) in [
+        ("rt_buffer_alloc", vec![types::F64], ptr_type),
+        ("rt_buffer_get", vec![ptr_type, types::F64], types::I64),
+        (
+            "rt_buffer_set",
+            vec![ptr_type, types::F64, types::I64],
+            ptr_type,
+        ),
+        ("rt_buffer_reserve", vec![ptr_type, types::F64], ptr_type),
+        ("rt_buffer_push", vec![ptr_type, types::I64], ptr_type),
+    ] {
+        declare_rt_fn(module, &mut rt_fns, name, &params, Some(result))?;
+    }
     declare_rt_fn(
         module,
         &mut rt_fns,
@@ -1977,6 +1991,8 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                buffer_scopes: Vec::new(),
+                buffer_loop_depths: Vec::new(),
                 is_unsafe: f.is_unsafe,
             };
 
@@ -2149,6 +2165,8 @@ pub(crate) fn compile_module<M: Module>(
                     constants: &constants_map,
                     struct_derives: &struct_derives,
                     loop_stack: Vec::new(),
+                    buffer_scopes: Vec::new(),
+                    buffer_loop_depths: Vec::new(),
                     is_unsafe: method.is_unsafe,
                 };
 
@@ -2291,6 +2309,8 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                buffer_scopes: Vec::new(),
+                buffer_loop_depths: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2407,6 +2427,8 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                buffer_scopes: Vec::new(),
+                buffer_loop_depths: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2617,6 +2639,8 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                buffer_scopes: Vec::new(),
+                buffer_loop_depths: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2781,6 +2805,8 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                buffer_scopes: Vec::new(),
+                buffer_loop_depths: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -3121,6 +3147,8 @@ pub(crate) fn compile_module<M: Module>(
                     constants: &constants_map,
                     struct_derives: &struct_derives,
                     loop_stack: Vec::new(),
+                    buffer_scopes: Vec::new(),
+                    buffer_loop_depths: Vec::new(),
                     is_unsafe: false,
                 };
                 let entry = cx.builder.create_block();

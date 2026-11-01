@@ -13,6 +13,34 @@ impl Checker {
         args: &[Spanned<Expr>],
         callee: &Spanned<Expr>,
     ) -> Option<Ty> {
+        if name == "buffer" && !self.functions.contains_key(name) && self.lookup_var(name).is_none()
+        {
+            if self.edition != Edition::TypeScript2027 {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer constructor requires edition 2027".into(),
+                    callee.span.clone(),
+                );
+            }
+            if args.len() != 1 {
+                self.error(
+                    ErrorCode::E0100,
+                    "buffer() requires exactly 1 length argument".into(),
+                    callee.span.clone(),
+                );
+            }
+            for arg in args {
+                let ty = self.check_expr(arg);
+                if !ty.is_error() && !ty.is_integer() && !ty.is_float() {
+                    self.error(
+                        ErrorCode::E0100,
+                        "buffer length must be an integer or number".into(),
+                        arg.span.clone(),
+                    );
+                }
+            }
+            return Some(Ty::Buffer);
+        }
         if let Some(t) = self.check_builtin_core(name, args, callee) {
             return Some(t);
         }

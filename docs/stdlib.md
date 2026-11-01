@@ -422,6 +422,14 @@ Right-pads a string to the given width using the first character of the pad stri
 
 ---
 
+## Compact byte buffers (experimental, edition 2027 native)
+
+`buffer(length)` creates a zero-filled `Buffer<u8>`, separate from ordinary
+arrays. It supports checked byte indexing, `.length`, `.capacity`, and direct
+binding `.reserve(minCapacity)` / `.push(value)` mutation. Aliases use ARC/COW
+value semantics, not JavaScript shared-reference mutation or exclusive borrows.
+See [memory control](MEMORY-CONTROL.md) for examples and the capability boundary.
+
 ## Array Operations
 
 ### len (array)

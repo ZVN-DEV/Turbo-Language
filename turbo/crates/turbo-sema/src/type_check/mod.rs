@@ -1164,6 +1164,13 @@ impl Checker {
         // the return slot (BL-26); `check_block` consumes the hint.
         self.fn_body_tail_hint = Some(ret_ty.clone());
         let body_ty = self.check_expr(&f.body);
+        if is_generic && ret_ty.is_error() && crate::contains_buffer(&body_ty) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer cannot be returned through an erased generic return type".into(),
+                f.body.span.clone(),
+            );
+        }
         self.fn_body_tail_hint = None;
 
         // Check return type matches.
@@ -1311,6 +1318,22 @@ impl Checker {
             return Ty::Error;
         }
         let result = self.check_expr_inner(expr);
+        if crate::contains_buffer(&result) {
+            if result != Ty::Buffer {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer storage in containers or function values is not supported".into(),
+                    expr.span.clone(),
+                );
+            }
+            if self.in_unsafe_context {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer is not supported in unsafe ABI contexts".into(),
+                    expr.span.clone(),
+                );
+            }
+        }
         self.expr_depth -= 1;
         result
     }

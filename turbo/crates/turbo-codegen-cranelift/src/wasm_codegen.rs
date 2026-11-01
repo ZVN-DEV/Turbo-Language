@@ -444,9 +444,10 @@ impl CEmitter {
     fn type_expr_contains_hashmap(ty: &TypeExpr) -> bool {
         match ty {
             TypeExpr::HashMap(_, _) => true,
-            TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-                Self::type_expr_contains_hashmap(&inner.node)
-            }
+            TypeExpr::Array(inner)
+            | TypeExpr::Buffer(inner)
+            | TypeExpr::Optional(inner)
+            | TypeExpr::Future(inner) => Self::type_expr_contains_hashmap(&inner.node),
             TypeExpr::Result { ok_type, err_type } => {
                 Self::type_expr_contains_hashmap(&ok_type.node)
                     || Self::type_expr_contains_hashmap(&err_type.node)
@@ -470,9 +471,10 @@ impl CEmitter {
     fn type_expr_contains_fn_type(ty: &TypeExpr) -> bool {
         match ty {
             TypeExpr::FnType { .. } => true,
-            TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-                Self::type_expr_contains_fn_type(&inner.node)
-            }
+            TypeExpr::Array(inner)
+            | TypeExpr::Buffer(inner)
+            | TypeExpr::Optional(inner)
+            | TypeExpr::Future(inner) => Self::type_expr_contains_fn_type(&inner.node),
             TypeExpr::Result { ok_type, err_type } => {
                 Self::type_expr_contains_fn_type(&ok_type.node)
                     || Self::type_expr_contains_fn_type(&err_type.node)
@@ -493,9 +495,10 @@ impl CEmitter {
                     .any(|p| Self::type_expr_contains_fn_type(&p.node))
                     || Self::type_expr_contains_fn_type(&ret.node)
             }
-            TypeExpr::Array(inner) | TypeExpr::Optional(inner) | TypeExpr::Future(inner) => {
-                Self::type_expr_contains_fn_type(&inner.node)
-            }
+            TypeExpr::Array(inner)
+            | TypeExpr::Buffer(inner)
+            | TypeExpr::Optional(inner)
+            | TypeExpr::Future(inner) => Self::type_expr_contains_fn_type(&inner.node),
             TypeExpr::Result { ok_type, err_type } => {
                 Self::type_expr_contains_fn_type(&ok_type.node)
                     || Self::type_expr_contains_fn_type(&err_type.node)
@@ -1509,6 +1512,11 @@ impl CEmitter {
     }
 
     fn emit_call(&mut self, callee: &Spanned<Expr>, args: &[Spanned<Expr>]) -> String {
+        if matches!(&callee.node, Expr::Ident(name) if name == "buffer" && !self.user_fn_names.contains(name) && !self.var_types.contains_key(name))
+        {
+            self.record_unsupported("Buffer<u8> on wasm target", Some(&callee.span));
+            return "0 /* native-only Buffer */".into();
+        }
         let fn_name = match &callee.node {
             Expr::Ident(name) => name.clone(),
             Expr::FieldAccess { object, field } => {
@@ -3250,6 +3258,12 @@ impl CEmitter {
 /// miscompiled the program; failing here surfaces a real `CodegenError` to
 /// the CLI instead.
 pub fn generate_c(module: &turbo_ast::Module) -> Result<String, CodegenError> {
+    if crate::buffer_contract::module_uses_buffer(module) {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "Buffer<u8> is native-only; wasm is not supported".into(),
+        });
+    }
     let mut emitter = CEmitter::new();
     let c = emitter.emit_module(module);
     if let Some(err) = emitter.errors.into_iter().next() {
