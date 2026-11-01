@@ -251,6 +251,9 @@ fn load_array_element_for_lvalue<M: Module>(
     (raw_child, child)
 }
 
+// Array writeback transfers the incoming child's ownership into the written
+// slot. A copied parent retains only the OTHER slots; the caller must own a
+// reference even when the same child also remains in the original parent.
 fn cow_array_for_lvalue_writeback<M: Module>(
     cx: &mut Ctx<'_, M>,
     arr: Value,
@@ -3304,6 +3307,28 @@ fn compile_lvalue_push<M: Module>(
         .brif(attached, writeback, &[], detached, &[]);
     cx.builder.switch_to_block(writeback);
     cx.builder.seal_block(writeback);
+    if matches!(
+        lvalue.steps.last(),
+        Some(CompiledLValueStep::ArrayIndex { .. })
+    ) {
+        // In-place append after unpinning borrows the existing parent's child
+        // reference. Array-parent COW skips its written slot, so supply the
+        // owned incoming reference before the original parent can be dropped.
+        // A copied append result already owns its reference. Field-parent COW
+        // retains an unchanged field itself; direct roots need no new slot.
+        let borrowed_child = cx.builder.ins().band(release_leaf_pin, same_ptr);
+        let retain = cx.builder.create_block();
+        let ready = cx.builder.create_block();
+        cx.builder
+            .ins()
+            .brif(borrowed_child, retain, &[], ready, &[]);
+        cx.builder.switch_to_block(retain);
+        cx.builder.seal_block(retain);
+        retain_if_needed(cx, new_arr, &lvalue.tty);
+        cx.builder.ins().jump(ready, &[]);
+        cx.builder.switch_to_block(ready);
+        cx.builder.seal_block(ready);
+    }
     {
         let unpin = cx.builder.create_block();
         let ready = cx.builder.create_block();

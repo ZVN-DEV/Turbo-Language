@@ -103,6 +103,94 @@ function main(): void {
 }
 
 #[test]
+fn repeated_unique_index_receiver_pushes_preserve_owned_child_slots() {
+    modes_with_profile(
+        r#"
+function main(): void {
+  const grid: number[][] = [[1]];
+  let i = 2;
+  while (i <= 33) {
+    const length = grid[0].push(i);
+    assert(length == i);
+    assert(grid[0].length == i);
+    assert(grid[0][0] == 1);
+    assert(grid[0][i - 1] == i);
+    i += 1;
+  }
+  const cube: number[][][] = [[[4]]];
+  cube[0][0].push(5);
+  cube[0][0].push(6);
+  cube[0][0].push(7);
+  cube[0][0].push(8);
+  print(grid[0][32]);
+  print(cube[0][0].length);
+  print(cube[0][0][0]);
+  print(cube[0][0][4]);
+}
+"#,
+        b"33.0\n5.0\n4.0\n8.0\n",
+        |profile| {
+            assert!(
+                profile["allocations"].as_u64().unwrap() < 60,
+                "lost amortized leaf growth: {profile}"
+            );
+        },
+    );
+}
+
+#[test]
+fn repeated_index_push_managed_leaves_aliases_and_detachment_balance() {
+    modes(
+        r#"
+type Box = { items: string[]; };
+type Holder = { rows: string[][]; };
+function main(): void {
+  let iteration: u32 = 0;
+  while (iteration < 100) {
+    let grid: string[][] = [["seed" + "!"]];
+    const snapshot = grid;
+    grid[0].push("second" + "!");
+    grid[0].push("third" + "!");
+    grid[0].push("fourth" + "!");
+    grid[0].push("fifth" + "!");
+    assert(snapshot[0].length == 1);
+    assert(grid[0][0] == "seed!");
+    assert(grid[0][4] == "fifth!");
+    const captured = grid[0];
+    const n = grid[0].push({ grid = [["replacement" + "!"]]; "discard" + "!" });
+    assert(n == 6);
+    assert(grid[0].length == 1);
+    assert(captured.length == 5);
+    const boxes: Box[][] = [[{ items: ["a" + "!"] }]];
+    boxes[0].push({ items: ["b" + "!"] });
+    boxes[0].push({ items: ["c" + "!"] });
+    boxes[0].push({ items: ["d" + "!"] });
+    assert(boxes[0][0].items[0] == "a!");
+    assert(boxes[0][3].items[0] == "d!");
+    const mixed: Box[] = [{ items: ["field" + "!"] }];
+    const mixed_snapshot = mixed;
+    mixed[0].items.push("one" + "!");
+    mixed[0].items.push("two" + "!");
+    mixed[0].items.push("three" + "!");
+    assert(mixed[0].items[3] == "three!");
+    assert(mixed_snapshot[0].items.length == 1);
+    const holder: Holder = { rows: [["index" + "!"]] };
+    const holder_snapshot = holder;
+    holder.rows[0].push("one" + "!");
+    holder.rows[0].push("two" + "!");
+    holder.rows[0].push("three" + "!");
+    assert(holder.rows[0][3] == "three!");
+    assert(holder_snapshot.rows[0].length == 1);
+    iteration += 1;
+  }
+  print("ok");
+}
+"#,
+        b"ok\n",
+    );
+}
+
+#[test]
 fn push_captures_receiver_and_indices_before_rhs_replacements() {
     modes(
         r#"type Box = { items: number[]; };
