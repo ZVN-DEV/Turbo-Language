@@ -941,7 +941,8 @@ void* rt_array_push(void *arr, long long value) {
 
     /* Amortised O(1) growth: when we are the sole owner of this array
      * (refcount == 1) and the existing allocation has room, write in
-     * place. Otherwise double the capacity (minimum 4) and reallocate.
+     * place. Shared arrays copy at existing capacity if there is room;
+     * only full arrays double capacity (minimum 4).
      *
      * Acquire load pairs with the release-style ordering implied by
      * __sync_fetch_and_{add,sub} elsewhere in the ARC surface. rc == 1
@@ -953,7 +954,8 @@ void* rt_array_push(void *arr, long long value) {
         return arr;
     }
 
-    long long new_cap = cap > 0 ? cap * 2 : 4;
+    long long new_cap = cap > old_len ? cap :
+        cap > 0 ? (cap > LLONG_MAX / 2 ? new_len : cap * 2) : 4;
     if (new_cap < new_len) new_cap = new_len;
     if (!rt_array_len_fits(new_cap)) {
         /* Fall back to exact-fit if doubling overflows; the same guard

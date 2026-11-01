@@ -597,13 +597,20 @@ pub(crate) extern "C" fn rt_array_push(arr: *const u8, value: i64) -> *mut u8 {
         return arr as *mut u8;
     }
 
-    // Slow path: allocate with doubled capacity
-    let new_cap = if cap > 0 { cap * 2 } else { 4 };
+    // Sharing requires a copy, not growth. Keep spare capacity and grow only
+    // when full, otherwise persistent aliases double capacity on every push.
+    let new_cap = if cap > old_len {
+        cap
+    } else if cap > 0 {
+        cap.checked_mul(2).unwrap_or(new_len)
+    } else {
+        4
+    };
     let new_cap = new_cap.max(new_len);
-    let layout = match checked_array_layout(new_cap) {
-        Some(l) => l,
+    let (new_cap, layout) = match checked_array_layout(new_cap) {
+        Some(l) => (new_cap, l),
         None => match checked_array_layout(new_len) {
-            Some(l) => l,
+            Some(l) => (new_len, l),
             None => {
                 eprintln!(
                     "runtime error: array allocation overflow (length {})",
@@ -638,6 +645,47 @@ pub(crate) extern "C" fn rt_array_push(arr: *const u8, value: i64) -> *mut u8 {
     // (`let b = xs; xs.push(v)`) it freed an array `b` still pointed at — a
     // use-after-free. Leaving the refcount alone makes both cases correct.
     new_data
+}
+
+#[cfg(test)]
+mod array_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn shared_push_preserves_spare_capacity_and_borrowed_input() {
+        let empty = rt_array_alloc(0);
+        let mut array = rt_array_push(empty, 7);
+        rt_release(empty);
+        assert_eq!(unsafe { *(array.sub(16) as *const i64) }, 4);
+        for value in 1..=512 {
+            rt_retain(array);
+            let old_len = rt_array_len(array);
+            let old_cap = unsafe { *(array.sub(16) as *const i64) };
+            let next = rt_array_push(array, value);
+            assert_ne!(array, next);
+            assert_eq!(unsafe { *(array.sub(8) as *const i64) }, 2);
+            assert_eq!(rt_array_len(array), old_len);
+            let new_cap = unsafe { *(next.sub(16) as *const i64) };
+            assert_eq!(
+                new_cap,
+                if old_cap > old_len {
+                    old_cap
+                } else {
+                    old_cap * 2
+                }
+            );
+            assert!(new_cap <= 2 * (old_len + 1).max(2));
+            assert_eq!(rt_array_get(next, old_len), value);
+            let old_raw = unsafe { array.sub(16) };
+            rt_release(array);
+            rt_release(array);
+            assert!(!alloc_registry_contains(old_raw));
+            array = next;
+        }
+        let raw = unsafe { array.sub(16) };
+        rt_release(array);
+        assert!(!alloc_registry_contains(raw));
+    }
 }
 
 pub(crate) extern "C" fn rt_str_len(s: *const u8) -> i64 {
