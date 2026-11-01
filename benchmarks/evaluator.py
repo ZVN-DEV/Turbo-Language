@@ -333,6 +333,11 @@ def load_manifest(path=MANIFEST):
                 or any(not isinstance(v, str) or not v.isascii() or not v.isdecimal()
                        or not 0 < int(v) <= 2**63 - 1 for v in parameters.values())):
             raise ValueError(f"invalid benchmark parameters: {name}")
+        if name == "fib" and case["status"] == "runnable":
+            if (set(parameters) != {"TURBO_BENCH_SIZE", "TURBO_BENCH_STEPS"}
+                    or not 2 <= int(parameters["TURBO_BENCH_SIZE"]) <= 40
+                    or int(parameters["TURBO_BENCH_STEPS"]) > 64):
+                raise ValueError("fib parameters outside batched workload contract")
         if name == "particle_update" and case["status"] == "runnable":
             if (set(parameters) != {"TURBO_BENCH_SIZE", "TURBO_BENCH_STEPS"}
                     or int(parameters["TURBO_BENCH_SIZE"]) > 10000
@@ -374,6 +379,20 @@ def wordcount_oracle(path):
     top = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))[:20]
     return ("".join(f"{word} {count}\n" for word, count in top)
             + f"TOTAL {sum(counts.values())} {len(counts)}\n").encode()
+
+
+def fib_oracle(size, rounds):
+    """Linear dynamic-programming oracle, not the measured recursive kernel."""
+    if not 2 <= size <= 40 or not 1 <= rounds <= 64:
+        raise ValueError("fib parameters outside batched workload contract")
+    values = [0, 1]
+    for _ in range(2, size + 1):
+        values.append(values[-2] + values[-1])
+    checksum = 0
+    for step in range(rounds):
+        n = size - 2 + (checksum + step) % 3
+        checksum = (checksum * 65599 + values[n]) % 1_000_000_007
+    return f"{checksum}\n{rounds}\n{size}\n".encode()
 
 
 def buffer_oracle(size):
@@ -568,7 +587,7 @@ def compiler_source_snapshot():
     if git_bytes("diff", "HEAD", "--name-only", "-z"):
         raise EvaluationError("compiler attestation requires a clean tracked source tree")
     def relevant(name):
-        return (name.startswith(("turbo/crates/", "turbo/.cargo/", ".cargo/", "docs/errors/"))
+        return (name.startswith(("turbo/crates/", "turbo/benchmarks/", "turbo/.cargo/", ".cargo/", "docs/errors/"))
                 or name in ("turbo/Cargo.toml", "turbo/Cargo.lock", "Cargo.toml", "Cargo.lock",
                             "rust-toolchain", "rust-toolchain.toml", "turbo/rust-toolchain",
                             "turbo/rust-toolchain.toml"))
@@ -614,6 +633,7 @@ def compiler_artifact(stdout):
             continue
         if (message.get("reason") == "compiler-artifact" and target.get("kind") == ["bin"]
                 and target.get("name") == "turbolang"
+                and isinstance(target.get("src_path"), str)
                 and Path(target.get("src_path", "")).resolve() ==
                     (ROOT / "turbo/crates/turbo-cli/src/main.rs").resolve()
                 and isinstance(message.get("executable"), str)):
@@ -655,10 +675,18 @@ def verify_compiler_attestation(receipt, compiler):
     if (not isinstance(receipt, dict) or receipt.get("schema_version") != 1
             or receipt.get("kind") != "local_cargo_build_receipt"
             or not isinstance(receipt.get("toolchain"), dict)
+            or any(not isinstance(receipt["toolchain"].get(key), str) or not receipt["toolchain"][key]
+                   for key in ("rust", "cargo", "cc"))
             or not isinstance(receipt.get("command"), list)
-            or "--locked" not in receipt["command"]):
+            or any(not isinstance(argument, str) for argument in receipt["command"])
+            or "--locked" not in receipt["command"]
+            or not isinstance(receipt.get("build"), dict)
+            or receipt["build"].get("status") != "ok"):
         raise EvaluationError("invalid compiler build receipt")
     artifact = compiler_artifact(json.dumps(receipt.get("artifact")))
+    if (artifact.get("fresh") is not False
+            or compiler_artifact(receipt["build"].get("stdout", "")) != artifact):
+        raise EvaluationError("receipt must retain the observed fresh Cargo build artifact")
     if (Path(artifact["executable"]).resolve() != Path(compiler).resolve()
             or file_digest(compiler) != receipt.get("binary_sha256")):
         raise EvaluationError("compiler binary does not match build receipt")
@@ -733,8 +761,10 @@ def prepare_case(name, case, work, compiler, emit):
         expected = particle_oracle(int(env["TURBO_BENCH_SIZE"]), int(env["TURBO_BENCH_STEPS"]))
     elif name == "tree_walk":
         expected = tree_oracle(int(env["TURBO_BENCH_SIZE"]), int(env["TURBO_BENCH_STEPS"]))
+    elif name == "fib":
+        expected = fib_oracle(int(env["TURBO_BENCH_SIZE"]), int(env["TURBO_BENCH_STEPS"]))
     else:
-        expected = b"102334155\n"
+        raise EvaluationError(f"no oracle for {name}")
     for language in ("turbo", "rust"):
         binary = work / (name + "-" + language)
         source = source_path(case[language + "_source"])

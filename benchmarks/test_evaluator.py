@@ -5,6 +5,7 @@ import contextlib
 import io
 import math
 import os
+import shutil
 from pathlib import Path
 import sys
 import subprocess
@@ -142,6 +143,34 @@ class ProcessTests(unittest.TestCase):
 
 
 class OracleTests(unittest.TestCase):
+    def test_batched_fib_oracle_matches_recursive_holdouts(self):
+        def recursive(n):
+            return n if n <= 1 else recursive(n - 1) + recursive(n - 2)
+        for size in range(2, 9):
+            for rounds in (1, 2, 5, 17):
+                checksum = 0
+                for step in range(rounds):
+                    checksum = (checksum * 65599 + recursive(size - 2 + (checksum + step) % 3)) % 1_000_000_007
+                self.assertEqual(ev.fib_oracle(size, rounds), f"{checksum}\n{rounds}\n{size}\n".encode())
+        for size, rounds in ((1, 1), (41, 1), (40, 0), (40, 65)):
+            with self.assertRaises(ValueError):
+                ev.fib_oracle(size, rounds)
+
+    def test_fib_batch_contract_is_versioned_bounded_and_source_pinned(self):
+        manifest = ev.load_manifest()
+        self.assertEqual(manifest["suite_version"], "g2.1-v8")
+        case = manifest["cases"]["fib"]
+        self.assertIn("batched", case["turbo_source"])
+        self.assertEqual(case["environment"], dict(TURBO_BENCH_SIZE="40", TURBO_BENCH_STEPS="16"))
+        for parameters in ({}, {"TURBO_BENCH_SIZE": "1", "TURBO_BENCH_STEPS": "16"},
+                           {"TURBO_BENCH_SIZE": "40", "TURBO_BENCH_STEPS": "65"}):
+            with tempfile.TemporaryDirectory() as temp:
+                case["environment"] = parameters
+                path = Path(temp) / "manifest.json"
+                path.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, "fib parameters"):
+                    ev.load_manifest(path)
+
     def test_rust_host_selection_fails_closed(self):
         self.assertEqual(ev.rust_host_target("rustc 1.90\nhost: aarch64-apple-darwin\n"),
                          "aarch64-apple-darwin")
@@ -639,6 +668,7 @@ class AttestationTests(unittest.TestCase):
         with self.assertRaisesRegex(ev.EvaluationError, "clean"):
             ev.build_compiler_attestation(self.root / "target")
 
+
     def test_missing_or_wrong_cargo_artifact_is_not_attestation(self):
         for output in ("", json.dumps(dict(reason="compiler-artifact", target=dict(kind=["bin"],
                         name="other", src_path=str(self.source)), executable=str(self.binary)))):
@@ -670,6 +700,35 @@ class AttestationTests(unittest.TestCase):
              patch.object(ev, "compiler_toolchain", return_value=dict(rust="test", cargo="test", cc="test")), \
              self.assertRaisesRegex(ev.EvaluationError, "clean"):
             ev.build_compiler_attestation(self.root / "target")
+
+
+@unittest.skipUnless(os.environ.get("TURBO_EVALUATOR_TEST_COMPILER") and shutil.which("rustc"),
+                     "set TURBO_EVALUATOR_TEST_COMPILER for small native holdout checks")
+class NativeBatchedFibTests(unittest.TestCase):
+    def test_matched_native_and_jit_holdouts_and_invalid_bounds(self):
+        compiler = str(Path(os.environ["TURBO_EVALUATOR_TEST_COMPILER"]).resolve())
+        spec = ev.load_manifest()["cases"]["fib"]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            turbo = work / "turbo-fib"
+            rust = work / "rust-fib"
+            source = ev.source_path(spec["turbo_source"])
+            built = ev.run_process([compiler, "build", source, "-o", turbo], timeout_s=180)
+            self.assertEqual(built["status"], "ok", built)
+            built = ev.run_process([shutil.which("rustc"), "-C", "opt-level=3", "-C",
+                                    "overflow-checks=off", ev.source_path(spec["rust_source"]), "-o", rust], timeout_s=180)
+            self.assertEqual(built["status"], "ok", built)
+            commands = ([str(turbo)], [str(rust)], [compiler, "run", str(source)])
+            for size, rounds in ((2, 1), (3, 2), (7, 17), (8, 64)):
+                env = dict(os.environ, TURBO_BENCH_SIZE=str(size), TURBO_BENCH_STEPS=str(rounds))
+                for command in commands:
+                    with self.subTest(size=size, rounds=rounds, command=command):
+                        ev.check_output(ev.run_process(command, env=env), ev.fib_oracle(size, rounds))
+            for size, rounds in ((1, 1), (41, 1), (4, 0), (4, 65)):
+                env = dict(os.environ, TURBO_BENCH_SIZE=str(size), TURBO_BENCH_STEPS=str(rounds))
+                for command in commands:
+                    with self.subTest(size=size, rounds=rounds, command=command):
+                        self.assertNotEqual(ev.run_process(command, env=env)["status"], "ok")
 
 
 if __name__ == "__main__":

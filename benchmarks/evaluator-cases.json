@@ -1,19 +1,20 @@
 {
   "schema_version": 1,
-  "suite_version": "g2.1-v7",
-  "revision_note": "v7 refreshes the JSON reference build's workspace provenance for the internal shared frontend crate. Workload sources, algorithms, oracles and qualification blockers are unchanged; historical v6 evidence is not rewritten or treated as a matched before/after baseline.",
+  "suite_version": "g2.1-v8",
+  "revision_note": "v8 moves fib to new matched in-program batched fixture paths with runtime result-dependent inputs and an independent iterative oracle. The original unbatched sources and historical v7/v6 results are retained, not rewritten or compared as identical workloads. All eleven cases and qualification limits remain.",
   "cases": {
     "fib": {
       "category": "cpu",
       "status": "runnable",
       "controlled_status": "pending_capability",
-      "workload": "Recursive fib(40), one process invocation; same recurrence in Turbo/Rust.",
-      "oracle": "102334155\\n",
-      "turbo_source": "turbo/benchmarks/bench_fib.tb",
-      "rust_source": "turbo/benchmarks/rust/fib.rs",
+      "workload": "Sixteen in-program rounds of recursive fib(n), n=38+(prior_digest+round)%3, digest=(65599*prior_digest+fib(n))%1000000007. Runtime-configured base40; same recurrence, result-dependent inputs and round digest in Turbo/Rust. Print complete digest, round count and base. No sleeps or repeated process-launch padding.",
+      "oracle": "Independent linear dynamic-programming Fibonacci table and dependent round digest, cross-checked against literal recursive small holdouts. Exact digest/rounds/base verified for every sample.",
+      "turbo_source": "turbo/benchmarks/bench_fib_batched.tb",
+      "rust_source": "turbo/benchmarks/rust/fib_batched.rs",
+      "environment": { "TURBO_BENCH_SIZE": "40", "TURBO_BENCH_STEPS": "16" },
       "source_sha256": {
-        "turbo/benchmarks/bench_fib.tb": "f29d55ef9f0810f89c61bc399ca012f9cfd7842bba9b44d58b1fa4cab436aee6",
-        "turbo/benchmarks/rust/fib.rs": "e70cd4050427b9646fad1ed932bd06932d896645cb37405ba4051f8a93764e1f"
+        "turbo/benchmarks/bench_fib_batched.tb": "6b5f813340f4bf8150805604343d1d886d44039e92ea7e3c6fd427c874c7a48e",
+        "turbo/benchmarks/rust/fib_batched.rs": "11607922c802f34f3f1102b9e234394997c1559d964bf2db635cf0766a7155bd"
       }
     },
     "wordcount": {

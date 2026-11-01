@@ -21,10 +21,13 @@ python3 benchmarks/evaluator.py --samples 2 --batches 1 --warmups 1 --bootstrap 
   --output /tmp/turbo-evaluator-smoke
 
 # Three batches of20 measured pairs across the implemented cases:
-python3 benchmarks/evaluator.py --output benchmarks/results/my-new-run
+python3 benchmarks/evaluator.py --compiler /tmp/turbo-attested-build/release/turbolang \
+  --compiler-attestation /tmp/turbo-build-receipt.json --output benchmarks/results/my-new-run
 
 # Explicitly require qualification; currently exits3 (incomplete):
-python3 benchmarks/evaluator.py --cases fib --check --output /tmp/turbo-evaluator-check
+python3 benchmarks/evaluator.py --cases fib --check \
+  --compiler /tmp/turbo-attested-build/release/turbolang \
+  --compiler-attestation /tmp/turbo-build-receipt.json --output /tmp/turbo-evaluator-check
 ```
 
 Output directory must not exist. Existing evidence is never overwritten. Builds
@@ -111,7 +114,23 @@ host jobs before collecting performance evidence.
 Runnable source fixtures and the word-count generator are checksum-pinned; an
 intentional fixture revision must update the manifest and retain old results.
 
-- `fib`: existing native recursive fib(40), independent fixed expected value.
+- `fib` (v8): sixteen actual recursive Fibonacci calls in one process. Base40
+  produces inputs38..40; each input is `base-2+(prior_digest+round)%3`, and the
+  result updates `digest=(65599*prior_digest+fib(n))%1000000007`. Runtime environment
+  parsing and dependent inputs keep the rounds observable without sleeps, repeated
+  process-launch padding, or invariant loop work. Both languages use the same
+  recurrence/digest. The independent oracle uses a linear dynamic-programming
+  table, cross-checked against literal recursive small holdouts. Every sample
+  checks exact digest, rounds and base. New fixture paths preserve original
+  unbatched sources; v7/v6 timings are not matched v8 baselines. Defaults are a
+  workload contract, not proof of200ms duration: the measured minimum still gates
+  qualification. Holdouts allow base2..40 and rounds1..64; no full-speed default
+  run is needed to test correctness:
+
+  ```sh
+  TURBO_EVALUATOR_TEST_COMPILER=/tmp/turbo-attested-build/release/turbolang \
+    python3 -m unittest discover -s benchmarks -p test_evaluator.py -k NativeBatchedFib
+  ```
 - `wordcount`: existing5MiB seeded ASCII workload, independently checked through
   Python Counter + sorted top20 oracle. **Application comparison only:** Turbo
   repeatedly scans to select top20; Rust sorts all entries and uses different
@@ -179,7 +198,7 @@ intentional fixture revision must update the manifest and retain old results.
   and compiler wrappers are overridden and those overrides are recorded. The
   executable is selected from Cargo's source-matched JSON artifact message,
   including cached builds, never from an assumed target-directory filename.
-- The fixed v6 manifest pins `TURBO_BENCH_SIZE` / `TURBO_BENCH_STEPS` for evaluation.
+- The fixed v8 manifest pins `TURBO_BENCH_SIZE` / `TURBO_BENCH_STEPS` for evaluation.
   Small positive values can be used when invoking fixtures directly for tests.
   Unknown, non-string, non-ASCII or non-positive overrides are rejected by the
   evaluator. File-input bytes and logical in-memory input bytes are distinguished.
