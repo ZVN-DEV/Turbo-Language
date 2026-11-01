@@ -344,6 +344,8 @@ pub(crate) struct Ctx<'a, M: Module> {
     /// lexical scopes can be unwound precisely on return/break/continue.
     pub(crate) buffer_scopes: Vec<Vec<Variable>>,
     pub(crate) buffer_loop_depths: Vec<usize>,
+    /// Each active array loop owns its captured iterable and current element.
+    pub(crate) array_iterations: Vec<ArrayIteration>,
     /// Whether the current function is @unsafe (skips bounds checks on array access)
     pub(crate) is_unsafe: bool,
 }

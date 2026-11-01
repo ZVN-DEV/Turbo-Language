@@ -12,6 +12,39 @@ use crate::{
     mark_generic_value_origin_with_retain_flag, release_if_needed, retain_if_needed, Ctx,
 };
 
+#[derive(Clone)]
+pub(crate) struct ArrayIteration {
+    pub(crate) array: Value,
+    pub(crate) array_ty: TurboTy,
+    pub(crate) element: Variable,
+    pub(crate) element_ty: TurboTy,
+    loop_depth: usize,
+}
+
+/// Break/continue leave the current iteration, not any enclosing array loop.
+pub(crate) fn release_array_iteration_for_loop_exit<M: Module>(cx: &mut Ctx<'_, M>) {
+    let depth = cx.loop_stack.len();
+    let elements: Vec<_> = cx
+        .array_iterations
+        .iter()
+        .filter(|iteration| iteration.loop_depth == depth)
+        .map(|iteration| (iteration.element, iteration.element_ty.clone()))
+        .collect();
+    for (var, ty) in elements {
+        let value = cx.builder.use_var(var);
+        release_if_needed(cx, value, &ty);
+    }
+}
+
+/// Returns unwind every active iteration, from the innermost owner outward.
+pub(crate) fn release_array_iterations_for_return<M: Module>(cx: &mut Ctx<'_, M>) {
+    for iteration in cx.array_iterations.clone().into_iter().rev() {
+        let element = cx.builder.use_var(iteration.element);
+        release_if_needed(cx, element, &iteration.element_ty);
+        release_if_needed(cx, iteration.array, &iteration.array_ty);
+    }
+}
+
 fn extract_single_assign(branch: &Spanned<Expr>) -> Option<(&str, &Spanned<Expr>)> {
     match &branch.node {
         Expr::Block { stmts, tail_expr } if stmts.len() == 1 && tail_expr.is_none() => {
@@ -652,6 +685,12 @@ pub(crate) fn compile_for_in_array<M: Module>(
             .to_string(),
     })?;
 
+    // The iterator is an owned snapshot even when the source binding is later
+    // replaced. A fresh temporary already supplies that reference.
+    if !expr_produces_owned_rc_temp(cx, iterable) {
+        retain_if_needed(cx, arr_ptr, &arr_tty);
+    }
+
     // Inline array length load (first i64 at arr_ptr)
     let arr_len = cx
         .builder
@@ -661,15 +700,16 @@ pub(crate) fn compile_for_in_array<M: Module>(
     // Determine element TurboTy from the array type
     let elem_tty = match arr_tty {
         TurboTy::Array(ref inner) => *inner.clone(),
-        _ => TurboTy::Int, // fallback
+        _ => {
+            return Err(CodegenError {
+                code: ErrorCode::E0400,
+                message: "array iteration requires an ordinary slot array".into(),
+            })
+        }
     };
 
     // Determine Cranelift type for the element
-    let elem_cl_ty = match &elem_tty {
-        TurboTy::Float => types::F64,
-        TurboTy::Bool => types::I8,
-        _ => types::I64, // Int, Str are all i64/ptr-sized
-    };
+    let elem_cl_ty = crate::turbo_ty_to_cl_type(&elem_tty, cx.ptr_type);
 
     // Create index counter variable
     let idx_var = Variable::new(cx.next_var);
@@ -687,13 +727,8 @@ pub(crate) fn compile_for_in_array<M: Module>(
         _ => cx.builder.ins().iconst(elem_cl_ty, 0),
     };
     cx.builder.def_var(elem_var, default_val);
-    // The loop variable is a *borrow* of an array element, not an owned value:
-    // the loop never retains it (no rt_retain on the element). It must therefore
-    // never be released either, or the same element struct/array gets freed once
-    // per iterating loop — a double-free when several loops walk the same array
-    // (e.g. count_done/count_high/save_tasks all iterating `tasks`). We stash any
-    // prior binding for this name and restore it after the loop so the enclosing
-    // block's cleanup pass never sees the loop var as an owned local to release.
+    // Keep a distinct owned element binding per iteration. This permits COW
+    // updates without consuming the array's reference to its original child.
     let prev_binding = cx.vars.get(var_name).cloned();
     cx.vars.insert(
         var_name.to_string(),
@@ -732,25 +767,29 @@ pub(crate) fn compile_for_in_array<M: Module>(
         .load(types::I64, MemFlags::trusted(), elem_ptr, 0i32);
 
     // Raw i64 bits; convert to the correct type
-    let typed_elem = match &elem_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let (typed_elem, _) = crate::expr::slot_to_typed_value(cx, raw_elem, &elem_tty);
     cx.builder.def_var(elem_var, typed_elem);
+    retain_if_needed(cx, typed_elem, &elem_tty);
 
     // Compile loop body
     cx.loop_stack.push((continue_block, exit_block));
     cx.buffer_loop_depths.push(cx.buffer_scopes.len());
+    cx.array_iterations.push(ArrayIteration {
+        array: arr_ptr,
+        array_ty: arr_tty.clone(),
+        element: elem_var,
+        element_ty: elem_tty.clone(),
+        loop_depth: cx.loop_stack.len(),
+    });
     compile_expr(cx, body)?;
+    cx.array_iterations.pop();
     cx.loop_stack.pop();
     cx.buffer_loop_depths.pop();
 
     // Fall through to continue block
     if !cx.builder.is_unreachable() {
+        let value = cx.builder.use_var(elem_var);
+        release_if_needed(cx, value, &elem_tty);
         cx.builder.ins().jump(continue_block, &[]);
     }
 
@@ -769,10 +808,10 @@ pub(crate) fn compile_for_in_array<M: Module>(
     // Exit
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
+    release_if_needed(cx, arr_ptr, &arr_tty);
 
     // Restore the prior binding for the loop variable name (or remove it). This
-    // takes the loop var out of scope so the enclosing block won't release it —
-    // it was a borrow of an array element, never retained.
+    // takes the loop var out of scope; its reference was released per iteration.
     match prev_binding {
         Some(binding) => {
             cx.vars.insert(var_name.to_string(), binding);

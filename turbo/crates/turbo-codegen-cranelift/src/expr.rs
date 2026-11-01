@@ -1516,7 +1516,12 @@ fn compile_expr_inner<M: Module>(
                         Ok(Some((result_val, *inner_tty)))
                     }
                     _ => {
-                        // Not a future — pass through (sync await)
+                        // Await results own their reference, whether joined or
+                        // synchronous. Do not misclassify a borrowed operand
+                        // as a fresh allocation at the surrounding consumer.
+                        if !expr_produces_owned_rc_temp_or_fn_value(cx, inner) {
+                            retain_if_needed(cx, val, &tty);
+                        }
                         Ok(Some((val, tty)))
                     }
                 }
@@ -1689,7 +1694,11 @@ fn compile_expr_inner<M: Module>(
             // err_block: propagate the error by returning the Result pointer
             cx.builder.switch_to_block(err_block);
             cx.builder.seal_block(err_block);
+            if crate::stmt::return_expr_needs_retain(cx, inner, &_result_tty) {
+                retain_if_needed(cx, result_ptr, &_result_tty);
+            }
             release_buffer_scopes_from(cx, 0);
+            release_array_iterations_for_return(cx);
             release_mutable_param_vars(cx);
             cx.builder.ins().return_(&[result_ptr]);
 
@@ -1723,6 +1732,7 @@ fn compile_expr_inner<M: Module>(
         Expr::Break => {
             if let Some(&(_header, exit)) = cx.loop_stack.last() {
                 release_buffer_scopes_from(cx, *cx.buffer_loop_depths.last().unwrap_or(&0));
+                release_array_iteration_for_loop_exit(cx);
                 cx.builder.ins().jump(exit, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
                 let dead_block = cx.builder.create_block();
@@ -1735,6 +1745,7 @@ fn compile_expr_inner<M: Module>(
         Expr::Continue => {
             if let Some(&(header, _exit)) = cx.loop_stack.last() {
                 release_buffer_scopes_from(cx, *cx.buffer_loop_depths.last().unwrap_or(&0));
+                release_array_iteration_for_loop_exit(cx);
                 cx.builder.ins().jump(header, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
                 let dead_block = cx.builder.create_block();
@@ -2618,6 +2629,7 @@ pub(crate) fn expr_result_borrows_existing_rc<M: Module>(
     match &expr.node {
         Expr::Ident(name) => cx.vars.contains_key(name),
         Expr::Index { .. } | Expr::FieldAccess { .. } => true,
+        Expr::Cast { expr, .. } => expr_result_borrows_existing_rc(cx, expr),
         Expr::Match { subject, arms } => {
             !expr_produces_owned_rc_temp(cx, subject)
                 && !arms.is_empty()
@@ -2656,6 +2668,7 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
         | Expr::Await(_)
         | Expr::OptionalChain { .. }
         | Expr::NullCoalesce { .. } => true,
+        Expr::Cast { expr, .. } => expr_produces_owned_rc_temp(cx, expr),
         Expr::If {
             then_branch,
             else_branch: Some(else_branch),

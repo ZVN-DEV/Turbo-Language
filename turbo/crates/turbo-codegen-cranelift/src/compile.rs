@@ -1993,6 +1993,7 @@ pub(crate) fn compile_module<M: Module>(
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
                 buffer_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: f.is_unsafe,
             };
 
@@ -2167,6 +2168,7 @@ pub(crate) fn compile_module<M: Module>(
                     loop_stack: Vec::new(),
                     buffer_scopes: Vec::new(),
                     buffer_loop_depths: Vec::new(),
+                    array_iterations: Vec::new(),
                     is_unsafe: method.is_unsafe,
                 };
 
@@ -2311,6 +2313,7 @@ pub(crate) fn compile_module<M: Module>(
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
                 buffer_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2429,6 +2432,7 @@ pub(crate) fn compile_module<M: Module>(
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
                 buffer_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2641,6 +2645,7 @@ pub(crate) fn compile_module<M: Module>(
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
                 buffer_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2807,6 +2812,7 @@ pub(crate) fn compile_module<M: Module>(
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
                 buffer_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -3149,6 +3155,7 @@ pub(crate) fn compile_module<M: Module>(
                     loop_stack: Vec::new(),
                     buffer_scopes: Vec::new(),
                     buffer_loop_depths: Vec::new(),
+                    array_iterations: Vec::new(),
                     is_unsafe: false,
                 };
                 let entry = cx.builder.create_block();

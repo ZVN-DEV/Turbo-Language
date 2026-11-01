@@ -26,18 +26,24 @@ fn borrowed_root_var_for_return<M: Module>(
         Expr::Ident(name) => cx.vars.get(name).map(|(var, _, _)| *var),
         Expr::FieldAccess { object, .. } => borrowed_root_var_for_return(cx, object),
         Expr::Index { object, .. } => borrowed_root_var_for_return(cx, object),
+        Expr::Cast { expr, .. } => borrowed_root_var_for_return(cx, expr),
         _ => None,
     }
 }
 
-fn return_expr_needs_retain<M: Module>(
+pub(crate) fn return_expr_needs_retain<M: Module>(
     cx: &Ctx<'_, M>,
     expr: &Spanned<Expr>,
     tty: &TurboTy,
 ) -> bool {
     is_rc_managed_type(cx, tty)
-        && borrowed_root_var_for_return(cx, expr)
-            .is_some_and(|var| cx.borrowed_param_vars.contains(&var))
+        && borrowed_root_var_for_return(cx, expr).is_some_and(|var| {
+            cx.borrowed_param_vars.contains(&var)
+                || cx
+                    .array_iterations
+                    .iter()
+                    .any(|iteration| iteration.element == var)
+        })
 }
 
 pub(crate) fn compile_stmt<M: Module>(
@@ -142,15 +148,18 @@ pub(crate) fn compile_stmt<M: Module>(
                     }
                     retain_generic_return_if_needed(cx, v);
                     release_buffer_scopes_from(cx, 0);
+                    release_array_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[v]);
                 } else {
                     release_buffer_scopes_from(cx, 0);
+                    release_array_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[]);
                 }
             } else {
                 release_buffer_scopes_from(cx, 0);
+                release_array_iterations_for_return(cx);
                 release_mutable_param_vars(cx);
                 cx.builder.ins().return_(&[]);
             }

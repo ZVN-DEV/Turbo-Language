@@ -153,6 +153,16 @@ impl Checker {
         // Check the iterable expression
         let iter_ty = self.check_expr(iterable);
 
+        if !matches!(&iter_ty, Ty::Array(_) | Ty::Error)
+            && !matches!(&iterable.node, Expr::Range { .. })
+        {
+            self.error(
+                ErrorCode::E0100,
+                format!("for-in requires an array or range, found `{iter_ty}`"),
+                iterable.span.clone(),
+            );
+        }
+
         // Infer element type from the iterable
         let elem_ty = match &iter_ty {
             Ty::Array(inner) => *inner.clone(),

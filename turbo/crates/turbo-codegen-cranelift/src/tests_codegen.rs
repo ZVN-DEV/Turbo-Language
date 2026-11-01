@@ -203,6 +203,7 @@ fn test_codegen_rejects_pathologically_deep_ast() {
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
                 buffer_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
