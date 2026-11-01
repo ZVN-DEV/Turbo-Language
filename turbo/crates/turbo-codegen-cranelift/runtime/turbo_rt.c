@@ -1287,13 +1287,21 @@ const char* rt_str_char_at(const char *s, long long index) {
     if (!s) {
         rt_str_index_oob(index, 0);
     }
-    size_t len = strlen(s);
-    if (index < 0 || (size_t)index >= len) {
-        rt_str_index_oob(index, len);
+    size_t len = strlen(s), count;
+    rt_unicode_check(tu_validate((const unsigned char *)s, len, &count));
+    if (index < 0 || (uint64_t)index >= (uint64_t)count) {
+        rt_str_index_oob(index, count);
     }
-    char *result = rt_str_alloc(1);
-    result[0] = s[(size_t)index];
-    result[1] = '\0';
+    size_t offset = 0, start = 0;
+    uint32_t cp;
+    for (size_t i = 0; i <= (size_t)index; i++) {
+        start = offset;
+        rt_unicode_check(tu_next((const unsigned char *)s, len, &offset, &cp));
+    }
+    size_t width = offset - start;
+    char *result = rt_str_alloc(width);
+    memcpy(result, s + start, width);
+    result[width] = '\0';
     return result;
 }
 

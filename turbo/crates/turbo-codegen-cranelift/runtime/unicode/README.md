@@ -10,8 +10,11 @@ contextual Final_Sigma. They do not implement case folding, normalization or
 locale tailoring. `trim` uses the Unicode White_Space property. Empty-separator
 `split` returns Unicode scalar values with an empty string at each end (even
 empty input returns two empty strings). Nonempty separators remain literal.
+`char_at` indexes Unicode scalars and reports scalar counts in out-of-bounds
+diagnostics; it returns the complete UTF-8 encoding, including supplementary
+characters and combining marks as individual scalar values.
 `len` continues to count UTF-8 bytes, not UTF-16 units or grapheme clusters.
-Malformed UTF-8 passed to these four operations is a runtime error in both
+Malformed UTF-8 passed to these operations is a runtime error in both
 native modes; the C-string ABI cannot represent embedded NUL.
 
 The engine sizes output with checked arithmetic before the caller allocates

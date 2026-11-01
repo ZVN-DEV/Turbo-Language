@@ -1148,6 +1148,9 @@ mod unicode_tests {
                 "trim" => {
                     rt_str_trim(bad.as_ptr());
                 }
+                "char_at" => {
+                    rt_str_char_at(bad.as_ptr(), 0);
+                }
                 "split_input" => {
                     rt_str_split(bad.as_ptr(), c"".as_ptr().cast());
                 }
@@ -1158,7 +1161,14 @@ mod unicode_tests {
             }
             panic!("malformed UTF-8 was accepted");
         }
-        for operation in ["upper", "lower", "trim", "split_input", "split_separator"] {
+        for operation in [
+            "upper",
+            "lower",
+            "trim",
+            "char_at",
+            "split_input",
+            "split_separator",
+        ] {
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -1221,9 +1231,7 @@ pub(crate) extern "C" fn rt_str_replace(s: *const u8, from: *const u8, to: *cons
 }
 
 pub(crate) extern "C" fn rt_str_char_at(s: *const u8, index: i64) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
+    let s = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
     if index < 0 {
         str_index_oob(index, s.chars().count());
     }

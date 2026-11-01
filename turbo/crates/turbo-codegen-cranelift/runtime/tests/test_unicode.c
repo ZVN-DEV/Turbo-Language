@@ -12,6 +12,7 @@
 extern const char *rt_str_upper(const char *);
 extern const char *rt_str_lower(const char *);
 extern const char *rt_str_trim(const char *);
+extern const char *rt_str_char_at(const char *, long long);
 extern void *rt_str_split(const char *, const char *);
 extern void rt_release(void *);
 extern void rt_arena_begin(void);
@@ -29,6 +30,9 @@ static void native_operations(void) {
     check_string(rt_str_trim("\t\v\f\r\n \u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"), "");
     check_string(rt_str_trim("  x   "), "x");
     check_string(rt_str_trim("\u200Bx\uFEFF"), "\u200Bx\uFEFF");
+    check_string(rt_str_char_at("é𐐀é", 0), "é");
+    check_string(rt_str_char_at("é𐐀é", 1), "𐐀");
+    check_string(rt_str_char_at("é𐐀é", 3), "́");
     const char *inputs[] = {"é𐐀é", "", "é||𐐀|"};
     const char *separators[] = {"", "", "|"};
     const char *parts[][6] = {{"", "é", "𐐀", "e", "́", ""}, {"", ""}, {"é", "", "𐐀", ""}};
@@ -81,7 +85,7 @@ static void invalid_and_overflow(void) {
 }
 
 static void native_rejects_malformed(void) {
-    for (int op = 0; op < 5; op++) {
+    for (int op = 0; op < 6; op++) {
         pid_t pid = fork();
         assert(pid >= 0);
         if (pid == 0) {
@@ -91,6 +95,7 @@ static void native_rejects_malformed(void) {
             if (op == 2) (void)rt_str_trim(bad);
             if (op == 3) (void)rt_str_split(bad, "");
             if (op == 4) (void)rt_str_split("ok", bad);
+            if (op == 5) (void)rt_str_char_at(bad, 0);
             _exit(99);
         }
         int status;

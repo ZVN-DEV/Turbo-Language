@@ -34,6 +34,74 @@ fn evaluator_unicode_counterexamples_have_fixed_native_outputs() {
 }
 
 #[test]
+fn char_at_uses_scalar_boundaries_in_native_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("unicode_char_at.tb");
+    let binary = dir.path().join("unicode_char_at.exe");
+    std::fs::write(&source, "fn main() { let s = \"é𐐀é👩‍💻\" let mut i = 0 while i < 7 { print(char_at(s, i)) i = i + 1 } }").unwrap();
+    let compiler = env!("CARGO_BIN_EXE_turbolang");
+    success(
+        Command::new(compiler)
+            .arg("build")
+            .arg(&source)
+            .arg("-o")
+            .arg(&binary),
+    );
+    for out in [
+        success(Command::new(compiler).arg("run").arg(&source)),
+        success(&mut Command::new(binary)),
+    ] {
+        assert_eq!(out.stdout, "é\n𐐀\ne\ń\n👩\n‍\n💻\n".as_bytes());
+    }
+}
+
+#[test]
+fn char_at_oob_diagnostics_count_scalars_not_bytes() {
+    let compiler = env!("CARGO_BIN_EXE_turbolang");
+    let dir = tempfile::tempdir().unwrap();
+    for (text, index, count) in [
+        ("", 0, 0),
+        ("é", -1, 1),
+        ("é", 1, 1),
+        ("é𐐀", 2, 2),
+        ("é", 2, 2),
+    ] {
+        let source = dir.path().join("oob.tb");
+        let binary = dir.path().join("oob.exe");
+        std::fs::write(
+            &source,
+            format!("fn main() {{ print(char_at(\"{text}\", {index})) }}"),
+        )
+        .unwrap();
+        success(
+            Command::new(compiler)
+                .arg("build")
+                .arg(&source)
+                .arg("-o")
+                .arg(&binary),
+        );
+        let mut jit = Command::new(compiler);
+        jit.arg("run").arg(&source);
+        for mut command in [jit, Command::new(&binary)] {
+            let out = command.env_remove("TURBO_ALLOC_PROFILE").output().unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            assert!(out.stdout.is_empty());
+            let stderr = String::from_utf8(out.stderr).unwrap();
+            assert!(
+                stderr.contains(&format!(
+                    "runtime error[E0602]: string index {index} out of bounds (length {count})"
+                )),
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(&format!("valid indices are 0..{count} (exclusive)")),
+                "{stderr}"
+            );
+        }
+    }
+}
+
+#[test]
 fn pinned_unicode_expansions_context_boundaries_and_ownership() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("unicode.tb");
@@ -77,7 +145,7 @@ fn pinned_unicode_expansions_context_boundaries_and_ownership() {
             expected.push('\n');
         }
     }
-    text.push_str("let mut i = 0 while i < 128 { let s = lower(upper(\"Straße ﬃ İ ΟΣ𐐨\")) let pieces = split(s, \"\") let t = trim(s) assert(len(pieces) > 2) assert(len(t) > 1) i = i + 1 }\n print(len(\"é𐐀é\"))\n}\n");
+    text.push_str("let mut i = 0 while i < 128 { let s = lower(upper(\"Straße ﬃ İ ΟΣ𐐨\")) let pieces = split(s, \"\") let t = trim(s) let c = char_at(\"é𐐀\", 1) assert(len(c) == 4) assert(len(pieces) > 2) assert(len(t) > 1) i = i + 1 }\n print(len(\"é𐐀é\"))\n}\n");
     expected.push_str("9\n");
     std::fs::write(&source, text).unwrap();
     let compiler = env!("CARGO_BIN_EXE_turbolang");
