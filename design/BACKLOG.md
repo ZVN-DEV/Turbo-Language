@@ -110,6 +110,31 @@ backlog remains the tracking surface.
   parent/current parallel and serial runs passed without a masking workaround.
   This is an experimental local checkpoint, not production or Rust-speed promotion.
 
+- [x] **MC-1 — Compact byte-buffer foundation. DONE** in `3007d14` on
+  `codex/owned-buffer-foundation` (user-directed continuation, 2026-11-01).
+  This is the first acceptance slice of Circular ENG-7672, not closure of its
+  broader memory-control gates. Experimental native edition 2027 now supports
+  `Buffer<u8>`, zero-filled `buffer(length)`, checked byte indexing/stores,
+  direct-binding `reserve` and `push`, and concrete named parameters/returns.
+  Ordinary arrays and legacy behavior are unchanged. Separate compact layout
+  descriptors, shared ARC/COW headers and both native runtimes preserve alias
+  snapshots; buffers are not affine, borrowed or zero-RC. Scoped release covers
+  normal exits, returns, shadowing and loop exits. Unsupported element types,
+  erased storage, captures/transfers, casts/await and divergent pinned arguments
+  fail closed; WASM refuses even unused buffer signatures and dead constructors.
+  Independent review exposed pin and alias escape counterexamples; regressions
+  now cover their rejection, including generic enum payload erasure.
+  Fresh verification: 948 workspace tests in each normal/profile mode,
+  407 integration/10 helper skips, 39 native parity, 12 WASM, both strict
+  all-target Clippy modes, fmt, C sanitizers, 52 evaluator and 20 script tests,
+  and all 44 required staged Mac checks. The 32 MiB regression verifies compact
+  payload and no write copy for a unique buffer; it is not a Rust comparison.
+  The documented example passes formatter/idempotence/check/JIT/AOT flows.
+  [Memory-control documentation](../docs/MEMORY-CONTROL.md) records the boundary.
+  Numeric widths, views/transfer, regions, transitive noalloc/no-RC, other native
+  hosts and the tracked parallel JIT SIGBUS remain unqualified. Postfix-Try
+  cleanup has no public edition-2027 syntax regression; no such syntax is claimed.
+
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
   symlinked/non-directory parents must be rejected without modifying user files
