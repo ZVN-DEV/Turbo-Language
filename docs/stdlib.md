@@ -464,6 +464,28 @@ isolated by Turbo's copy-on-write semantics, unlike JavaScript shared arrays.
 The free-function `push(values, 3)` still returns a new array without rebinding
 `values`; this distinction lets legacy functional code retain explicit intent.
 
+Assignable field and indexed receivers also return a length in 2027:
+
+```turbo
+type Box = { values: number[]; };
+
+function main(): void {
+  const box: Box = { values: [1, 2] };
+  const alias = box;
+  const length = box.values.push(3);
+  print(length);             // 3.0
+  print(box.values.length);  // 3.0
+  print(alias.values.length); // 2.0
+}
+```
+
+The receiver and indices are captured once before the argument. If argument
+evaluation replaces the root or an intermediate value, that replacement is not
+overwritten; the result is the captured array's new length. Non-assignable
+receivers and mutations through captured closure values are rejected. Nested
+writeback can allocate ancestor copies; this is not a no-allocation contract.
+The separate WASM backend currently rejects nested method-push results.
+
 ### sort
 
 ```turbo

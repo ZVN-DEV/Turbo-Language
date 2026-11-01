@@ -599,8 +599,14 @@ def qualify_native_semantics(cli: Path, workspace: Path) -> list[Step]:
               print(box.values.push(3));
               print(box.values.length);
               print(alias.values.length);
+              const grid = [[1]];
+              grid[0].push(2);
+              grid[0].push(3);
+              print(grid[0].push(4));
+              print(grid[0].length);
+              print(grid[0][3]);
             }
-        ''', "3.0\n3.0\n2.0\n"),
+        ''', "3.0\n3.0\n2.0\n4.0\n4.0\n4.0\n"),
         ("Unicode", "unicode", '''
             function main(): void {
               print(upper("Straße"));

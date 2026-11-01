@@ -57,11 +57,49 @@ memory that will disappear at request completion. Heap-backed callbacks remain
 supported. `spawn` accepts at most 64 arguments, matching its ownership masks.
 Active routes retain their handlers; there is no server-teardown API yet.
 
-Array binding methods such as `items.push(value)` return the new length.
-Field-receiver push (`box.items.push(value)`) currently supports statement use
-only; consuming its returned length is rejected. This avoids bypassing nested
-copy-on-write writeback. Use an explicit array binding when a returned length
-is needed; full field-receiver value support remains roadmap work.
+Array binding methods such as `items.push(value)` and assignable nested receivers
+such as `box.items.push(value)` or `boxes[index].items.push(value)` return the new
+length. Receivers and indices are evaluated once before the argument. Append
+operates on that captured receiver; if the argument replaces its root or an
+intermediate value, the replacement remains visible and the result is still the
+captured receiver's new length. Alias isolation and immutable closure captures
+are preserved. Non-assignable receivers are rejected. Functional free
+`push(array, value)` returns a new array rather than changing its input.
+
+Nested writeback can copy ancestor records even on an otherwise unique path;
+this is not a zero-allocation or zero-copy guarantee. Shared-array copies retain
+spare capacity and grow only when full, avoiding capacity growth on every copy.
+The native nested-push capability is not yet implemented by the separate WASM
+backend; it fails explicitly there.
+
+### Native Unicode contract
+
+JIT and native AOT use one pinned Unicode 17.0.0 engine and dataset, independent
+of the compiler's Rust Unicode version and the process locale. `upper` and
+`lower` perform full default case conversion, including expansions and contextual
+Greek final sigma; `trim` uses Unicode White_Space. Empty-separator `split`
+returns Unicode scalar values with leading and trailing empty elements, including
+two empty elements for empty input. `char_at` indexes complete Unicode scalars;
+`len` still counts UTF-8 bytes. These are not JavaScript UTF-16 or grapheme rules.
+
+These operations require valid, NUL-free UTF-8; malformed UTF-8 is rejected at
+the runtime boundary. The C-string ABI still cannot represent embedded NUL.
+Locale-specific casing, normalization, case folding and whole-language WASM
+Unicode parity are not implied. Pinned sources, license, generator and audit
+are in the [runtime Unicode directory](../turbo/crates/turbo-codegen-cranelift/runtime/unicode/README.md).
+
+### Native layout/lowering foundation
+
+The first descriptor-backed native array path preserves the existing eight-byte
+element slots and ARC headers. Concrete primitive reads and writes carry their
+element type, source span, layout identity and scalar-copy policy through a
+checked internal boundary. Managed and ambiguous erased-integer paths retain
+their existing lowering. Exact object-layout and old/new bit-pattern tests cover
+this bounded slice; it is not compact array storage or a new general typed IR.
+
+Owned compact buffers, borrowing/views, regions and transitive no-allocation
+checking remain separate planned capabilities. Ordinary arrays do not acquire
+new lifetime annotations or a changed ABI from this foundation.
 
 ## Windows
 

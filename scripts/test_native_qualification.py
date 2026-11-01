@@ -155,7 +155,7 @@ class NativeQualificationUnitTests(unittest.TestCase):
                 oracles = [options["expect_stdout"] for name, options in seen if label in name and "expect_stdout" in options]
                 self.assertEqual(len(oracles), 2)
                 self.assertEqual(oracles[0], oracles[1])
-            self.assertTrue(any(options.get("expect_stdout") == "3.0\n3.0\n2.0\n" for _, options in seen))
+            self.assertTrue(any(options.get("expect_stdout") == "3.0\n3.0\n2.0\n4.0\n4.0\n4.0\n" for _, options in seen))
 
     def test_sqlite_reopens_database_in_separate_invocations(self):
         with tempfile.TemporaryDirectory() as temp:

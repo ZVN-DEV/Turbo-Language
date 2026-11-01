@@ -214,17 +214,20 @@ Future slices must close these gaps rather than deleting them from the report.
 The purpose of this slice is reliable evidence on existing code—not an easier
 definition of the master plan's success.
 
-### Known Unicode parity work (not covered by the token fixture)
+### Historical Unicode parity gaps (not covered by the token fixture)
 
-Current JIT `upper`/`lower`/`trim` use Rust Unicode operations; the AOT C
-counterparts only change ASCII case and trim space/tab/CR/LF. Empty-separator
-`split` also differs (Rust scalar boundaries with empty ends versus C byte
-elements). These are unresolved runtime behavior gaps, not a license to claim
-general Unicode parity from this benchmark. The fixed corpus and oracle reject
+The four native gaps below are now covered by the pinned Unicode 17.0.0 engine
+shared by JIT and AOT and by fixed-output native regressions in
+`turbo/crates/turbo-cli/tests/native_unicode.rs`. Case conversion includes
+expansions and contextual final sigma; trim uses White_Space and empty-separator
+split uses scalar boundaries with empty ends. Scalar `char_at` also has native
+regressions. The [engine contract and audit](../turbo/crates/turbo-codegen-cranelift/runtime/unicode/README.md)
+remain separate evidence, not general Unicode qualification from this benchmark.
+The fixed corpus and oracle reject
 NUL, non-UTF-8 and whitespace outside the shared ASCII-margin subset. Literal
 label replacement is the declared log-processing task, **not** a substitute
-implementation of Unicode case folding or normalization. G1 native semantic
-parity must settle and test these operations before broader qualification.
+implementation of Unicode case folding or normalization. This native fix does
+not settle separate WASM behavior, locale tailoring or normalization.
 
 Native probe on the unchanged compiler at `5e1c1ba` confirmed these differences:
 

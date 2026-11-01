@@ -15,6 +15,16 @@ busywork. It was seeded from the 2026-06-28 product review + 0.9.2 hardening spr
 
 ## P1 — correctness & credibility
 
+The 2026-10-31 request authorizes building the four reviewed native-language
+gaps, not unrelated desktop/game/kernel/cloud work. Circular now exposes the
+TurboLang project and is the execution source of truth: the plan **Turbo native
+gaps delivery — 2026-10-31** tracks ENG-7670 (lvalue push), ENG-7668 (native
+Unicode), ENG-7669 (performance evidence), ENG-7671 (layout/typed lowering),
+ENG-7672 (progressive memory control), and ENG-7673 (target qualification).
+The older no-Circular and paused-goal notes below describe historical checkpoints.
+Existing acceptance specifications and this repository's delivery receipts remain
+product evidence; do not interpret the new request as completion of any gate.
+
 ### Astra corrective slices (authorized 2026-09-25)
 
 Historical user-directed surface exploration (2026-09-30): the throwaway branch
@@ -75,12 +85,30 @@ backlog remains the tracking surface.
   Linux/Windows execution qualification and broad WASM ownership remain outside
   this checkpoint; AOT request-arena callbacks cannot escape via spawn/routes.
 
-- [ ] **UQ-2 — Field-receiver push results without bypassing COW.**
+- [x] **UQ-2 — Field-receiver push results without bypassing COW. DONE**
+  Tracked as Circular ENG-7670; implementation `461a719`, coordinated runtime
+  capacity/atomic repairs, and indexed ownership correction `2649643` are
+  integrated locally. Both independent reviewers approve the corrected bounded
+  contract (code APPROVE, architecture CLEAR).
   Make `const length = box.items.push(value)` return the new length with receiver
   and RHS evaluated once, captured mutation rejected, and detached/rebound root
-  semantics preserved. Current value-position use is explicitly unsupported;
-  statement-position field push remains supported. Add alias, RHS-rebind and
+  semantics preserved. The new native lowering supports value-position use;
+  the separate WASM backend still rejects it. Add alias, RHS-rebind and
   allocation-balance regressions before changing the lowering.
+  Repeated unique index pushes exposed a missing incoming child reference during
+  parent-array COW; two failing-before regressions now cover that handoff plus
+  deeper/mixed managed paths. Final combined gates pass: 932 workspace tests in
+  each normal/profile mode, 407 integration with 10 helper skips, 39 native
+  parity, 12 WASM, both all-target Clippy modes and fmt. C runtime sanitizers,
+  the pinned Unicode audit, 20 script tests and 52 evaluator tests pass (one
+  evaluator native holdout is opt-in). The repaired indexed reproduction also
+  passes with the linked C runtime under ASan/UBSan; generated Cranelift code is
+  not itself sanitizer-instrumented. The installed Mac toolchain passes all 44
+  required checks, including repeated indexed push; the Windows-only contract is
+  explicitly not run. Nested ancestor copies remain a cost, not a zero-copy claim.
+  One unreproduced parallel Mac JIT SIGBUS remains tracked in ENG-7677; subsequent
+  parent/current parallel and serial runs passed without a masking workaround.
+  This is an experimental local checkpoint, not production or Rust-speed promotion.
 
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
@@ -165,7 +193,7 @@ Release-closeout checkpoint: JSON serializer concat intermediates and owned temp
   - Observer/v2 fixture slice committed in `2c8d9f1`:32MiB logical byte-buffer scan/update/checksum and2,097,152-operation integer/string hashmap churn, with pinned sources and independent oracles. Default-sized AOT/Rust smoke and small JIT/AOT/Rust checks pass;28 evaluator tests pass. Full normal workspace tests,351 integration/10 helper skips,37 native parity, Clippy/fmt and C ASan/UBSan pass. Code review APPROVE; architecture WATCH remains specifically for incomplete whole-heap/source/host qualification, not an identified code blocker.
   - Particle/v3 slice:10,000 seeded managed particles with32,768 exact dyadic fixed steps; safe Rust inline-AoS counterpart and independent closed-form integer oracle. Default AOT/Rust output checks pass; real-fixture JIT/AOT/Rust regression covers five parameter combinations through65,536 steps plus invalid input.31 evaluator tests, full workspace,351 integration/10 helper skips,37 native parity, Clippy/fmt pass. Independent code review APPROVE and slice architecture CLEAR; broader whole-heap/source/host WATCH is unchanged. Retained [512-step allocation diagnostic](../benchmarks/results/g2-particle-allocation-20260906/):5,130,018 shared-header allocations/frees in both modes, not a whole-heap or performance qualification. Five of11 fixtures are runnable; JSON/string/tree/SQLite/HTTP/worker and broader measurement coverage remain. G2.1 is not complete.
   - Particle slice committed in `5e1c1ba`. String/v4 slice adds1,048,576 visits over a pinned UTF-8 log-token corpus with explicit ASCII-margin/literal-replacement semantics and independent weighted-record oracle. Real-fixture JIT/AOT/Rust tests cover the golden corpus, alternate combining/ZWJ/mixed-script corpus and invalid steps;34 evaluator tests, full workspace,351 integration/10 helper skips,37 parity, Clippy/fmt pass. Default-sized native output smoke passes; independent code APPROVE and slice architecture CLEAR. Six of11 fixtures now run; JSON/tree/SQLite/HTTP/worker, full memory coverage and broader qualification remain.
-  - **Unresolved G1 native Unicode parity defects exposed during E2:** JIT/AOT differ for `upper("Straße")`, `lower("É")`, NBSP trimming and empty-separator UTF-8 splitting. Actual probe outputs and reproduction steps are retained in [EVALUATOR.md](../benchmarks/EVALUATOR.md#known-unicode-parity-work-not-covered-by-the-token-fixture). These must be corrected under the native semantic-parity work; the bounded token fixture does not certify or close them. No runtime behavior was changed by the string benchmark slice.
+  - **Historical G1 native Unicode parity defects exposed during E2:** JIT/AOT differed for `upper("Straße")`, `lower("É")`, NBSP trimming and empty-separator UTF-8 splitting. Original probe outputs remain in [EVALUATOR.md](../benchmarks/EVALUATOR.md#historical-unicode-parity-gaps-not-covered-by-the-token-fixture). Circular ENG-7668 now supplies a pinned native Unicode engine, fixed-output/context regressions and independent scalar audit; combined verification is recorded by the current delivery. The earlier bounded token benchmark itself did not certify or close these defects. Separate WASM and broader Unicode capabilities remain distinct contracts.
   - String slice committed in `ce06242`. **Tree prerequisite corrective slice:** a two-node recursive struct aborted the compiler from unbounded inline cleanup generation, and recursive/forward enum payloads vanished during type resolution. Added two-phase nominal resolution, arity-preserving diagnostics and private recursive cleanup helpers without changing headers/field layout. Allocation regressions exposed and fixed unbalanced readonly-call references, `??` temporary ownership and payload-free enum-constructor ownership; late-argument reassignment is protected across named/method/UFCS/indirect calls, including mutable hashmap function-value adapters. Nested generic inference preserves the existing generic-array-index program and rejects inconsistent bindings/bound failures. Six200-round native ownership fixtures pass valid identical JIT/AOT profiles with zero live tracked allocations; separate function-value tests cover argument safety, not closure/environment reclamation. Fresh gates: workspace,358 integration/10 helper skips,37 parity, normal/profile Clippy, fmt, C ASan/UBSan,34 evaluator tests and all6 existing benchmark output oracles pass. Independent architecture CLEAR and final code review APPROVE after fixing review findings. Tree timing fixture is still pending, so the runnable count stays6/11; G2.1 and the aggregate remain open.
   - Tree prerequisites committed in `fb118a0`. **Tree/v5 fixture:** sixteen seeded depth19 recursive enum trees,1,048,575 nodes each, with construction/postorder hashing/drop included. Rust uses safe boxed nodes; the independent oracle uses flat breadth-first construction and bottom-up reduction. JIT/AOT/Rust fixtures pass five small parameter combinations and invalid bounds. Profile tests require zero live allocations and identical counters, with the same peak for one versus four same-depth rounds; evaluator profiles enforce the zero-live contract and retain rejected raw records. The [full-size diagnostic](../benchmarks/results/g2-tree-diagnostic-20260906/) records16,777,204 tracked allocations/frees in each mode, zero live and peak1,048,575; its one-pair timing is explicitly not qualification.37 evaluator tests, workspace,358 integration/10 helper skips,37 parity, normal/profile Clippy and fmt pass. Independent architecture CLEAR and final code review APPROVE. Seven of11 fixtures now run; JSON/SQLite/HTTP/worker and broader G2/G3 qualification remain open.
   - Tree/v5 committed in `4d1054c`. **JSON extraction prerequisite:** AOT `json_get(json_stringify(...))` failed escaped-text round trips that JIT passed. Replaced the loose C lookup scanner with bounded complete-object validation, decoded UTF-8/Unicode-escape keys/values, last-duplicate selection and complete raw spans for nested values. Invalid escapes, malformed tails, invalid UTF-8, non-finite numbers and over-depth containers reject consistently in the covered corpus; long finite numeric tokens and underflow are accepted. Validation-only string scans allocate no decoded buffers; local numeric locales avoid global locale mutation. Shared decoder also fixes root-string escapes. C ASan and CLI serde-oracle/mutation/zero-live-ARC tests pass, plus workspace,358 integration/10 helper skips,37 parity, normal/profile Clippy/fmt and37 evaluator tests. Independent code APPROVE and architecture CLEAR. Canonical non-string formatting, raw-NUL ABI behavior, parse-once typed JSON values and the timed JSON fixture remain open; benchmark count is unchanged at7/11.
