@@ -99,6 +99,7 @@ fn type_expr_mentions_type_param(ty: &TypeExpr, type_params: &[String]) -> bool 
         TypeExpr::Array(inner)
         | TypeExpr::Buffer(inner)
         | TypeExpr::View(inner)
+        | TypeExpr::MutView(inner)
         | TypeExpr::Optional(inner)
         | TypeExpr::Future(inner) => type_expr_mentions_type_param(&inner.node, type_params),
         TypeExpr::Result { ok_type, err_type } => {
@@ -252,6 +253,28 @@ pub(crate) fn compile_module<M: Module>(
     main_linkage: Linkage,
     rename_main: bool,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    // New writable capabilities require actual semantic validation even for
+    // direct backend callers. `prepared` only selects the AST shape to check;
+    // it is not a proof token and never skips the checker. Preserve historical
+    // sema-bypass behavior for modules without the new capability surface.
+    let validated = if crate::buffer_contract::module_uses_mut_view(ast_module) {
+        let (prepared, checked) = if ast_module.prepared {
+            (None, turbo_sema::check_library(ast_module))
+        } else {
+            let (prepared, checked) = turbo_sema::prepare(ast_module, true);
+            (Some(prepared), checked)
+        };
+        if let Some(error) = checked.errors.first() {
+            return Err(CodegenError {
+                code: error.code,
+                message: error.message.clone(),
+            });
+        }
+        prepared
+    } else {
+        None
+    };
+    let ast_module = validated.as_ref().unwrap_or(ast_module);
     if crate::buffer_contract::module_has_view_abi(ast_module) {
         return Err(CodegenError {
             code: ErrorCode::E0403,
@@ -321,6 +344,7 @@ pub(crate) fn compile_module<M: Module>(
         ),
         ("rt_buffer_reserve", vec![ptr_type, types::F64], ptr_type),
         ("rt_buffer_push", vec![ptr_type, types::I64], ptr_type),
+        ("rt_buffer_unique_for_view", vec![ptr_type], ptr_type),
     ] {
         declare_rt_fn(module, &mut rt_fns, name, &params, Some(result))?;
     }

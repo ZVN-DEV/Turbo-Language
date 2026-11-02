@@ -172,7 +172,7 @@ impl Checker {
                 value,
             } => {
                 let view_root = self.view_initializer_root(value);
-                if let Some(root) = view_root {
+                if let Some((root, kind)) = view_root {
                     if *mutable || self.scopes.last().is_some_and(|s| s.has_defer) {
                         self.error(
                             ErrorCode::E0531,
@@ -182,18 +182,10 @@ impl Checker {
                     }
                     // Freeze before evaluating either bound; shadowing the
                     // receiver during argument evaluation cannot retarget it.
-                    if let Some(scope) = self.scopes.last_mut() {
-                        scope.loans.push(root);
-                    } else {
-                        self.error(
-                            ErrorCode::E0531,
-                            "View requires a lexical function scope".into(),
-                            stmt.span.clone(),
-                        );
-                    }
+                    self.reserve_view_loan(root, kind, &stmt.span);
                 }
                 if let Some(annotation) = ty {
-                    if !matches!(annotation.node, TypeExpr::View(_)) {
+                    if !matches!(annotation.node, TypeExpr::View(_) | TypeExpr::MutView(_)) {
                         self.reject_view_annotation(annotation);
                     }
                 }
@@ -297,10 +289,16 @@ impl Checker {
                     },
                     &stmt.span,
                 );
-                if let Some(root) = view_root {
+                if let Some((root, kind)) = view_root {
                     if let Some(id) = self.binding_id(name) {
                         if let Some(scope) = self.scopes.last_mut() {
-                            scope.view_roots.insert(id, root);
+                            if kind == crate::buffer_view::LoanKind::Shared {
+                                scope.view_roots.insert(id, root);
+                            } else if let Some(loan) =
+                                scope.loans.iter_mut().rev().find(|loan| loan.root == root)
+                            {
+                                loan.kind = crate::buffer_view::LoanKind::Exclusive;
+                            }
                         }
                     }
                 }

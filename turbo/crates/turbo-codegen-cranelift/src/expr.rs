@@ -822,7 +822,7 @@ fn compile_expr_inner<M: Module>(
             } else if let Some(tail) = tail_expr {
                 let result = compile_expr(cx, tail)?;
                 if let Some((value, tty)) = result.as_ref() {
-                    if *tty == TurboTy::View {
+                    if matches!(tty, TurboTy::View | TurboTy::MutView) {
                         return Err(CodegenError {
                             code: ErrorCode::E0403,
                             message: "View-valued blocks cannot cross a lexical boundary".into(),
@@ -1274,6 +1274,38 @@ fn compile_expr_inner<M: Module>(
             index,
             value,
         } => {
+            if static_expr_turbo_ty(cx, object) == Some(TurboTy::MutView) {
+                let (descriptor, _) = compile_expr(cx, object)?.ok_or_else(|| CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "MutView requires a named receiver".into(),
+                })?;
+                let data = cx
+                    .builder
+                    .ins()
+                    .load(cx.ptr_type, MemFlags::new(), descriptor, 0);
+                let length = cx
+                    .builder
+                    .ins()
+                    .load(types::I64, MemFlags::new(), descriptor, 8);
+                let (idx, index_ty) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "MutView index must produce a value".into(),
+                })?;
+                let (byte, byte_ty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "MutView assignment must produce a byte".into(),
+                })?;
+                if byte_ty != TurboTy::U8 {
+                    return Err(CodegenError {
+                        code: ErrorCode::E0403,
+                        message: "MutView assignment expects u8".into(),
+                    });
+                }
+                let idx = checked_view_index(cx, idx, &index_ty, length, false)?;
+                let ptr = cx.builder.ins().iadd(data, idx);
+                cx.builder.ins().store(MemFlags::new(), byte, ptr, 0);
+                return Ok(None);
+            }
             if static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer) {
                 return compile_buffer_mutation(cx, object, "rt_buffer_set", &[index, value]);
             }
@@ -1795,7 +1827,7 @@ fn compile_expr_inner<M: Module>(
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
-            if arr_tty == TurboTy::View {
+            if matches!(arr_tty, TurboTy::View | TurboTy::MutView) {
                 let data = cx.builder.ins().load(cx.ptr_type, MemFlags::new(), arr, 0);
                 let length = cx.builder.ins().load(types::I64, MemFlags::new(), arr, 8);
                 let (idx, tty) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
@@ -2036,7 +2068,7 @@ fn compile_expr_inner<M: Module>(
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
 
-            if obj_tty == TurboTy::View && field == "length" {
+            if matches!(obj_tty, TurboTy::View | TurboTy::MutView) && field == "length" {
                 let length = cx
                     .builder
                     .ins()
@@ -3368,6 +3400,77 @@ fn checked_view_index<M: Module>(
     Ok(index)
 }
 
+fn compile_mut_view<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    object: &Spanned<Expr>,
+    args: &[Spanned<Expr>],
+) -> Result<MaybeTyped, CodegenError> {
+    let Expr::Ident(name) = &object.node else {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "MutView requires a named Buffer receiver".into(),
+        });
+    };
+    if !args.is_empty() && args.len() != 2 {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "viewMut requires zero or two bounds".into(),
+        });
+    }
+    // Capture identity before evaluating bounds, which can introduce shadows.
+    // Semantic reservation forbids invalidation, so no artificial ARC pin is needed.
+    let (owner, _, ty) = cx.vars.get(name).cloned().ok_or_else(|| CodegenError {
+        code: ErrorCode::E0403,
+        message: "MutView requires a named Buffer receiver".into(),
+    })?;
+    if ty != TurboTy::Buffer {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "MutView requires Buffer<u8>".into(),
+        });
+    }
+    let old = cx.builder.use_var(owner);
+    let length = cx.builder.ins().load(
+        types::I64,
+        MemFlags::new(),
+        old,
+        crate::layout::ByteBufferLayout::LENGTH_OFFSET,
+    );
+    let mut bounds = Vec::new();
+    for arg in args {
+        bounds.push(compile_expr(cx, arg)?.ok_or_else(|| CodegenError {
+            code: ErrorCode::E0403,
+            message: "MutView bound must produce a value".into(),
+        })?);
+    }
+    let (start, length) = if bounds.len() == 2 {
+        let start = checked_view_index(cx, bounds[0].0, &bounds[0].1, length, true)?;
+        let end = checked_view_index(cx, bounds[1].0, &bounds[1].1, length, true)?;
+        let ordered = cx
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThanOrEqual, start, end);
+        view_guard(cx, ordered, start, end);
+        (start, cx.builder.ins().isub(end, start))
+    } else {
+        (cx.builder.ins().iconst(types::I64, 0), length)
+    };
+    // All range checks dominate allocation, owner replacement and addressing.
+    let function = cx
+        .module
+        .declare_func_in_func(cx.rt_fns["rt_buffer_unique_for_view"], cx.builder.func);
+    let call = cx.builder.ins().call(function, &[old]);
+    let unique = cx.builder.inst_results(call)[0];
+    release_slot_if_replaced(cx, old, unique, &TurboTy::Buffer);
+    cx.builder.def_var(owner, unique);
+    let data = cx
+        .builder
+        .ins()
+        .iadd_imm(unique, crate::layout::ByteBufferLayout::DATA_OFFSET as i64);
+    let data = cx.builder.ins().iadd(data, start);
+    compile_view_descriptor(cx, data, length, TurboTy::MutView)
+}
+
 fn compile_view<M: Module>(
     cx: &mut Ctx<'_, M>,
     object: &Spanned<Expr>,
@@ -3432,6 +3535,15 @@ fn compile_view<M: Module>(
     } else {
         (data, length)
     };
+    compile_view_descriptor(cx, data, length, TurboTy::View)
+}
+
+fn compile_view_descriptor<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    data: Value,
+    length: Value,
+    ty: TurboTy,
+) -> Result<MaybeTyped, CodegenError> {
     let slot = cx
         .builder
         .create_sized_stack_slot(cranelift::codegen::ir::StackSlotData::new(
@@ -3442,7 +3554,7 @@ fn compile_view<M: Module>(
     cx.builder.ins().stack_store(data, slot, 0);
     cx.builder.ins().stack_store(length, slot, 8);
     let descriptor = cx.builder.ins().stack_addr(cx.ptr_type, slot, 0);
-    Ok(Some((descriptor, TurboTy::View)))
+    Ok(Some((descriptor, ty)))
 }
 
 fn compile_buffer_mutation<M: Module>(
@@ -4122,10 +4234,12 @@ fn compile_call<M: Module>(
     callee: &Spanned<Expr>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    if args
-        .iter()
-        .any(|arg| static_expr_turbo_ty(cx, arg) == Some(TurboTy::View))
-    {
+    if args.iter().any(|arg| {
+        matches!(
+            static_expr_turbo_ty(cx, arg),
+            Some(TurboTy::View | TurboTy::MutView)
+        )
+    }) {
         return Err(CodegenError {
             code: ErrorCode::E0403,
             message: "View cannot cross a function or builtin argument boundary".into(),
@@ -4162,6 +4276,9 @@ fn compile_call<M: Module>(
             )
         {
             return compile_view(cx, object, args);
+        }
+        if field == "viewMut" && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer) {
+            return compile_mut_view(cx, object, args);
         }
         if (field == "push" || field == "reserve")
             && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer)
@@ -4613,6 +4730,9 @@ fn static_expr_turbo_ty<M: Module>(cx: &Ctx<'_, M>, expr: &Spanned<Expr>) -> Opt
                 None
             }
             Expr::FieldAccess { object, field } => {
+                if field == "viewMut" && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer) {
+                    return Some(TurboTy::MutView);
+                }
                 if field == "view"
                     && matches!(
                         static_expr_turbo_ty(cx, object),
@@ -4640,7 +4760,7 @@ fn static_expr_turbo_ty<M: Module>(cx: &Ctx<'_, M>, expr: &Spanned<Expr>) -> Opt
         }
         Expr::Index { object, .. } => match static_expr_turbo_ty(cx, object)? {
             TurboTy::Array(inner) => Some(*inner),
-            TurboTy::Buffer | TurboTy::View => Some(TurboTy::U8),
+            TurboTy::Buffer | TurboTy::View | TurboTy::MutView => Some(TurboTy::U8),
             _ => None,
         },
         Expr::Block {

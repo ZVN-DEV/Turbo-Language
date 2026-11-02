@@ -270,7 +270,9 @@ impl Checker {
                 index.span.clone(),
             );
         }
-        if let Some(idx) = const_number(&index.node).filter(|_| obj_ty != Ty::View) {
+        if let Some(idx) =
+            const_number(&index.node).filter(|_| !matches!(obj_ty, Ty::View | Ty::MutView))
+        {
             if !idx.is_finite() || idx.fract() != 0.0 {
                 self.error(
                     ErrorCode::E0123,
@@ -298,7 +300,7 @@ impl Checker {
         }
         match &obj_ty {
             Ty::Array(inner) => *inner.clone(),
-            Ty::Buffer | Ty::View => Ty::U8,
+            Ty::Buffer | Ty::View | Ty::MutView => Ty::U8,
             Ty::Error => Ty::Error,
             _ => {
                 self.error(
@@ -445,8 +447,8 @@ impl Checker {
         match &obj_ty {
             Ty::Array(_) if field == "length" => Ty::F64,
             Ty::Buffer if field == "length" || field == "capacity" => Ty::F64,
-            Ty::View if field == "length" => Ty::F64,
-            Ty::View => {
+            Ty::View | Ty::MutView if field == "length" => Ty::F64,
+            Ty::View | Ty::MutView => {
                 self.error(
                     ErrorCode::E0531,
                     "View only exposes indexed reads, length and named subviews".into(),

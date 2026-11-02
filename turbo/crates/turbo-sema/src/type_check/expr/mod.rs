@@ -911,7 +911,22 @@ impl Checker {
         } else if let Expr::FieldAccess { object, field } = &callee.node {
             // Method call: object.method(args) — fallback for non-UFCS path
             let obj_ty = self.check_view_receiver(object);
-            if matches!(obj_ty, Ty::Buffer | Ty::View) && field == "view" {
+            if matches!(obj_ty, Ty::Buffer | Ty::View | Ty::MutView)
+                && matches!(field.as_str(), "view" | "viewMut")
+            {
+                if obj_ty == Ty::MutView || (field == "viewMut" && obj_ty != Ty::Buffer) {
+                    self.error(
+                        ErrorCode::E0531,
+                        "MutView aliases, subviews, conversions and reborrows are not supported"
+                            .into(),
+                        expr.span.clone(),
+                    );
+                }
+                if field == "viewMut" {
+                    if let Expr::Ident(name) = &object.node {
+                        self.check_push_mutation_root(name, &object.span);
+                    }
+                }
                 if !matches!(object.node, Expr::Ident(_)) {
                     self.error(
                         ErrorCode::E0531,
@@ -943,7 +958,11 @@ impl Checker {
                         );
                     }
                 }
-                return Ty::View;
+                return if field == "viewMut" {
+                    Ty::MutView
+                } else {
+                    Ty::View
+                };
             }
             if obj_ty == Ty::Buffer && (field == "push" || field == "reserve") {
                 if let Expr::Ident(target) = &object.node {
@@ -1335,7 +1354,7 @@ impl Checker {
         self.reject_borrowed_owner(target, &expr.span);
 
         let target_exists = if let Some(info) = self.lookup_var(target) {
-            if info.ty == Ty::View {
+            if matches!(info.ty, Ty::View | Ty::MutView) {
                 self.error(
                     ErrorCode::E0531,
                     "View bindings cannot be reassigned".into(),
@@ -1537,17 +1556,21 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_view_receiver(object);
         let idx_ty = self.check_expr(index);
         if let Expr::Ident(name) = &object.node {
             self.reject_borrowed_owner(name, &expr.span);
         }
-        if obj_ty == Ty::Buffer
+        if matches!(obj_ty, Ty::Buffer | Ty::MutView)
             && (crate::buffer_safety::contains_nonlocal_exit(index)
                 || crate::buffer_safety::contains_nonlocal_exit(value))
         {
             self.error(
-                ErrorCode::E0100,
+                if obj_ty == Ty::MutView {
+                    ErrorCode::E0531
+                } else {
+                    ErrorCode::E0100
+                },
                 "Buffer assignment index/RHS cannot return, propagate errors, break, or continue"
                     .into(),
                 expr.span.clone(),
@@ -1589,7 +1612,14 @@ impl Checker {
 
         // Check object is array and value type matches element type
         match &obj_ty {
-            Ty::Buffer => {
+            Ty::View => {
+                self.error(
+                    ErrorCode::E0531,
+                    "View only supports indexed reads; use an exclusive MutView for writes".into(),
+                    object.span.clone(),
+                );
+            }
+            Ty::Buffer | Ty::MutView => {
                 if !matches!(&object.node, Expr::Ident(_)) {
                     self.error(ErrorCode::E0501, "Buffer mutation requires a direct binding receiver; nested receivers are not supported".into(), object.span.clone());
                 }

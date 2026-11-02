@@ -99,6 +99,7 @@ impl PrepareCtx {
             TypeExpr::Unit => Some(Ty::Unit),
             TypeExpr::Buffer(_) => Some(Ty::Buffer),
             TypeExpr::View(_) => Some(Ty::View),
+            TypeExpr::MutView(_) => Some(Ty::MutView),
             TypeExpr::Array(inner) => self
                 .resolve_type(&inner.node)
                 .map(|inner| Ty::Array(Box::new(inner))),
@@ -323,16 +324,20 @@ impl PrepareCtx {
             }
             Expr::Call { callee, args } => {
                 if let Expr::FieldAccess { object, field } = &mut callee.node {
-                    if field == "view"
+                    if matches!(field.as_str(), "view" | "viewMut")
                         && matches!(
                             self.prepare_expr_with(object, None),
-                            Some(Ty::Buffer | Ty::View)
+                            Some(Ty::Buffer | Ty::View | Ty::MutView)
                         )
                     {
                         for arg in args {
                             self.prepare_expr_with(arg, None);
                         }
-                        return Some(Ty::View);
+                        return Some(if field == "viewMut" {
+                            Ty::MutView
+                        } else {
+                            Ty::View
+                        });
                     }
                 }
                 if matches!(&callee.node, Expr::Ident(name) if name == "buffer" && self.lookup(name).is_none() && !self.signatures.contains_key(name))
@@ -345,7 +350,7 @@ impl PrepareCtx {
                 let shadows_global =
                     matches!(&callee.node, Expr::Ident(name) if self.lookup(name).is_some());
                 if !shadows_global
-                    || matches!(&callee.node, Expr::Ident(name) if name == "view" && callee.span.start > span.start)
+                    || matches!(&callee.node, Expr::Ident(name) if matches!(name.as_str(), "view" | "viewMut") && callee.span.start > span.start)
                 {
                     if let Some(replacement) = self.prepare_special_call(callee, args, &span) {
                         expr.node = replacement.0;
@@ -378,7 +383,7 @@ impl PrepareCtx {
             }
             Expr::FieldAccess { object, field } if field == "length" => {
                 let object_ty = self.prepare_expr_with(object, None);
-                if matches!(object_ty, Some(Ty::Buffer | Ty::View)) {
+                if matches!(object_ty, Some(Ty::Buffer | Ty::View | Ty::MutView)) {
                     Some(Ty::F64)
                 } else if matches!(object_ty, Some(Ty::Array(_))) {
                     let len_call = Expr::Call {
@@ -498,7 +503,7 @@ impl PrepareCtx {
                 self.prepare_expr_with(index, Some(&Ty::F64));
                 match obj_ty {
                     Some(Ty::Array(inner)) => Some(*inner),
-                    Some(Ty::Buffer | Ty::View) => Some(Ty::U8),
+                    Some(Ty::Buffer | Ty::View | Ty::MutView) => Some(Ty::U8),
                     _ => None,
                 }
             }
@@ -708,12 +713,12 @@ impl PrepareCtx {
         if let Expr::Ident(name) = &callee.node {
             // Parser UFCS retains method-token provenance in the callee span.
             // A free `view(bytes)` is still a user call, not this intrinsic.
-            if name == "view"
+            if matches!(name.as_str(), "view" | "viewMut")
                 && callee.span.start > span.start
                 && !args.is_empty()
                 && matches!(
                     self.prepare_expr_with(&mut args[0], None),
-                    Some(Ty::Buffer | Ty::View)
+                    Some(Ty::Buffer | Ty::View | Ty::MutView)
                 )
             {
                 let object = Box::new(args.remove(0));
@@ -731,7 +736,11 @@ impl PrepareCtx {
                         )),
                         args: std::mem::take(args),
                     },
-                    Ty::View,
+                    if name == "viewMut" {
+                        Ty::MutView
+                    } else {
+                        Ty::View
+                    },
                 ));
             }
             if (name == "push" || name == "reserve")
@@ -911,7 +920,7 @@ impl PrepareCtx {
             },
             Expr::FieldAccess { object, field } => match self.expr_type_hint(&object.node) {
                 Some(Ty::Buffer) if field == "length" || field == "capacity" => Some(Ty::F64),
-                Some(Ty::View) if field == "length" => Some(Ty::F64),
+                Some(Ty::View | Ty::MutView) if field == "length" => Some(Ty::F64),
                 Some(Ty::Struct(struct_name)) => {
                     self.struct_fields.get(&struct_name).and_then(|fields| {
                         fields
@@ -924,7 +933,7 @@ impl PrepareCtx {
             },
             Expr::Index { object, .. } => match self.expr_type_hint(&object.node) {
                 Some(Ty::Array(inner)) => Some(*inner),
-                Some(Ty::Buffer | Ty::View) => Some(Ty::U8),
+                Some(Ty::Buffer | Ty::View | Ty::MutView) => Some(Ty::U8),
                 _ => None,
             },
             Expr::StructLit { name, .. } => Some(Ty::Struct(
@@ -964,6 +973,9 @@ fn ty_to_type_expr(ty: &Ty) -> TypeExpr {
         Ty::Array(inner) => TypeExpr::Array(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0))),
         Ty::Buffer => TypeExpr::Buffer(Box::new(Spanned::new(TypeExpr::Named("u8".into()), 0..0))),
         Ty::View => TypeExpr::View(Box::new(Spanned::new(TypeExpr::Named("u8".into()), 0..0))),
+        Ty::MutView => {
+            TypeExpr::MutView(Box::new(Spanned::new(TypeExpr::Named("u8".into()), 0..0)))
+        }
         Ty::Optional(inner) => {
             TypeExpr::Optional(Box::new(Spanned::new(ty_to_type_expr(inner), 0..0)))
         }

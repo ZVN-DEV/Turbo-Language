@@ -66,6 +66,7 @@ extern long long rt_buffer_get(const void *buffer, double index);
 extern void *rt_buffer_set(void *buffer, double index, long long value);
 extern void *rt_buffer_reserve(void *buffer, double capacity);
 extern void *rt_buffer_push(void *buffer, long long value);
+extern void *rt_buffer_unique_for_view(void *buffer);
 extern void rt_release(void *data_ptr);
 extern void rt_retain(void *data_ptr);
 extern void *rt_struct_alloc(long long num_fields);
@@ -184,6 +185,28 @@ static void test_compact_buffer_arc_capacity(void) {
     rt_release(appended);
     rt_release(appended);
     rt_release(private);
+
+    void *owner = rt_buffer_alloc(4);
+    check("mutable-view unique barrier reuses heap backing", rt_buffer_unique_for_view(owner) == owner);
+    rt_retain(owner);
+    void *unique = rt_buffer_unique_for_view(owner);
+    check("mutable-view barrier borrows shared input", unique != owner && ((long long *)owner)[-1] == 2 && ((long long *)unique)[-1] == 1);
+    ((unsigned char *)unique)[8] = 9;
+    check("mutable-view writes preserve owning snapshot", rt_buffer_get(owner, 0) == 0 && rt_buffer_get(unique, 0) == 9);
+    rt_release(owner);
+    rt_release(owner);
+    rt_release(unique);
+
+    rt_arena_begin();
+    void *arena_owner = rt_buffer_alloc(3);
+    ((unsigned char *)arena_owner)[8] = 7;
+    void *arena_unique = rt_buffer_unique_for_view(arena_owner);
+    check("mutable-view barrier copies arena headers without pretending rc1", arena_unique != arena_owner && ((long long *)arena_unique)[-1] == LLONG_MAX - 1);
+    ((unsigned char *)arena_unique)[8] = 11;
+    check("fresh arena mutable backing remains independent", rt_buffer_get(arena_owner, 0) == 7 && rt_buffer_get(arena_unique, 0) == 11);
+    rt_release(arena_owner);
+    rt_release(arena_unique);
+    rt_arena_end();
 }
 
 static void test_str_repeat_overflow(void) {

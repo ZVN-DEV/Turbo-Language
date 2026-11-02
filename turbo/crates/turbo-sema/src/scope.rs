@@ -40,7 +40,7 @@ pub(crate) struct Scope {
     pub(crate) vars: HashMap<String, VarInfo>,
     pub(crate) binding_ids: HashMap<String, usize>,
     pub(crate) view_roots: HashMap<usize, usize>,
-    pub(crate) loans: Vec<usize>,
+    pub(crate) loans: Vec<crate::buffer_view::Loan>,
     pub(crate) has_defer: bool,
     /// Names of variables that have been referenced in this or child scopes
     pub(crate) used_vars: HashSet<String>,

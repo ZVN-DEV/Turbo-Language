@@ -578,6 +578,12 @@ fn buffer_make_unique(buffer: *mut u8, capacity: usize) -> *mut u8 {
     target
 }
 
+/// Borrow the owner's reference; the compiler releases it only if replaced.
+pub(crate) extern "C" fn rt_buffer_unique_for_view(buffer: *mut u8) -> *mut u8 {
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    buffer_make_unique(buffer, len)
+}
+
 pub(crate) extern "C" fn rt_buffer_set(buffer: *mut u8, index: f64, value: i64) -> *mut u8 {
     let len = unsafe { *(buffer as *const i64) };
     let index = buffer_index(index, len);
@@ -616,6 +622,50 @@ pub(crate) extern "C" fn rt_buffer_push(buffer: *mut u8, value: i64) -> *mut u8 
 #[cfg(test)]
 mod byte_buffer_tests {
     use super::*;
+
+    #[test]
+    fn mutable_view_barrier_borrows_preserves_capacity_and_copies_nonunique_headers() {
+        let initial = rt_buffer_alloc(3.0);
+        let owner = rt_buffer_reserve(initial, 64.0);
+        rt_release(initial);
+        assert_eq!(rt_buffer_unique_for_view(owner), owner);
+        unsafe {
+            *owner.add(8) = 7;
+        }
+        rt_retain(owner);
+        let unique = rt_buffer_unique_for_view(owner);
+        assert_ne!(unique, owner);
+        unsafe {
+            assert_eq!(
+                *(owner.sub(8) as *const i64),
+                2,
+                "barrier does not consume the source"
+            );
+            assert_eq!(*(unique.sub(8) as *const i64), 1);
+            assert_eq!(*(unique.sub(16) as *const i64), 64);
+            *unique.add(8) = 9;
+        }
+        assert_eq!(rt_buffer_get(owner, 0.0), 7);
+        assert_eq!(rt_buffer_get(unique, 0.0), 9);
+        rt_release(owner);
+        rt_release(owner);
+        rt_release(unique);
+        // The JIT allocator uses heap headers, but a non-unique/sentinel header
+        // must never be treated as writable backing by the shared algorithm.
+        let source = rt_buffer_alloc(0.0);
+        for marker in [i64::MAX, i64::MAX - 1] {
+            unsafe {
+                *(source.sub(8) as *mut i64) = marker;
+            }
+            let copied = rt_buffer_unique_for_view(source);
+            assert_ne!(copied, source);
+            rt_release(copied);
+        }
+        unsafe {
+            *(source.sub(8) as *mut i64) = 1;
+        }
+        rt_release(source);
+    }
 
     #[test]
     fn compact_payload_capacity_and_cow_use_common_arc_ownership() {

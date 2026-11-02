@@ -1326,6 +1326,7 @@ impl Checker {
         let result = self.check_expr_inner(expr);
         if crate::buffer_view::contains_view(&result)
             && (!allow_view
+                || (result == Ty::MutView && self.edition != Edition::TypeScript2027)
                 || self.view_forbidden > 0
                 || self.in_unsafe_context
                 || !self.capture_contexts.is_empty())

@@ -168,6 +168,10 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_buffer_set", rt_buffer_set as *const u8);
     jit_builder.symbol("rt_buffer_reserve", rt_buffer_reserve as *const u8);
     jit_builder.symbol("rt_buffer_push", rt_buffer_push as *const u8);
+    jit_builder.symbol(
+        "rt_buffer_unique_for_view",
+        rt_buffer_unique_for_view as *const u8,
+    );
     jit_builder.symbol("rt_array_oob_exit", rt_array_oob_exit as *const u8);
     jit_builder.symbol("rt_array_get", rt_array_get as *const u8);
     jit_builder.symbol("rt_array_set", rt_array_set as *const u8);

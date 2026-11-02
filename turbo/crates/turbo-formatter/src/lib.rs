@@ -1803,6 +1803,7 @@ impl<'a> Printer<'a> {
             TypeExpr::Array(elem) => format!("{}[]", self.type_atom_str(elem)),
             TypeExpr::Buffer(elem) => format!("Buffer<{}>", self.type_str(elem)),
             TypeExpr::View(elem) => format!("View<{}>", self.type_str(elem)),
+            TypeExpr::MutView(elem) => format!("MutView<{}>", self.type_str(elem)),
             TypeExpr::FnType { params, ret } => {
                 let params = params
                     .iter()

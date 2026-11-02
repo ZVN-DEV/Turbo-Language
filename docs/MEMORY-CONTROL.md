@@ -128,10 +128,60 @@ borrowed function ABI, pointer exposure or JavaScript typed-array compatibility.
 Ordinary legacy user-defined records named `View` or `Buffer` keep their nominal
 meaning; they do not become the new built-in types.
 
+## Exclusive mutable byte views
+
+`MutView<u8>` gives one local window permission to write bytes. It uses the same
+stack metadata model as a read-only view, not an owning handle:
+
+```turbo
+function main(): void {
+    const bytes = buffer(4);
+    const snapshot = bytes;
+    {
+        const edit: MutView<u8> = bytes.viewMut(1, bytes.length);
+        edit[0] = 7 as u8;
+        edit[1] = 9 as u8;
+        // print(bytes.length); // E0532: access through the owner is frozen
+    }
+    const current = bytes.view();
+    const before = snapshot.view();
+    assert(current[1] == 7 as u8);
+    assert(before[1] == 0 as u8);
+}
+```
+
+`.viewMut()` covers the live buffer; `.viewMut(start, end)` selects a checked
+half-open window. The source must be a direct named buffer whose contents may
+be mutated, and the new binding must be `const`. Length, indexed `u8` reads and
+indexed `u8` stores are supported. There are no mutable aliases, subviews,
+reborrows, conversions or borrowed function boundaries in this slice.
+
+Acquisition reserves the owner while evaluating bounds once, left-to-right.
+Scalar owner reads such as `bytes.length` are allowed in bounds; mutation,
+rebinding, copying/transferring the owner or creating another loan is not.
+Invalid bounds report E0602 before detachment. Once the exclusive window is
+active, access through the owner—including reads—is forbidden until scope exit.
+Other shared or exclusive loans of that same binding conflict with acquisition.
+
+The compiler establishes private backing once before exposing writable bytes.
+Unique heap backing is reused; shared or arena-managed backing may be copied
+for that acquisition, preserving length, capacity and existing owning snapshots.
+The actual scan/update loop then performs checked byte loads/stores without
+allocation, retain/release or repeated uniqueness checks. This does not make
+all managed buffers uniquely owned, nor does it promise allocation-free
+acquisition for every backing kind.
+
+Stores evaluate receiver, index and RHS once before reporting an index failure,
+matching ordinary native buffer assignment order. Nonlocal exits in a store
+index/RHS are rejected. All the read-view escape/context restrictions still
+apply. Mutable buffer parameters may acquire a window over their isolated
+value; ordinary readonly parameters cannot. Their existing managed call ABI
+and its RC/copy costs are unchanged.
+
 ## Deeper control is not implemented yet
 
-Exclusive mutable views and owner transfer, regions, and transitive allocation/
-RC-effect checking remain future acceptance slices. Keeping an ARC reference
+Owner transfer, regions, and transitive allocation/RC-effect checking remain
+future acceptance slices. Keeping an ARC reference
 alive is not a lexical borrow; an owning snapshot is not an exclusive view.
 Regions need outward-promotion and resource-cleanup rules. No-allocation kernels
 must reject hidden effects through callbacks, generics and FFI—not merely omit

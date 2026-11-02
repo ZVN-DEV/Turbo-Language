@@ -1168,7 +1168,7 @@ impl Parser {
         // the element structurally, never erase generic arguments.
         // New-edition builtin spellings must not reserve existing nominal
         // names in legacy modules (including imported or generic records).
-        if self.is_typescript() && (name == "Buffer" || name == "View") {
+        if self.is_typescript() && matches!(name.as_str(), "Buffer" | "View" | "MutView") {
             if type_args.len() != 1 {
                 return Err(ParseError {
                     code: ErrorCode::E0001,
@@ -1187,7 +1187,9 @@ impl Parser {
             }
             return self.finish_type_suffix(
                 Spanned::new(
-                    if name == "View" {
+                    if name == "MutView" {
+                        TypeExpr::MutView(Box::new(type_args.remove(0)))
+                    } else if name == "View" {
                         TypeExpr::View(Box::new(type_args.remove(0)))
                     } else {
                         TypeExpr::Buffer(Box::new(type_args.remove(0)))
@@ -1202,7 +1204,7 @@ impl Parser {
         // annotation into a nominal type before semantic escape checking.
         fn contains_view(ty: &TypeExpr) -> bool {
             match ty {
-                TypeExpr::View(_) => true,
+                TypeExpr::View(_) | TypeExpr::MutView(_) => true,
                 TypeExpr::Array(t)
                 | TypeExpr::Buffer(t)
                 | TypeExpr::Optional(t)

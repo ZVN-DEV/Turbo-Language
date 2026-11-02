@@ -113,6 +113,7 @@ pub enum Ty {
     /// Native ARC/COW-managed compact bytes; not an ordinary slot array.
     Buffer,
     View,
+    MutView,
     /// Struct type (by name)
     Struct(String),
     /// Enum type (by name)
@@ -179,6 +180,7 @@ impl std::fmt::Display for Ty {
             Ty::Array(inner) => write!(f, "[{}]", inner),
             Ty::Buffer => write!(f, "Buffer<u8>"),
             Ty::View => write!(f, "View<u8>"),
+            Ty::MutView => write!(f, "MutView<u8>"),
             Ty::Struct(name) => write!(f, "{}", name),
             Ty::Enum(name) => write!(f, "{}", name),
             Ty::Fn(params, ret) => {
@@ -557,6 +559,10 @@ pub(crate) fn resolve_type_expr_with_params(
             Some(Ty::View)
         }
         TypeExpr::View(_) => None,
+        TypeExpr::MutView(inner) if matches!(&inner.node, TypeExpr::Named(name) if name == "u8") => {
+            Some(Ty::MutView)
+        }
+        TypeExpr::MutView(_) => None,
         TypeExpr::Array(inner) => {
             resolve_type_expr_with_params(&inner.node, structs, enums, type_params)
                 .map(|t| Ty::Array(Box::new(t)))

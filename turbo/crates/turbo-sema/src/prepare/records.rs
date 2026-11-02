@@ -174,6 +174,7 @@ impl PrepareCtx {
             TypeExpr::Array(inner)
             | TypeExpr::Buffer(inner)
             | TypeExpr::View(inner)
+            | TypeExpr::MutView(inner)
             | TypeExpr::Optional(inner)
             | TypeExpr::Future(inner) => {
                 self.rewrite_type_expr(&mut inner.node);
@@ -405,6 +406,9 @@ fn type_expr_shape_key(ty: &TypeExpr, aliases: &HashMap<String, String>) -> Stri
         TypeExpr::Array(inner) => format!("[{}]", type_expr_shape_key(&inner.node, aliases)),
         TypeExpr::Buffer(inner) => format!("Buffer<{}>", type_expr_shape_key(&inner.node, aliases)),
         TypeExpr::View(inner) => format!("View<{}>", type_expr_shape_key(&inner.node, aliases)),
+        TypeExpr::MutView(inner) => {
+            format!("MutView<{}>", type_expr_shape_key(&inner.node, aliases))
+        }
         TypeExpr::FnType { params, ret } => {
             let params = params
                 .iter()

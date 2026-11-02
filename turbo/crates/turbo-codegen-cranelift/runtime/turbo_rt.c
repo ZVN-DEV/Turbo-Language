@@ -922,6 +922,12 @@ static void *rt_buffer_make_unique(void *buffer, size_t capacity) {
     return target;
 }
 
+/* Borrow the input, including arena/immortal headers (which are never rc1).
+ * The compiler replaces/releases its old reference only when the pointer changes. */
+void *rt_buffer_unique_for_view(void *buffer) {
+    return rt_buffer_make_unique(buffer, (size_t)*(long long *)buffer);
+}
+
 void *rt_buffer_set(void *buffer, double index, long long value) {
     long long len = *(long long *)buffer;
     size_t i = rt_buffer_index(index, len);

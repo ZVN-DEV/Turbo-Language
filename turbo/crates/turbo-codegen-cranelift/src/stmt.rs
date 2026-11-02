@@ -140,7 +140,7 @@ pub(crate) fn compile_stmt<M: Module>(
             if let Some(val_expr) = value {
                 let result = compile_expr(cx, val_expr)?;
                 if let Some((v, tty)) = result {
-                    if tty == TurboTy::View {
+                    if matches!(tty, TurboTy::View | TurboTy::MutView) {
                         return Err(CodegenError {
                             code: ErrorCode::E0403,
                             message: "View cannot be returned across a function ABI".into(),

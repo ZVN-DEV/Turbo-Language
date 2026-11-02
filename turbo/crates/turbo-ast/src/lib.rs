@@ -317,6 +317,8 @@ pub enum TypeExpr {
     Buffer(Box<Spanned<TypeExpr>>),
     /// Native lexical read-only byte window; never a function ABI value.
     View(Box<Spanned<TypeExpr>>),
+    /// Local exclusive mutable byte window; never part of a function ABI.
+    MutView(Box<Spanned<TypeExpr>>),
     /// Function type: `fn(T, T) -> T`
     FnType {
         params: Vec<Spanned<TypeExpr>>,
