@@ -105,10 +105,12 @@ by committed evidence or active work:
    tree traversal all need reproducible fixtures, fair comparators, enough sample
    duration, host/provenance evidence, and explicit pass/fail status.
 8. **Progressive memory APIs.** The experimental 2027 native slice starts with
-   compact ARC/COW `Buffer<u8>` storage and local read-only `View<u8>` scans
-   with lexical owner freezing and no additional view heap/RC work.
-   Ordinary arrays keep their existing representation. Broader numeric buffers,
-   borrowed function boundaries, exclusive transfer, regions and effect checking
+   compact ARC/COW `Buffer<u8>`, local `View<u8>`/`MutView<u8>` windows and
+   explicit same-scope `.transfer()` handoffs. Lexical loans freeze owner access;
+   mutable acquisition detaches shared backing once before direct byte writes.
+   Ordinary arrays/assignment keep their existing COW behavior. Broader numeric
+   buffers, borrowed/consuming function boundaries, general flow-sensitive moves,
+   regions and effect checking
    remain separate gates; see [memory control](MEMORY-CONTROL.md).
 
 ## Planned

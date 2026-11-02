@@ -173,6 +173,38 @@ backlog remains the tracking surface.
   noalloc/no-RC remain open; this does not qualify Rust speed, whole-heap memory,
   other native hosts or the separate unreproduced JIT SIGBUS. ENG-7672 remains open.
 
+- [x] **MC-4 — Exclusive local mutable byte windows. DONE** in `a5b1cc9`, with
+  backend diagnostic correction `f4d3118` (2026-11-01 continuation of ENG-7672).
+  Native 2027 `MutView<u8>`/`.viewMut()` reserves an owner while checking bounds,
+  then establishes private backing once before checked direct byte reads/writes.
+  Unique heap backing is reused; shared/arena backing is copied conservatively
+  with length/capacity/snapshots preserved. Active exclusive loans freeze owner
+  reads too. Mutable aliases, subviews/reborrows and escapes remain rejected.
+  Exact unique/aliased native profiles and C heap/arena ASAN+UBSAN checks pass;
+  source-variable capture and store RHS ordering have independent regressions.
+  New writable capabilities are semantically revalidated at raw backend entry,
+  including forged-prepared/no-main callers. The final combined gates below
+  verify this ancestor; mutable function borrowing/general reborrowing is not claimed.
+
+- [x] **MC-5 — Explicit local Buffer ownership handoff. DONE** in `2c2ddf7`
+  on `codex/exclusive-transfer-delivery`. Kirby selected `.transfer()`; ordinary
+  assignment stays managed COW. Direct same-scope local declaration handoffs
+  adopt one managed reference without retain/copy/release, make the source
+  unavailable by binding ID, and transfer its native drop obligation. Fresh
+  shadows, local loop exits and existing callable namespaces are preserved.
+  Existing aliases remain COW values, not detached or uniquely owned. Parameters,
+  arbitrary expressions/calls/returns, outer-source branch/loop moves, reinit,
+  defer and other unqualified contexts report E0533 rather than imply CFG/ABI
+  support. Exact chain/alias/plain-assignment/early-exit profiles pass.
+  Final source `2c2ddf7`: 998 workspace tests in each normal/profile mode,
+  both strict Clippy modes, fmt/error/release/panic-budget checks, C sanitizers,
+  407 integration/10 helper skips, 39 native parity, 12 WASM, 52 evaluator and
+  20 script tests, and all 44 required staged Mac checks. The combined example
+  passes formatter/idempotence/check/JIT/release AOT. Full memory controls,
+  other native hosts, Rust-speed/whole-heap qualification, and the separate
+  unreproduced ARM64 JIT SIGBUS remain open. The theoretical project-fit
+  assessment changed no other project code; it is not performance evidence.
+
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
   symlinked/non-directory parents must be rejected without modifying user files

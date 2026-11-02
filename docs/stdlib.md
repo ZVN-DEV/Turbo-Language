@@ -436,6 +436,14 @@ adds no heap allocation or RC work. The root binding is frozen for the lexical
 loan; views cannot cross function, container, capture or suspension boundaries.
 Use indexed loops rather than `for...of` for byte windows.
 
+`bytes.viewMut()` / `.viewMut(start, end)` create one exclusive `MutView<u8>`
+with checked byte stores and no mutable alias/subview/escape support. Acquisition
+establishes private backing once; active exclusivity also freezes owner reads.
+`const next = bytes.transfer()` hands off one same-scope local managed reference
+without retain/copy/release, leaving the source binding unavailable. Other owning
+aliases remain ordinary COW values. General conditional moves, reinitialization
+and consuming function parameters are not supported by that local-only slice.
+
 ## Array Operations
 
 Native array `for...of` (legacy `for...in`) loops evaluate and capture their
