@@ -266,8 +266,11 @@ pub(crate) fn compile_module<M: Module>(
         };
         if let Some(error) = checked.errors.first() {
             return Err(CodegenError {
-                code: error.code,
-                message: error.message.clone(),
+                code: ErrorCode::E0403,
+                message: format!(
+                    "memory capability validation failed [{}]: {}",
+                    error.code, error.message
+                ),
             });
         }
         prepared
