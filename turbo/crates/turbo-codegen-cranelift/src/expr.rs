@@ -3329,6 +3329,9 @@ pub(crate) fn release_buffer_scopes_from<M: Module>(cx: &mut Ctx<'_, M>, depth: 
         .flat_map(|scope| scope.iter().rev().copied())
         .collect();
     for var in vars {
+        if cx.moved_buffer_vars.contains(&var.index()) {
+            continue;
+        }
         let value = cx.builder.use_var(var);
         release_if_needed(cx, value, &TurboTy::Buffer);
     }
@@ -4269,6 +4272,13 @@ fn compile_call<M: Module>(
         ref field,
     } = callee.node
     {
+        if field == "transfer" && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer) {
+            return Err(CodegenError {
+                code: ErrorCode::E0533,
+                message: "transfer() is only supported as a direct local declaration initializer"
+                    .into(),
+            });
+        }
         if field == "view"
             && matches!(
                 static_expr_turbo_ty(cx, object),
@@ -4730,6 +4740,10 @@ fn static_expr_turbo_ty<M: Module>(cx: &Ctx<'_, M>, expr: &Spanned<Expr>) -> Opt
                 None
             }
             Expr::FieldAccess { object, field } => {
+                if field == "transfer" && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer)
+                {
+                    return Some(TurboTy::Buffer);
+                }
                 if field == "viewMut" && static_expr_turbo_ty(cx, object) == Some(TurboTy::Buffer) {
                     return Some(TurboTy::MutView);
                 }

@@ -124,6 +124,7 @@ Every compiler diagnostic includes a unique error code (e.g. `E0100`). Use `turb
 | E0530 | Value is not callable |
 | E0531 | Invalid lexical View use or escape |
 | E0532 | Buffer owner is borrowed by a lexical View |
+| E0533 | Invalid Buffer ownership transfer or transferred binding use |
 
 ## Runtime & Operational Errors (E0600-E0699)
 

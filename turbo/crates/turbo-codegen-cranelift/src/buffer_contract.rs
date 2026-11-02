@@ -98,7 +98,7 @@ pub(crate) fn module_uses_buffer(module: &Module) -> bool {
     module_uses_memory(module, false)
 }
 
-pub(crate) fn module_uses_mut_view(module: &Module) -> bool {
+pub(crate) fn module_uses_memory_capability(module: &Module) -> bool {
     module_uses_memory(module, true)
 }
 
@@ -182,8 +182,8 @@ fn expr_uses_buffer(expr: &Spanned<Expr>, shadowed: bool, mutable_only: bool) ->
         Expr::Cast { expr, ty } => ty_uses_buffer(&ty.node, mutable_only) || walk(expr),
         Expr::Call { callee, args } => {
             (mutable_only
-                && (matches!(&callee.node, Expr::FieldAccess { field, .. } if field == "viewMut")
-                    || matches!(&callee.node, Expr::Ident(name) if name == "viewMut" && callee.span.start > expr.span.start)))
+                && (matches!(&callee.node, Expr::FieldAccess { field, .. } if matches!(field.as_str(), "viewMut" | "transfer"))
+                    || matches!(&callee.node, Expr::Ident(name) if matches!(name.as_str(), "viewMut" | "transfer") && callee.span.start > expr.span.start)))
                 || (!mutable_only
                     && !shadowed
                     && matches!(&callee.node, Expr::Ident(name) if name == "buffer"))
@@ -309,6 +309,35 @@ mod tests {
     }
 
     #[test]
+    fn transfer_revalidates_raw_and_forged_prepared_modules_without_an_entrypoint() {
+        for source in [
+            "function f(): void { const a = buffer(2); const b = a.transfer(); print(a.length); }",
+            "function f(): void { const a = buffer(2); const b = a.transfer(); const c = a.transfer(); }",
+            "function f(): void { const a = buffer(2); if (true) { const b = a.transfer(); } }",
+            "function f(): Buffer<u8> { const a = buffer(2); return a.transfer(); }",
+            "function f(mut a: Buffer<u8>): void { const b = a.transfer(); }",
+        ] {
+            let raw = module(source);
+            assert!(module_uses_memory_capability(&raw));
+            let error = crate::jit::compile_jit_program(&raw, &[]).err().expect("invalid transfer must be rejected");
+            assert_eq!(error.code, ErrorCode::E0403, "{source}: {error:?}");
+            assert!(error.message.contains("E0533"), "{source}: {error:?}");
+            let (mut forged, _) = turbo_sema::prepare(&raw, true);
+            forged.prepared = true;
+            let error = crate::jit::compile_jit_program(&forged, &[]).err().expect("prepared flag is not an ownership proof");
+            assert_eq!(error.code, ErrorCode::E0403, "{source}: {error:?}");
+            assert!(error.message.contains("E0533"), "{source}: {error:?}");
+        }
+        let raw = module(
+            "function f(): Buffer<u8> { const a = buffer(2); const b = a.transfer(); return b; }",
+        );
+        assert!(crate::jit::compile_jit_program(&raw, &[]).is_ok());
+        let (prepared, checked) = turbo_sema::prepare(&raw, true);
+        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+        assert!(crate::jit::compile_jit_program(&prepared, &[]).is_ok());
+    }
+
+    #[test]
     fn mutable_capabilities_revalidate_raw_and_forged_prepared_modules() {
         for source in [
             "function main(): void { const b = buffer(2); const w = b.viewMut(); print(b.length); }",
@@ -318,7 +347,7 @@ mod tests {
             "type Holder = { v: MutView<u8> }; function unused(h: Holder): void {} function main(): void {}",
         ] {
             let raw = module(source);
-            assert!(module_uses_mut_view(&raw));
+            assert!(module_uses_memory_capability(&raw));
             assert!(crate::jit::compile_jit_program(&raw, &[]).is_err(), "{source}");
             let (mut forged, _) = turbo_sema::prepare(&raw, true);
             forged.prepared = true;
@@ -350,6 +379,8 @@ mod tests {
     fn byte_buffer_wasm_gate_checks_unused_types_and_unreachable_constructors() {
         for source in [
             "function unused(bytes: MutView<u8>): void {} function main(): void {}",
+            "function unused(bytes: Buffer<u8>): void { const local = buffer(1); const moved = local.transfer(); } function main(): void {}",
+            "function main(): void { if (false) { const b = buffer(1); const moved = b.transfer(); } }",
             "function main(): void { if (false) { const b = buffer(1); const w = b.viewMut(); } }",
             "function unused(bytes: View<u8>): void {} function main(): void {}",
             "function unused(): View<u8> { return buffer(0).view(); } function main(): void {}",

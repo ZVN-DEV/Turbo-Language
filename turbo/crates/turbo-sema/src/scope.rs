@@ -39,6 +39,7 @@ pub(crate) struct VarInfo {
 pub(crate) struct Scope {
     pub(crate) vars: HashMap<String, VarInfo>,
     pub(crate) binding_ids: HashMap<String, usize>,
+    pub(crate) moved_bindings: HashSet<usize>,
     pub(crate) view_roots: HashMap<usize, usize>,
     pub(crate) loans: Vec<crate::buffer_view::Loan>,
     pub(crate) has_defer: bool,
@@ -53,6 +54,7 @@ impl Checker {
         self.scopes.push(Scope {
             vars: HashMap::new(),
             binding_ids: HashMap::new(),
+            moved_bindings: HashSet::new(),
             view_roots: HashMap::new(),
             loans: Vec::new(),
             has_defer: false,

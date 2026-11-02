@@ -202,6 +202,7 @@ fn test_codegen_rejects_pathologically_deep_ast() {
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
                 buffer_loop_depths: Vec::new(),
                 array_iterations: Vec::new(),
                 is_unsafe: false,

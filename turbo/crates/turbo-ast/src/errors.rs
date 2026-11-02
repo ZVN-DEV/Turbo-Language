@@ -218,6 +218,8 @@ pub enum ErrorCode {
     E0531,
     /// A buffer owner is modified or transferred while a lexical view is live
     E0532,
+    /// Unsupported buffer transfer or use of a transferred binding
+    E0533,
 
     // ── Runtime & operational errors (E0600-E0699) ──────────────────
     /// Division (or modulo) by zero at runtime
@@ -337,6 +339,7 @@ impl ErrorCode {
             ErrorCode::E0530 => "E0530",
             ErrorCode::E0531 => "E0531",
             ErrorCode::E0532 => "E0532",
+            ErrorCode::E0533 => "E0533",
             // Runtime & operational
             ErrorCode::E0601 => "E0601",
             ErrorCode::E0602 => "E0602",
@@ -449,6 +452,7 @@ impl ErrorCode {
             ErrorCode::E0530 => "value is not callable",
             ErrorCode::E0531 => "invalid lexical View use or escape",
             ErrorCode::E0532 => "buffer owner is borrowed by a lexical View",
+            ErrorCode::E0533 => "invalid Buffer ownership transfer or transferred binding use",
             // Runtime & operational
             ErrorCode::E0601 => "division by zero",
             ErrorCode::E0602 => "index out of bounds",
@@ -561,6 +565,7 @@ impl ErrorCode {
             ErrorCode::E0530,
             ErrorCode::E0531,
             ErrorCode::E0532,
+            ErrorCode::E0533,
             ErrorCode::E0601,
             ErrorCode::E0602,
             ErrorCode::E0603,

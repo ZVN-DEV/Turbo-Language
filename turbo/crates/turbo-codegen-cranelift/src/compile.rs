@@ -257,7 +257,7 @@ pub(crate) fn compile_module<M: Module>(
     // direct backend callers. `prepared` only selects the AST shape to check;
     // it is not a proof token and never skips the checker. Preserve historical
     // sema-bypass behavior for modules without the new capability surface.
-    let validated = if crate::buffer_contract::module_uses_mut_view(ast_module) {
+    let validated = if crate::buffer_contract::module_uses_memory_capability(ast_module) {
         let (prepared, checked) = if ast_module.prepared {
             (None, turbo_sema::check_library(ast_module))
         } else {
@@ -2026,6 +2026,7 @@ pub(crate) fn compile_module<M: Module>(
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
                 buffer_loop_depths: Vec::new(),
                 array_iterations: Vec::new(),
                 is_unsafe: f.is_unsafe,
@@ -2201,6 +2202,7 @@ pub(crate) fn compile_module<M: Module>(
                     struct_derives: &struct_derives,
                     loop_stack: Vec::new(),
                     buffer_scopes: Vec::new(),
+                    moved_buffer_vars: HashSet::new(),
                     buffer_loop_depths: Vec::new(),
                     array_iterations: Vec::new(),
                     is_unsafe: method.is_unsafe,
@@ -2346,6 +2348,7 @@ pub(crate) fn compile_module<M: Module>(
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
                 buffer_loop_depths: Vec::new(),
                 array_iterations: Vec::new(),
                 is_unsafe: false,
@@ -2465,6 +2468,7 @@ pub(crate) fn compile_module<M: Module>(
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
                 buffer_loop_depths: Vec::new(),
                 array_iterations: Vec::new(),
                 is_unsafe: false,
@@ -2678,6 +2682,7 @@ pub(crate) fn compile_module<M: Module>(
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
                 buffer_loop_depths: Vec::new(),
                 array_iterations: Vec::new(),
                 is_unsafe: false,
@@ -2845,6 +2850,7 @@ pub(crate) fn compile_module<M: Module>(
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
                 buffer_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
                 buffer_loop_depths: Vec::new(),
                 array_iterations: Vec::new(),
                 is_unsafe: false,
@@ -3188,6 +3194,7 @@ pub(crate) fn compile_module<M: Module>(
                     struct_derives: &struct_derives,
                     loop_stack: Vec::new(),
                     buffer_scopes: Vec::new(),
+                    moved_buffer_vars: HashSet::new(),
                     buffer_loop_depths: Vec::new(),
                     array_iterations: Vec::new(),
                     is_unsafe: false,

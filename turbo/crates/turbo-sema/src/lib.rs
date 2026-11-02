@@ -139,6 +139,7 @@ pub enum Ty {
 }
 
 mod buffer_safety;
+mod buffer_transfer;
 mod buffer_view;
 
 pub(crate) fn contains_buffer(ty: &Ty) -> bool {
@@ -701,6 +702,7 @@ pub(crate) struct Checker {
     pub(crate) scopes: Vec<Scope>,
     pub(crate) next_binding_id: usize,
     pub(crate) allow_view_result: bool,
+    pub(crate) allow_buffer_transfer: bool,
     pub(crate) allow_borrowed_owner: bool,
     pub(crate) view_forbidden: usize,
     /// Statically known array lengths for simple local bindings. This is used
@@ -773,6 +775,7 @@ impl Checker {
             scopes: Vec::new(),
             next_binding_id: 0,
             allow_view_result: false,
+            allow_buffer_transfer: false,
             allow_borrowed_owner: false,
             view_forbidden: 0,
             array_lengths: Vec::new(),

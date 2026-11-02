@@ -324,7 +324,7 @@ impl PrepareCtx {
             }
             Expr::Call { callee, args } => {
                 if let Expr::FieldAccess { object, field } = &mut callee.node {
-                    if matches!(field.as_str(), "view" | "viewMut")
+                    if matches!(field.as_str(), "view" | "viewMut" | "transfer")
                         && matches!(
                             self.prepare_expr_with(object, None),
                             Some(Ty::Buffer | Ty::View | Ty::MutView)
@@ -333,7 +333,9 @@ impl PrepareCtx {
                         for arg in args {
                             self.prepare_expr_with(arg, None);
                         }
-                        return Some(if field == "viewMut" {
+                        return Some(if field == "transfer" {
+                            Ty::Buffer
+                        } else if field == "viewMut" {
                             Ty::MutView
                         } else {
                             Ty::View
@@ -350,7 +352,7 @@ impl PrepareCtx {
                 let shadows_global =
                     matches!(&callee.node, Expr::Ident(name) if self.lookup(name).is_some());
                 if !shadows_global
-                    || matches!(&callee.node, Expr::Ident(name) if matches!(name.as_str(), "view" | "viewMut") && callee.span.start > span.start)
+                    || matches!(&callee.node, Expr::Ident(name) if matches!(name.as_str(), "view" | "viewMut" | "transfer") && callee.span.start > span.start)
                 {
                     if let Some(replacement) = self.prepare_special_call(callee, args, &span) {
                         expr.node = replacement.0;
@@ -713,7 +715,7 @@ impl PrepareCtx {
         if let Expr::Ident(name) = &callee.node {
             // Parser UFCS retains method-token provenance in the callee span.
             // A free `view(bytes)` is still a user call, not this intrinsic.
-            if matches!(name.as_str(), "view" | "viewMut")
+            if matches!(name.as_str(), "view" | "viewMut" | "transfer")
                 && callee.span.start > span.start
                 && !args.is_empty()
                 && matches!(
@@ -736,7 +738,9 @@ impl PrepareCtx {
                         )),
                         args: std::mem::take(args),
                     },
-                    if name == "viewMut" {
+                    if name == "transfer" {
+                        Ty::Buffer
+                    } else if name == "viewMut" {
                         Ty::MutView
                     } else {
                         Ty::View

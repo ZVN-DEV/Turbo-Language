@@ -65,9 +65,36 @@ pub(crate) fn compile_stmt<M: Module>(
                     _ => None,
                 }
             });
-            let result = match typed_map_ctor {
-                Some((k, v)) => crate::builtins::compile_typed_hashmap_ctor(cx, &k, &v)?,
-                None => compile_expr(cx, value)?,
+            let transfer = match &value.node {
+                Expr::Call { callee, args } if args.is_empty() => match &callee.node {
+                    Expr::FieldAccess { object, field } if field == "transfer" => {
+                        match &object.node {
+                            Expr::Ident(source) => cx
+                                .vars
+                                .get(source)
+                                .and_then(|(var, _, ty)| (*ty == TurboTy::Buffer).then_some(*var)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
+            };
+            // This is a checked declaration-only handoff, not an ordinary call.
+            // Capture the old Variable before a same-name declaration shadows it.
+            let result = if let Some(source) = transfer {
+                if !cx.moved_buffer_vars.insert(source.index()) {
+                    return Err(CodegenError {
+                        code: ErrorCode::E0533,
+                        message: "Buffer binding is unavailable after transfer".into(),
+                    });
+                }
+                Some((cx.builder.use_var(source), TurboTy::Buffer))
+            } else {
+                match typed_map_ctor {
+                    Some((k, v)) => crate::builtins::compile_typed_hashmap_ctor(cx, &k, &v)?,
+                    None => compile_expr(cx, value)?,
+                }
             };
             let field_overrides = lower_generic_struct_field_overrides(cx, value);
             let (cl_ty, turbo_ty, val) = if let Some((v, tty)) = result {

@@ -446,6 +446,14 @@ impl Checker {
         let obj_ty = self.check_view_receiver(object);
         match &obj_ty {
             Ty::Array(_) if field == "length" => Ty::F64,
+            Ty::Buffer if field == "transfer" => {
+                self.error(
+                    ErrorCode::E0533,
+                    "transfer() must be called in a direct local declaration initializer".into(),
+                    expr.span.clone(),
+                );
+                Ty::Error
+            }
             Ty::Buffer if field == "length" || field == "capacity" => Ty::F64,
             Ty::View | Ty::MutView if field == "length" => Ty::F64,
             Ty::View | Ty::MutView => {

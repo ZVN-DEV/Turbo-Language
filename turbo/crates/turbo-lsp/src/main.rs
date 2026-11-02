@@ -2086,6 +2086,22 @@ mod tests {
     }
 
     #[test]
+    fn edition2027_hover_preserves_transferred_buffer_annotation() {
+        let src = "function main(): void { const bytes = buffer(4); const next: Buffer<u8> = bytes.transfer(); print(next.length); }";
+        let hover = compute_hover_with_edition(
+            src,
+            pos_of_nth(src, "next", 1),
+            turbo_frontend::Edition::TypeScript2027,
+        )
+        .expect("hover present");
+        let content = match hover.contents {
+            HoverContents::Scalar(MarkedString::String(content)) => content,
+            _ => String::new(),
+        };
+        assert!(content.contains("Buffer<u8>"), "{content}");
+    }
+
+    #[test]
     fn edition2027_hover_preserves_mutable_view_annotation() {
         let src = "function main(): void { const bytes = buffer(4); const window: MutView<u8> = bytes.viewMut(); print(window.length); }";
         let hover = compute_hover_with_edition(

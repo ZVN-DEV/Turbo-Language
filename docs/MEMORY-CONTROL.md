@@ -178,10 +178,53 @@ apply. Mutable buffer parameters may acquire a window over their isolated
 value; ordinary readonly parameters cannot. Their existing managed call ABI
 and its RC/copy costs are unchanged.
 
+## Explicit local ownership transfer
+
+`source.transfer()` hands off that local binding's managed reference to a new
+local, without a payload copy, retain or release for the handoff:
+
+```turbo
+function main(): void {
+    const source = buffer(4);
+    const next = source.transfer();
+    // print(source.length); // E0533: source is no longer available
+    {
+        const edit = next.viewMut();
+        edit[0] = 7 as u8;
+    }
+    const scan = next.view();
+    assert(scan[0] == 7 as u8);
+}
+```
+
+Ordinary `const next = source` still creates its usual managed COW alias, and
+both bindings remain usable. Explicit transfer consumes only the source
+binding's reference: pre-existing owning aliases are not detached or invalidated.
+It does not prove unique backing; subsequent mutable-view acquisition still
+performs the same uniqueness barrier when needed.
+
+The first slice accepts only a direct `const`/`let` declaration initializer from
+a live unborrowed `Buffer<u8>` local in the same lexical statement-list scope.
+The source is then unavailable for reads, writes, borrowing, another transfer,
+or same-binding reinitialization. Fresh declarations/shadows have new binding
+identities and remain legal. Source and target release obligations follow
+statement order through normal exit, scalar return, break and continue.
+
+Parameters (even `mut`), temporaries, call/return/expression transfers, captures,
+async/unsafe/deferred contexts, outer-source transfers inside branches/loops,
+and a scope containing `defer` in either order are rejected. A branch-local or
+loop-body-local buffer can hand off to another local in that same scope. General
+conditional moves, loop-carried availability and consuming function parameters
+need separate dataflow/ABI contracts; they are not silently supported here.
+Transferred targets may subsequently use ordinary existing Buffer calls and
+returns, with their existing managed costs. Invalid/unavailable transfer use
+reports [E0533](errors/E0533.md); active shared/exclusive loan conflicts report
+[E0532](errors/E0532.md).
+
 ## Deeper control is not implemented yet
 
-Owner transfer, regions, and transitive allocation/RC-effect checking remain
-future acceptance slices. Keeping an ARC reference
+Regions and transitive allocation/RC-effect checking remain future acceptance
+slices. Keeping an ARC reference
 alive is not a lexical borrow; an owning snapshot is not an exclusive view.
 Regions need outward-promotion and resource-cleanup rules. No-allocation kernels
 must reject hidden effects through callbacks, generics and FFI—not merely omit

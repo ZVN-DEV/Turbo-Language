@@ -343,6 +343,8 @@ pub(crate) struct Ctx<'a, M: Module> {
     /// Buffer owners include shadowed bindings; unlike the name map these
     /// lexical scopes can be unwound precisely on return/break/continue.
     pub(crate) buffer_scopes: Vec<Vec<Variable>>,
+    /// References handed to another local binding; never release these owners again.
+    pub(crate) moved_buffer_vars: HashSet<usize>,
     pub(crate) buffer_loop_depths: Vec<usize>,
     /// Each active array loop owns its captured iterable and current element.
     pub(crate) array_iterations: Vec<ArrayIteration>,

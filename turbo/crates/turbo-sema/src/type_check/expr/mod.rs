@@ -55,7 +55,7 @@ impl Checker {
         }
     }
 
-    pub(crate) fn check_expr_inner(&mut self, expr: &Spanned<Expr>) -> Ty {
+    pub(crate) fn check_expr_inner(&mut self, expr: &Spanned<Expr>, allow_transfer: bool) -> Ty {
         match &expr.node {
             Expr::IntLit(_) if self.edition == Edition::TypeScript2027 => Ty::F64,
             Expr::IntLit(_) => Ty::I64,
@@ -67,7 +67,7 @@ impl Checker {
             Expr::BinaryOp { .. } => self.check_binary_op(expr),
             Expr::UnaryOp { .. } => self.check_unary_op(expr),
             Expr::Cast { .. } => self.check_cast(expr),
-            Expr::Call { .. } => self.check_call(expr),
+            Expr::Call { .. } => self.check_call(expr, allow_transfer),
             Expr::If { .. } => self.check_if(expr),
             Expr::IfLet { .. } => self.check_if_let(expr),
             Expr::Block { .. } => self.check_block(expr),
@@ -112,6 +112,9 @@ impl Checker {
             unreachable!()
         };
         if let Some(info) = self.lookup_var(name) {
+            if self.reject_moved_binding(name, &expr.span) {
+                return Ty::Error;
+            }
             let ty = info.ty.clone();
             if crate::contains_buffer(&ty)
                 && self.var_scope_index(name).is_some_and(|binding| {
@@ -210,6 +213,7 @@ impl Checker {
             );
             return Ty::Error;
         };
+        self.reject_moved_binding(target, &expr.span);
         self.reject_captured_mutation(target, expr.span.clone());
         let Some(info) = self.lookup_var(target) else {
             self.error(
@@ -277,6 +281,7 @@ impl Checker {
     }
 
     fn check_push_mutation_root(&mut self, target: &str, span: &Span) {
+        self.reject_moved_binding(target, span);
         self.reject_captured_mutation(target, span.clone());
         if self
             .lookup_var(target)
@@ -579,7 +584,7 @@ impl Checker {
         }
     }
 
-    pub(crate) fn check_call(&mut self, expr: &Spanned<Expr>) -> Ty {
+    pub(crate) fn check_call(&mut self, expr: &Spanned<Expr>, allow_transfer: bool) -> Ty {
         let Expr::Call { callee, args } = &expr.node else {
             unreachable!()
         };
@@ -911,6 +916,17 @@ impl Checker {
         } else if let Expr::FieldAccess { object, field } = &callee.node {
             // Method call: object.method(args) — fallback for non-UFCS path
             let obj_ty = self.check_view_receiver(object);
+            if matches!(obj_ty, Ty::View | Ty::MutView) && field == "transfer" {
+                self.error(
+                    ErrorCode::E0533,
+                    "transfer() requires an owning Buffer binding, not a borrowed view".into(),
+                    expr.span.clone(),
+                );
+                return Ty::Error;
+            }
+            if obj_ty == Ty::Buffer && field == "transfer" {
+                return self.check_buffer_transfer(object, args, allow_transfer, &expr.span);
+            }
             if matches!(obj_ty, Ty::Buffer | Ty::View | Ty::MutView)
                 && matches!(field.as_str(), "view" | "viewMut")
             {
@@ -1352,6 +1368,7 @@ impl Checker {
         };
         let val_ty = self.check_expr(value);
         self.reject_borrowed_owner(target, &expr.span);
+        self.reject_moved_binding(target, &expr.span);
 
         let target_exists = if let Some(info) = self.lookup_var(target) {
             if matches!(info.ty, Ty::View | Ty::MutView) {
@@ -1408,6 +1425,7 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
+        self.reject_moved_binding(target, &expr.span);
 
         let op_str = match op {
             BinOp::Add => "+",

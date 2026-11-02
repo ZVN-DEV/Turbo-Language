@@ -171,6 +171,8 @@ impl Checker {
                 ty,
                 value,
             } => {
+                let errors_before = self.errors.len();
+                let transfer_source = self.transfer_initializer_binding(value);
                 let view_root = self.view_initializer_root(value);
                 if let Some((root, kind)) = view_root {
                     if *mutable || self.scopes.last().is_some_and(|s| s.has_defer) {
@@ -209,6 +211,7 @@ impl Checker {
                     if view_root.is_some() {
                         self.check_view_initializer(value)
                     } else {
+                        self.allow_buffer_transfer = transfer_source.is_some();
                         self.check_expr(value)
                     }
                 };
@@ -278,6 +281,15 @@ impl Checker {
                     val_ty
                 };
 
+                // Invalid transfers do not poison availability. The old binding
+                // identity remains tracked even when the target shadows its name.
+                if self.errors.len() == errors_before && declared_ty == Ty::Buffer {
+                    if let Some(source) = transfer_source {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            scope.moved_bindings.insert(source);
+                        }
+                    }
+                }
                 self.define_var(
                     name,
                     VarInfo {

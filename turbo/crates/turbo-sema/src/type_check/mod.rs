@@ -1312,6 +1312,7 @@ impl Checker {
 
     pub(crate) fn check_expr(&mut self, expr: &Spanned<Expr>) -> Ty {
         let allow_view = std::mem::take(&mut self.allow_view_result);
+        let allow_transfer = std::mem::take(&mut self.allow_buffer_transfer);
         let allow_owner = std::mem::take(&mut self.allow_borrowed_owner);
         self.expr_depth += 1;
         if self.expr_depth > MAX_EXPR_DEPTH {
@@ -1323,7 +1324,7 @@ impl Checker {
             self.expr_depth -= 1;
             return Ty::Error;
         }
-        let result = self.check_expr_inner(expr);
+        let result = self.check_expr_inner(expr, allow_transfer);
         if crate::buffer_view::contains_view(&result)
             && (!allow_view
                 || (result == Ty::MutView && self.edition != Edition::TypeScript2027)
