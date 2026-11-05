@@ -799,7 +799,7 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Block { stmts, tail_expr } => {
             let saved_vars = cx.vars.clone();
-            cx.buffer_scopes.push(Vec::new());
+            cx.local_scopes.push(Vec::new());
             let saved_generic_var_origins = cx.generic_var_origins.clone();
             let saved_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
 
@@ -845,24 +845,9 @@ fn compile_expr_inner<M: Module>(
             }
 
             if !cx.builder.is_unreachable() {
-                let locals_to_release: Vec<(Variable, TurboTy)> = cx
-                    .vars
-                    .iter()
-                    .filter_map(|(name, (var, _, tty))| match saved_vars.get(name) {
-                        Some((saved_var, _, _)) if saved_var == var => None,
-                        _ if *tty != TurboTy::Buffer && is_rc_managed_type(cx, tty) => {
-                            Some((*var, tty.clone()))
-                        }
-                        _ => None,
-                    })
-                    .collect();
-                for (var, tty) in locals_to_release {
-                    let value = cx.builder.use_var(var);
-                    release_if_needed(cx, value, &tty);
-                }
-                release_buffer_scopes_from(cx, cx.buffer_scopes.len() - 1);
+                release_local_scopes_from(cx, cx.local_scopes.len() - 1);
             }
-            cx.buffer_scopes.pop();
+            cx.local_scopes.pop();
 
             // Restore variable scope: this ensures inner `let` bindings
             // that shadow outer names don't leak out of the block.
@@ -1028,7 +1013,17 @@ fn compile_expr_inner<M: Module>(
             }
             // Update the turbo type in case it changed
             if let Some(entry) = cx.vars.get_mut(target) {
-                entry.2 = tty;
+                entry.2 = tty.clone();
+            }
+            // Empty arrays can acquire an element type on their first push.
+            // Keep the identity-based unwind descriptor in sync even when a
+            // later shadowing declaration hides this binding from the name map.
+            for scope in &mut cx.local_scopes {
+                for (owner, owner_ty) in scope {
+                    if *owner == var {
+                        *owner_ty = tty.clone();
+                    }
+                }
             }
             if let Some(field_overrides) = field_overrides {
                 cx.generic_struct_field_overrides
@@ -1735,7 +1730,7 @@ fn compile_expr_inner<M: Module>(
             if crate::stmt::return_expr_needs_retain(cx, inner, &_result_tty) {
                 retain_if_needed(cx, result_ptr, &_result_tty);
             }
-            release_buffer_scopes_from(cx, 0);
+            release_local_scopes_from(cx, 0);
             release_array_iterations_for_return(cx);
             release_mutable_param_vars(cx);
             cx.builder.ins().return_(&[result_ptr]);
@@ -1752,6 +1747,10 @@ fn compile_expr_inner<M: Module>(
                 TurboTy::Result(ref ok, _) => *ok.clone(),
                 _ => TurboTy::Int,
             };
+            // A successful unwrap owns the payload independently of its
+            // container, whether that container is a local or a temporary.
+            retain_if_needed(cx, ok_value, &ok_tty);
+            release_expr_temp_if_needed(cx, result_ptr, &_result_tty, inner);
             Ok(Some((ok_value, ok_tty)))
         }
 
@@ -1769,7 +1768,7 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Break => {
             if let Some(&(_header, exit)) = cx.loop_stack.last() {
-                release_buffer_scopes_from(cx, *cx.buffer_loop_depths.last().unwrap_or(&0));
+                release_local_scopes_from(cx, *cx.local_loop_depths.last().unwrap_or(&0));
                 release_array_iteration_for_loop_exit(cx);
                 cx.builder.ins().jump(exit, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
@@ -1782,7 +1781,7 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Continue => {
             if let Some(&(header, _exit)) = cx.loop_stack.last() {
-                release_buffer_scopes_from(cx, *cx.buffer_loop_depths.last().unwrap_or(&0));
+                release_local_scopes_from(cx, *cx.local_loop_depths.last().unwrap_or(&0));
                 release_array_iteration_for_loop_exit(cx);
                 cx.builder.ins().jump(header, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
@@ -2650,27 +2649,6 @@ pub(crate) fn retain_array_elements_if_needed<M: Module>(
     retain_array_prefix_if_needed(cx, array, elem_ty, len);
 }
 
-fn pattern_binds_name(pattern: &Pattern, name: &str) -> bool {
-    match pattern {
-        Pattern::Ident(binding)
-        | Pattern::Ok(binding)
-        | Pattern::Err(binding)
-        | Pattern::Some(binding) => binding == name,
-        Pattern::VariantDestructure { bindings, .. } => bindings.iter().any(|b| b == name),
-        _ => false,
-    }
-}
-
-fn match_arm_yields_subject_binding(arm: &MatchArm) -> bool {
-    matches!(&arm.body.node, Expr::Ident(name) if pattern_binds_name(&arm.pattern.node, name))
-}
-
-fn match_arm_yields_owned_or_static_rc<M: Module>(cx: &Ctx<'_, M>, arm: &MatchArm) -> bool {
-    expr_produces_owned_rc_temp(cx, &arm.body)
-        || matches!(arm.body.node, Expr::StringLit(_))
-        || match_arm_yields_subject_binding(arm)
-}
-
 fn is_enum_constructor_access<M: Module>(cx: &Ctx<'_, M>, expr: &Spanned<Expr>) -> bool {
     matches!(&expr.node, Expr::FieldAccess { object, field }
         if matches!(&object.node, Expr::Ident(name)
@@ -2688,15 +2666,6 @@ pub(crate) fn expr_result_borrows_existing_rc<M: Module>(
         Expr::Ident(name) => cx.vars.contains_key(name),
         Expr::Index { .. } | Expr::FieldAccess { .. } => true,
         Expr::Cast { expr, .. } => expr_result_borrows_existing_rc(cx, expr),
-        Expr::Match { subject, arms } => {
-            !expr_produces_owned_rc_temp(cx, subject)
-                && !arms.is_empty()
-                && arms.iter().any(match_arm_yields_subject_binding)
-                && arms.iter().all(|arm| {
-                    match_arm_yields_subject_binding(arm)
-                        || matches!(arm.body.node, Expr::StringLit(_))
-                })
-        }
         _ => false,
     }
 }
@@ -2724,6 +2693,7 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
         | Expr::SomeExpr(_)
         | Expr::NoneExpr
         | Expr::Await(_)
+        | Expr::Try(_)
         | Expr::OptionalChain { .. }
         | Expr::NullCoalesce { .. } => true,
         Expr::Cast { expr, .. } => expr_produces_owned_rc_temp(cx, expr),
@@ -2743,16 +2713,9 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
             expr_produces_owned_rc_temp(cx, then_branch)
                 && expr_produces_owned_rc_temp(cx, else_branch)
         }
-        Expr::Match { subject, arms } => {
-            !arms.is_empty()
-                && (arms
-                    .iter()
-                    .all(|arm| expr_produces_owned_rc_temp(cx, &arm.body))
-                    || (expr_produces_owned_rc_temp(cx, subject)
-                        && arms
-                            .iter()
-                            .all(|arm| match_arm_yields_owned_or_static_rc(cx, arm))))
-        }
+        // Each arm is compiled as a value block, normalizing borrowed and
+        // freshly-owned results before they meet at the merge.
+        Expr::Match { arms, .. } => !arms.is_empty(),
         _ => false,
     }
 }
@@ -3320,20 +3283,20 @@ fn push_rhs_cannot_rebind(expr: &Expr) -> bool {
     }
 }
 
-pub(crate) fn release_buffer_scopes_from<M: Module>(cx: &mut Ctx<'_, M>, depth: usize) {
+pub(crate) fn release_local_scopes_from<M: Module>(cx: &mut Ctx<'_, M>, depth: usize) {
     let vars: Vec<_> = cx
-        .buffer_scopes
+        .local_scopes
         .iter()
         .skip(depth)
         .rev()
-        .flat_map(|scope| scope.iter().rev().copied())
+        .flat_map(|scope| scope.iter().rev().cloned())
         .collect();
-    for var in vars {
-        if cx.moved_buffer_vars.contains(&var.index()) {
+    for (var, tty) in vars {
+        if tty == TurboTy::Buffer && cx.moved_buffer_vars.contains(&var.index()) {
             continue;
         }
         let value = cx.builder.use_var(var);
-        release_if_needed(cx, value, &TurboTy::Buffer);
+        release_if_needed(cx, value, &tty);
     }
 }
 
@@ -5573,8 +5536,23 @@ fn inlineable_return_body(body: &Spanned<Expr>) -> Option<Spanned<Expr>> {
                             tail_expr: Some(Box::new(Spanned::new(
                                 Expr::If {
                                     condition: condition.clone(),
-                                    then_branch: Box::new(then_value),
-                                    else_branch: Some(Box::new(fallback.clone())),
+                                    // Normalize each arm separately: a borrowed
+                                    // return needs a retain, but a freshly-owned
+                                    // fallback must not inherit that retain.
+                                    then_branch: Box::new(Spanned::new(
+                                        Expr::Block {
+                                            stmts: Vec::new(),
+                                            tail_expr: Some(Box::new(then_value)),
+                                        },
+                                        then_branch.span.clone(),
+                                    )),
+                                    else_branch: Some(Box::new(Spanned::new(
+                                        Expr::Block {
+                                            stmts: Vec::new(),
+                                            tail_expr: Some(Box::new(fallback.clone())),
+                                        },
+                                        fallback.span.clone(),
+                                    ))),
                                 },
                                 guard_expr.span.start..fallback.span.end,
                             ))),

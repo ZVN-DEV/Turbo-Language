@@ -1,4 +1,4 @@
 function main(): void {
-  const value: i64 = 7 as i64 / 2 as i64;
+  const value: i64 = (7 as i64) / (2 as i64);
   print(value);
 }

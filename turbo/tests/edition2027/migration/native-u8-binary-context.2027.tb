@@ -1,4 +1,4 @@
 function main(): void {
   const value: u8 = 7 as u8;
-  print(value / 2 as u8);
+  print(value / (2 as u8));
 }

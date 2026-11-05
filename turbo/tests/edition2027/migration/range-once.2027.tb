@@ -6,6 +6,6 @@ function range_limit(): i64 {
 function main(): void {
   const __range_end: i64 = range_limit();
   for (let i: i64 = 0; i < __range_end; i++) {
-    print(i);
+    print(i)
   }
 }

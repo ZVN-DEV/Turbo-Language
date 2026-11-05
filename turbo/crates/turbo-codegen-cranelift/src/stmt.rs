@@ -4,7 +4,7 @@
 //! `Defer`, and `LetDestructure` statement variants.
 
 use super::*;
-use crate::expr::release_buffer_scopes_from;
+use crate::expr::release_local_scopes_from;
 
 // ── Statement compilation ───────────────────────────────────────────
 
@@ -18,32 +18,14 @@ fn is_bare_hashmap_call(e: &Expr) -> bool {
     }
 }
 
-fn borrowed_root_var_for_return<M: Module>(
-    cx: &Ctx<'_, M>,
-    expr: &Spanned<Expr>,
-) -> Option<Variable> {
-    match &expr.node {
-        Expr::Ident(name) => cx.vars.get(name).map(|(var, _, _)| *var),
-        Expr::FieldAccess { object, .. } => borrowed_root_var_for_return(cx, object),
-        Expr::Index { object, .. } => borrowed_root_var_for_return(cx, object),
-        Expr::Cast { expr, .. } => borrowed_root_var_for_return(cx, expr),
-        _ => None,
-    }
-}
-
 pub(crate) fn return_expr_needs_retain<M: Module>(
     cx: &Ctx<'_, M>,
     expr: &Spanned<Expr>,
     tty: &TurboTy,
 ) -> bool {
-    is_rc_managed_type(cx, tty)
-        && borrowed_root_var_for_return(cx, expr).is_some_and(|var| {
-            cx.borrowed_param_vars.contains(&var)
-                || cx
-                    .array_iterations
-                    .iter()
-                    .any(|iteration| iteration.element == var)
-        })
+    // A return owns its value independently of all locals being unwound,
+    // including fields/indexes borrowed from local containers.
+    is_rc_managed_type(cx, tty) && !expr_produces_owned_rc_temp_or_fn_value(cx, expr)
 }
 
 pub(crate) fn compile_stmt<M: Module>(
@@ -141,9 +123,9 @@ pub(crate) fn compile_stmt<M: Module>(
                     cx.generic_var_origins.remove(name);
                 }
             }
-            if turbo_ty == TurboTy::Buffer {
-                if let Some(scope) = cx.buffer_scopes.last_mut() {
-                    scope.push(var);
+            if is_rc_managed_type(cx, &turbo_ty) {
+                if let Some(scope) = cx.local_scopes.last_mut() {
+                    scope.push((var, turbo_ty.clone()));
                 }
             }
             cx.vars.insert(name.clone(), (var, cl_ty, turbo_ty));
@@ -173,25 +155,22 @@ pub(crate) fn compile_stmt<M: Module>(
                             message: "View cannot be returned across a function ABI".into(),
                         });
                     }
-                    if (tty == TurboTy::Buffer
-                        && !expr_produces_owned_rc_temp_or_fn_value(cx, val_expr))
-                        || return_expr_needs_retain(cx, val_expr, &tty)
-                    {
+                    if return_expr_needs_retain(cx, val_expr, &tty) {
                         retain_if_needed(cx, v, &tty);
                     }
                     retain_generic_return_if_needed(cx, v);
-                    release_buffer_scopes_from(cx, 0);
+                    release_local_scopes_from(cx, 0);
                     release_array_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[v]);
                 } else {
-                    release_buffer_scopes_from(cx, 0);
+                    release_local_scopes_from(cx, 0);
                     release_array_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[]);
                 }
             } else {
-                release_buffer_scopes_from(cx, 0);
+                release_local_scopes_from(cx, 0);
                 release_array_iterations_for_return(cx);
                 release_mutable_param_vars(cx);
                 cx.builder.ins().return_(&[]);
@@ -274,6 +253,11 @@ pub(crate) fn compile_stmt<M: Module>(
                 cx.next_var += 1;
                 cx.builder.declare_var(var, cl_ty);
                 cx.builder.def_var(var, val);
+                if is_rc_managed_type(cx, &field_tty) {
+                    if let Some(scope) = cx.local_scopes.last_mut() {
+                        scope.push((var, field_tty.clone()));
+                    }
+                }
                 cx.vars.insert(field_name.clone(), (var, cl_ty, field_tty));
             }
             if expr_produces_owned_rc_temp(cx, value) {

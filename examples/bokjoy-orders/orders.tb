@@ -1,0 +1,244 @@
+import { nullableText, rawToken } from "./transport.tb";
+
+type Order = {
+  raw_id: i64;
+  ordered_at: string;
+  store: string;
+  sku: string;
+  qty: i64;
+  unit_cents: i64;
+  currency: string;
+  total_usd_cents: i64;
+};
+
+// ECMAScript WhiteSpace + LineTerminator, deliberately not Turbo's Unicode
+// White_Space trim: JavaScript includes BOM and excludes NEXT LINE (U+0085).
+function jsSpace(ch: string): boolean {
+  return contains(" \t\n\r                 　﻿", ch) || ch === str_from_char(11 as i64) || ch === str_from_char(12 as i64);
+}
+
+function characters(text: string): string[] {
+  const parts = split(text, "");
+  return slice(parts, 1 as i64, len(parts) - (1 as i64));
+}
+
+export function jsTrim(text: string): string {
+  const chars = characters(text);
+  let start: i64 = 0 as i64;
+  let end: i64 = len(chars);
+  while (start < end && jsSpace(chars[start])) {
+    start += 1 as i64;
+  }
+  while (end > start && jsSpace(chars[end - (1 as i64)])) {
+    end -= 1 as i64;
+  }
+  return substring(text, start, end);
+}
+
+function digits(text: string, min: i64, max: i64): i64 {
+  if (len(text) < min || len(text) > max) {
+    return -(1 as i64);
+  }
+  let result: i64 = 0 as i64;
+  for (let ch of characters(text)) {
+    const n = index_of("0123456789", ch);
+    if (n < (0 as i64)) {
+      return -(1 as i64);
+    }
+    result = result * (10 as i64) + n;
+  }
+  return result;
+}
+
+function leap(year: i64): boolean {
+  return year % (4 as i64) === (0 as i64) && (year % (100 as i64) !== (0 as i64) || year % (400 as i64) === (0 as i64));
+}
+
+function monthDays(year: i64, month: i64): i64 {
+  if (month === (2 as i64)) {
+    if (leap(year)) {
+      return 29 as i64;
+    }
+    return 28 as i64;
+  }
+  if (month === (4 as i64) || month === (6 as i64) || month === (9 as i64) || month === (11 as i64)) {
+    return 30 as i64;
+  }
+  return 31 as i64;
+}
+
+function iso(year: i64, month: i64, day: i64, hour: i64, minute: i64, second: i64): string {
+  // Date.UTC interprets 00..99 as 1900..1999; the source rejects that rollover.
+  if (year < (100 as i64) || month < (1 as i64) || month > (12 as i64) || day < (1 as i64) || day > monthDays(year, month) || hour < (0 as i64) || hour > (23 as i64) || minute < (0 as i64) || minute > (59 as i64) || second < (0 as i64) || second > (59 as i64)) {
+    return "";
+  }
+  return pad_left(to_str(year), 4 as i64, "0") + "-" + pad_left(to_str(month), 2 as i64, "0") + "-" + pad_left(to_str(day), 2 as i64, "0") + "T" + pad_left(to_str(hour), 2 as i64, "0") + ":" + pad_left(to_str(minute), 2 as i64, "0") + ":" + pad_left(to_str(second), 2 as i64, "0") + ".000Z";
+}
+
+function part(text: string, start: i64, end: i64): i64 {
+  return digits(substring(text, start, end), end - start, end - start);
+}
+
+export function parseOrderedAt(text: string): string {
+  const value = jsTrim(text);
+  if (len(value) === (20 as i64) && substring(value, 4 as i64, 5 as i64) === "-" && substring(value, 7 as i64, 8 as i64) === "-" && substring(value, 10 as i64, 11 as i64) === "T" && substring(value, 13 as i64, 14 as i64) === ":" && substring(value, 16 as i64, 17 as i64) === ":" && substring(value, 19 as i64, 20 as i64) === "Z") {
+    return iso(part(value, 0 as i64, 4 as i64), part(value, 5 as i64, 7 as i64), part(value, 8 as i64, 10 as i64), part(value, 11 as i64, 13 as i64), part(value, 14 as i64, 16 as i64), part(value, 17 as i64, 19 as i64));
+  }
+  if (len(value) === (16 as i64) && substring(value, 2 as i64, 3 as i64) === "/" && substring(value, 5 as i64, 6 as i64) === "/" && substring(value, 10 as i64, 11 as i64) === " " && substring(value, 13 as i64, 14 as i64) === ":") {
+    return iso(part(value, 6 as i64, 10 as i64), part(value, 0 as i64, 2 as i64), part(value, 3 as i64, 5 as i64), part(value, 11 as i64, 13 as i64), part(value, 14 as i64, 16 as i64), 0 as i64);
+  }
+  const seconds = digits(value, 10 as i64, 10 as i64);
+  if (seconds < (0 as i64)) {
+    return "";
+  }
+  let days: i64 = seconds / (86400 as i64);
+  let year: i64 = 1970 as i64;
+  let yearDays: i64 = 365 as i64;
+  while (true) {
+    yearDays = 365 as i64;
+    if (leap(year)) {
+      yearDays = 366 as i64;
+    }
+    if (days < yearDays) {
+      break;
+    }
+    days -= yearDays;
+    year += 1 as i64;
+  }
+  let month: i64 = 1 as i64;
+  while (days >= monthDays(year, month)) {
+    days -= monthDays(year, month);
+    month += 1 as i64;
+  }
+  return iso(year, month, days + (1 as i64), seconds % (86400 as i64) / (3600 as i64), seconds % (3600 as i64) / (60 as i64), seconds % (60 as i64));
+}
+
+export function normalizeStore(text: string): string {
+  const value = lower(jsTrim(text));
+  let result = "";
+  let spacing = false;
+  for (let ch of characters(value)) {
+    if (jsSpace(ch)) {
+      if (!spacing) {
+        result = result + "-";
+      }
+      spacing = true;
+    } else {
+      result = result + ch;
+      spacing = false;
+    }
+  }
+  return result;
+}
+
+export function normalizeSku(text: string): string {
+  let value = jsTrim(text);
+  if (len(value) >= (3 as i64)) {
+    const s = substring(value, 0 as i64, 1 as i64);
+    const k = substring(value, 1 as i64, 2 as i64);
+    const u = substring(value, 2 as i64, 3 as i64);
+    if ((s === "s" || s === "S") && (k === "k" || k === "K") && (u === "u" || u === "U")) {
+      const chars = characters(value);
+      let start: i64 = 3 as i64;
+      while (start < len(chars) && (chars[start] === "-" || jsSpace(chars[start]))) {
+        start += 1 as i64;
+      }
+      value = substring(value, start, len(chars));
+    }
+  }
+  const chars = characters(value);
+  let start: i64 = 0 as i64;
+  while (start + (1 as i64) < len(chars) && chars[start] === "0") {
+    start += 1 as i64;
+  }
+  value = substring(value, start, len(chars));
+  const sku = digits(value, 1 as i64, 5 as i64);
+  if (sku < (0 as i64)) {
+    return "";
+  }
+  return "SKU-" + pad_left(to_str(sku), 5 as i64, "0");
+}
+
+export function parseQuantity(text: string): i64 {
+  const qty = digits(jsTrim(text), 1 as i64, 4 as i64);
+  if (qty < (1 as i64)) {
+    return -(1 as i64);
+  }
+  return qty;
+}
+
+export function parseCents(text: string): i64 {
+  let value = jsTrim(text);
+  if (ends_with(value, "c")) {
+    return digits(substring(value, 0 as i64, len(value) - (1 as i64)), 1 as i64, 8 as i64);
+  }
+  let separator = ".";
+  if (contains(value, ",")) {
+    separator = ",";
+  }
+  if (starts_with(value, "$")) {
+    if (separator !== ".") {
+      return -(1 as i64);
+    }
+    value = substring(value, 1 as i64, len(value));
+  }
+  const parts = split(value, separator);
+  if (len(parts) !== (2 as i64)) {
+    return -(1 as i64);
+  }
+  const whole = digits(parts[0 as i64], 1 as i64, 6 as i64);
+  const fraction = digits(parts[1 as i64], 2 as i64, 2 as i64);
+  if (whole < (0 as i64) || fraction < (0 as i64)) {
+    return -(1 as i64);
+  }
+  return whole * (100 as i64) + fraction;
+}
+
+function rejected(reason: string): string {
+  return "\{\"rejected\":" + to_json(reason) + "\}";
+}
+
+export function convertRow(raw: string, rates: string): string {
+  const currency = upper(jsTrim(nullableText(raw, "currency")));
+  const rateToken = rawToken(rates, currency);
+  if (rateToken === "") {
+    return rejected("unknown_currency");
+  }
+  const qty = parseQuantity(nullableText(raw, "qty"));
+  if (qty < (0 as i64)) {
+    return rejected("bad_quantity");
+  }
+  const unitCents = parseCents(nullableText(raw, "amount"));
+  if (unitCents < (0 as i64)) {
+    return rejected("bad_amount");
+  }
+  const orderedAt = parseOrderedAt(nullableText(raw, "ordered_at"));
+  if (orderedAt === "") {
+    return rejected("bad_date");
+  }
+  const store = normalizeStore(nullableText(raw, "store"));
+  if (store === "") {
+    return rejected("missing_store");
+  }
+  const sku = normalizeSku(nullableText(raw, "sku"));
+  if (sku === "") {
+    return rejected("bad_sku");
+  }
+  const rate = match str_to_float(rateToken) {
+    ok(n) => n
+    err(e) => 0.0
+  }
+  const id = match str_to_float(rawToken(raw, "id")) {
+    ok(n) => n as i64
+    err(e) => 0 as i64
+  }
+  const amount = (qty as number) * (unitCents as number) * rate;
+  const base = floor(amount);
+  let total: i64 = base as i64;
+  // Avoid floor(x + .5): addition itself can round a below-half value upward.
+  if (amount - (base as number) >= 0.5) {
+    total += 1 as i64;
+  }
+  const order: Order = { raw_id: id, ordered_at: orderedAt, store: store, sku: sku, qty: qty, unit_cents: unitCents, currency: currency, total_usd_cents: total };
+  return "\{\"ok\":" + to_json(order) + "\}";
+}

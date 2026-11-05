@@ -1624,15 +1624,20 @@ pub(crate) extern "C" fn rt_write_file(path: *const u8, content: *const u8) {
 /// try_read_file(path) -> str ! str
 ///
 /// Returns an `ok(contents)` Result on success, or an `err(message)` Result
-/// on any I/O failure. Never panics — this is the fallible counterpart to
+/// on any I/O failure or text that cannot be represented as a Turbo string
+/// (invalid UTF-8 or embedded NUL). This is the fallible counterpart to
 /// `rt_read_file` (v0.8.0 "Safe Core").
 pub(crate) extern "C" fn rt_try_read_file(path: *const u8) -> *mut u8 {
     let path_str = unsafe { std::ffi::CStr::from_ptr(path as *const std::ffi::c_char) }
         .to_str()
         .unwrap_or("");
-    match std::fs::read_to_string(path_str) {
-        Ok(content) => {
-            let cs = cstring_or_empty(content);
+    let contents = std::fs::read_to_string(path_str).and_then(|content| {
+        std::ffi::CString::new(content).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "file contains NUL byte")
+        })
+    });
+    match contents {
+        Ok(cs) => {
             let ptr = arena_str(cs) as i64;
             rt_result_ok(ptr)
         }

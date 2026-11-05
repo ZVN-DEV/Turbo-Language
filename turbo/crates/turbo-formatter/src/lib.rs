@@ -807,7 +807,13 @@ impl<'a> Printer<'a> {
             }
             if let Some(t) = tail_expr {
                 self.before_node(t.span.start, first);
-                self.emit_expr_stmt_pos(t);
+                if self.style.is_typescript() && !is_block_like(&t.node) {
+                    // A semicolon discards a value in a nested 2027 block.
+                    // Match-arm tails must remain values, not statements.
+                    self.line(self.inline_expr(t));
+                } else {
+                    self.emit_expr_stmt_pos(t);
+                }
                 self.after_node(t.span.end);
                 first = false;
             }
@@ -1371,9 +1377,8 @@ impl<'a> Printer<'a> {
             Expr::Await(v) => format!("await {}", self.paren_atom(v)),
             Expr::Spawn(v) => format!("spawn {}", self.paren_atom(v)),
             Expr::Try(v) => format!("{}?", self.paren_postfix(v)),
-            // `as` binds looser than any binary operator, so parenthesise a
-            // binary/range/assign operand (`(a + b) as u8`); atoms, unary and
-            // postfix forms need no parens.
+            // `as` binds tighter than binary operators but looser than unary
+            // and postfix forms. Keep lower-precedence operands grouped.
             Expr::Cast { expr, ty } => {
                 format!("{} as {}", self.paren_atom(expr), self.type_str(ty))
             }
@@ -1713,7 +1718,10 @@ impl<'a> Printer<'a> {
 
     fn paren_binop_left(&self, e: &Spanned<Expr>, parent: u8) -> String {
         let s = self.inline_expr(e);
-        if prec_of(&e.node) < parent {
+        // A following `<` can otherwise become a generic type argument of
+        // the cast (`x as i64 < y`). Group cast operands on either side so
+        // nested arithmetic also stays unambiguous before comparisons.
+        if prec_of(&e.node) < parent || matches!(&e.node, Expr::Cast { .. }) {
             format!("({s})")
         } else {
             s
@@ -1722,7 +1730,7 @@ impl<'a> Printer<'a> {
 
     fn paren_binop_right(&self, e: &Spanned<Expr>, parent: u8) -> String {
         let s = self.inline_expr(e);
-        if prec_of(&e.node) <= parent {
+        if prec_of(&e.node) <= parent || matches!(&e.node, Expr::Cast { .. }) {
             format!("({s})")
         } else {
             s
@@ -1913,7 +1921,7 @@ fn single_tail_expr(block: &Spanned<Expr>) -> Option<&Spanned<Expr>> {
 
 /// Precedence used for operand parenthesisation. Binary operators use the
 /// language's own precedence (1..=6); assignment/range/null-coalesce bind
-/// looser than any binary operator; everything else is atomic.
+/// looser than any binary operator; casts bind between binary and unary.
 fn prec_of(e: &Expr) -> u8 {
     match e {
         Expr::BinaryOp { op, .. } => op.precedence(),
@@ -1923,6 +1931,7 @@ fn prec_of(e: &Expr) -> u8 {
         | Expr::CompoundAssign { .. }
         | Expr::FieldAssign { .. }
         | Expr::IndexAssign { .. } => 0,
+        Expr::Cast { .. } => 80,
         Expr::Update { prefix: true, .. } => 90,
         _ => 100,
     }

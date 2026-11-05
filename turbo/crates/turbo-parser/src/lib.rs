@@ -1594,7 +1594,7 @@ impl Parser {
         let start = self.peek_span().start;
         self.expect(&Token::Return)?;
 
-        let value = if matches!(self.peek(), Some(Token::RBrace) | None) {
+        let value = if matches!(self.peek(), Some(Token::Semi | Token::RBrace) | None) {
             None
         } else {
             let expected = self

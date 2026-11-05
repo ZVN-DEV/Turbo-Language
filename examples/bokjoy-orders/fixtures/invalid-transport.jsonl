@@ -1,0 +1,76 @@
+{"case":"invalid-envelope-null","input":"null"}
+{"case":"invalid-envelope-[]","input":"[]"}
+{"case":"invalid-envelope-true","input":"true"}
+{"case":"invalid-envelope-\"row\"","input":"\"row\""}
+{"case":"invalid-envelope-1","input":"1"}
+{"case":"invalid-raw-null","input":"{\"raw\":null}"}
+{"case":"invalid-raw-[]","input":"{\"raw\":[]}"}
+{"case":"invalid-raw-true","input":"{\"raw\":true}"}
+{"case":"invalid-raw-\"row\"","input":"{\"raw\":\"row\"}"}
+{"case":"invalid-raw-1","input":"{\"raw\":1}"}
+{"case":"missing-raw","input":"{}"}
+{"case":"invalid-id-null","input":"{\"raw\":{\"id\":null,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"invalid-id-0","input":"{\"raw\":{\"id\":0,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"invalid-id--1","input":"{\"raw\":{\"id\":-1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"invalid-id-1.5","input":"{\"raw\":{\"id\":1.5,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"invalid-id-\"1\"","input":"{\"raw\":{\"id\":\"1\",\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"invalid-id-true","input":"{\"raw\":{\"id\":true,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"invalid-id-9007199254740992","input":"{\"raw\":{\"id\":9007199254740992,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"missing-id","input":"{\"raw\":{\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-currency-0","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":0}}"}
+{"case":"wrong-type-currency-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":false}}"}
+{"case":"wrong-type-currency-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":[]}}"}
+{"case":"wrong-type-currency-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":{}}}"}
+{"case":"nul-currency","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"a\\u0000b\"}}"}
+{"case":"wrong-type-qty-0","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":0,\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-qty-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":false,\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-qty-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":[],\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-qty-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":{},\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"nul-qty","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"a\\u0000b\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-amount-0","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":0,\"currency\":\"USD\"}}"}
+{"case":"wrong-type-amount-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":false,\"currency\":\"USD\"}}"}
+{"case":"wrong-type-amount-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":[],\"currency\":\"USD\"}}"}
+{"case":"wrong-type-amount-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":{},\"currency\":\"USD\"}}"}
+{"case":"nul-amount","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"a\\u0000b\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-ordered_at-0","input":"{\"raw\":{\"id\":1,\"ordered_at\":0,\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-ordered_at-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":false,\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-ordered_at-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":[],\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-ordered_at-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":{},\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"nul-ordered_at","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"a\\u0000b\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-store-0","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":0,\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-store-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":false,\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-store-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":[],\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-store-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":{},\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"nul-store","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"a\\u0000b\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-sku-0","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":0,\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-sku-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":false,\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-sku-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":[],\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-type-sku-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":{},\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"nul-sku","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"a\\u0000b\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"wrong-rates-null","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":null}"}
+{"case":"wrong-rates-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":[]}"}
+{"case":"wrong-rates-1","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":1}"}
+{"case":"wrong-rates-\"USD\"","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":\"USD\"}"}
+{"case":"wrong-rates-true","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":true}"}
+{"case":"invalid-rate-null","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":null}}"}
+{"case":"invalid-rate-\"1\"","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":\"1\"}}"}
+{"case":"invalid-rate-false","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":false}}"}
+{"case":"invalid-rate-[]","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":[]}}"}
+{"case":"invalid-rate-{}","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":{}}}"}
+{"case":"invalid-rate--1","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":-1}}"}
+{"case":"invalid-rate-1000.01","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":1000.01}}"}
+{"case":"nul-key","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"bad\\u0000key\":1}"}
+{"case":"nested-nul","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"ignored\":{\"items\":[{\"text\":\"a\\u0000b\"}]}}"}
+{"case":"rate-key-nul","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\\u0000\":1}}"}
+{"case":"lone-high-surrogate","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"\\ud800\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"lone-low-surrogate","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"\\udc00\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"nested-lone-surrogate","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"ignored\":[{\"\\udc00\":1}]}"}
+{"case":"blank","input":""}
+{"case":"whitespace","input":" \t "}
+{"case":"truncated","input":"{\"raw\":"}
+{"case":"trailing-comma","input":"{\"raw\":{},}"}
+{"case":"bad-json","input":"not JSON"}
+{"case":"infinite-rate","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":1e309}}"}
+{"case":"nan-rate","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"},\"rates\":{\"USD\":NaN}}"}
+{"case":"file-bom","input":"﻿{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}"}
+{"case":"literal-nul","input":"{\"raw\":{\"id\":1,\"ordered_at\":\"2026-09-14T13:22:00Z\",\"store\":\"Red Hook\",\"sku\":\"12\",\"qty\":\"3\",\"amount\":\"$10.00\",\"currency\":\"USD\"}}\u0000"}

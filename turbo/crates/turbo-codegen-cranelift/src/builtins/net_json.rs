@@ -5,7 +5,10 @@ use cranelift_module::Module;
 use turbo_ast::*;
 
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
-use crate::{compile_expr, expr_produces_owned_rc_temp_or_fn_value, release_if_needed, Ctx};
+use crate::{
+    compile_expr, expr_produces_owned_rc_temp_or_fn_value, release_expr_temp_if_needed,
+    release_if_needed, Ctx,
+};
 
 use super::*;
 
@@ -89,12 +92,12 @@ pub(crate) fn compile_builtin_json_get<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (json_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
+    let (json_val, json_tty) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_builtin_json_get: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (key_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
+    let (key_val, key_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_builtin_json_get: `&args[1]` produced no value during code generation"
             .to_string(),
@@ -103,6 +106,8 @@ pub(crate) fn compile_builtin_json_get<M: Module>(
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[json_val, key_val]);
     let result = cx.builder.inst_results(call)[0];
+    release_expr_temp_if_needed(cx, json_val, &json_tty, &args[0]);
+    release_expr_temp_if_needed(cx, key_val, &key_tty, &args[1]);
     Ok(Some((result, TurboTy::Str)))
 }
 

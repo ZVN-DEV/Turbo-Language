@@ -63,7 +63,7 @@ The plain `read_file` / `write_file` builtins above **panic** (abort the process
 
 For that, use the `try_` variants, which return a `Result`:
 
-- `try_read_file(path: str) -> str ! str` — `ok(contents)` on success, `err(message)` on any failure.
+- `try_read_file(path: str) -> str ! str` — `ok(contents)` on success, `err(message)` on any failure. Text must be valid NUL-free UTF-8; unsupported text is an error, not a silently truncated or empty success. Native short/erroring reads are errors as well.
 - `try_write_file(path: str, content: str) -> bool ! str` — `ok(true)` on success, `err(message)` on any failure.
 
 Pattern match to handle both cases:

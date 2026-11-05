@@ -1,5 +1,5 @@
 function main(): void {
   for (let v of [1 as i64, 2 as i64]) {
-    print(v);
+    print(v)
   }
 }

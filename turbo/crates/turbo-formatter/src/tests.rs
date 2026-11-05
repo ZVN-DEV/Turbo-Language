@@ -477,3 +477,88 @@ fn render_module_uses_exports_and_record_metadata() {
     let expected = "export type User = {\n  name: string;\n  active: boolean;\n};\n\nexport function greet(user: User): string {\n  return user.name;\n}\n";
     assert_eq!(output, expected);
 }
+
+#[test]
+fn casts_keep_grouping_under_unary_operators() {
+    for (edition, input) in [
+        (
+            Edition::Legacy2026,
+            "fn negative() -> i64 { -(1 as i64) }\n",
+        ),
+        (
+            Edition::TypeScript2027,
+            "function negative(): i64 { return -(1 as i64); }\n",
+        ),
+    ] {
+        let outcome = format_source_checked_with_edition(input, edition);
+        assert!(
+            !matches!(outcome, FormatOutcome::Refused { .. }),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.output().contains("-(1 as i64)"),
+            "{}",
+            outcome.output()
+        );
+        assert!(ast_equivalent_with_edition(
+            input,
+            outcome.output(),
+            edition
+        ));
+        assert_eq!(
+            format_source_with_edition(outcome.output(), edition),
+            outcome.output()
+        );
+    }
+}
+
+#[test]
+fn casts_remain_unambiguous_before_comparison_operators() {
+    for (edition, input) in [
+        (
+            Edition::Legacy2026,
+            "fn less(value: i64) -> bool { (1 as i64) < value }\n",
+        ),
+        (
+            Edition::TypeScript2027,
+            "function less(value: i64): boolean { return (1 as i64) < value; }\n",
+        ),
+        (
+            Edition::TypeScript2027,
+            "function less(value: i64): boolean { return value + (1 as i64) < (3 as i64); }\n",
+        ),
+    ] {
+        let outcome = format_source_checked_with_edition(input, edition);
+        assert!(
+            !matches!(outcome, FormatOutcome::Refused { .. }),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.output().contains("(1 as i64)"),
+            "{}",
+            outcome.output()
+        );
+        assert!(ast_equivalent_with_edition(
+            input,
+            outcome.output(),
+            edition
+        ));
+        assert_eq!(
+            format_source_with_edition(outcome.output(), edition),
+            outcome.output()
+        );
+    }
+}
+
+#[test]
+fn typescript_block_tail_values_do_not_gain_statement_semicolons() {
+    for input in [
+        "function value(): string { \"value\" }\n",
+        "function main(): void { const text = match try_read_file(\"input\") { ok(value) => value err(error) => { panic(error); \"\" } }; print(text); }\n",
+    ] {
+        let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+        assert!(!matches!(outcome, FormatOutcome::Refused { .. }), "{outcome:?}");
+        assert!(ast_equivalent_with_edition(input, outcome.output(), Edition::TypeScript2027));
+        assert_eq!(format_source_with_edition(outcome.output(), Edition::TypeScript2027), outcome.output());
+    }
+}

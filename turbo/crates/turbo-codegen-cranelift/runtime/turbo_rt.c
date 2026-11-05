@@ -5174,45 +5174,66 @@ int main(int argc, char **argv) {
 
 #include <errno.h>
 
-/* try_read_file(path) -> str ! str  */
+static void *rt_try_read_file_error(const char *message) {
+    return rt_result_err((long long)(intptr_t)rt_str_copy_len(message, strlen(message)));
+}
+
+/* try_read_file(path) -> str ! str. Turbo strings require NUL-free UTF-8. */
 void *rt_try_read_file(const char *path) {
     if (!path) {
-        const char *msg = "null path";
-        size_t n = strlen(msg);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, msg, n + 1);
-        return rt_result_err((long long)(intptr_t)buf);
+        return rt_try_read_file_error("null path");
     }
     FILE *f = fopen(path, "rb");
     if (!f) {
-        const char *err = strerror(errno);
-        size_t n = strlen(err);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, err, n + 1);
-        return rt_result_err((long long)(intptr_t)buf);
+        return rt_try_read_file_error(strerror(errno));
     }
     if (fseek(f, 0, SEEK_END) != 0) {
-        const char *err = strerror(errno);
-        size_t n = strlen(err);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, err, n + 1);
+        void *result = rt_try_read_file_error(strerror(errno));
         fclose(f);
-        return rt_result_err((long long)(intptr_t)buf);
+        return result;
     }
     long size = ftell(f);
     if (size < 0) {
-        const char *err = strerror(errno);
-        size_t n = strlen(err);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, err, n + 1);
+        void *result = rt_try_read_file_error(strerror(errno));
         fclose(f);
-        return rt_result_err((long long)(intptr_t)buf);
+        return result;
     }
-    fseek(f, 0, SEEK_SET);
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        void *result = rt_try_read_file_error(strerror(errno));
+        fclose(f);
+        return result;
+    }
     char *contents = rt_str_alloc((size_t)size);
     size_t nread = fread(contents, 1, (size_t)size, f);
-    contents[nread] = '\0';
-    fclose(f);
+    const char *error = NULL;
+    if (ferror(f)) {
+        error = "file read failed";
+    } else if (nread != (size_t)size) {
+        error = "file changed while reading";
+    } else {
+        /* Reject growth too: a successfully read prefix is not the full file. */
+        int extra = fgetc(f);
+        if (ferror(f)) error = "file read failed";
+        else if (extra != EOF) error = "file changed while reading";
+    }
+    if (fclose(f) != 0 && !error) error = "file read failed";
+    if (!error && memchr(contents, '\0', nread)) error = "file contains NUL byte";
+    if (!error) {
+        const char *p = contents;
+        const char *end = contents + nread;
+        while (p < end) {
+            /* Unlike JSON strings, text files may contain ASCII controls. */
+            if ((unsigned char)*p < 0x80) p++;
+            else if (!json_skip_valid_utf8(&p, end)) {
+                error = "file contains invalid UTF-8";
+                break;
+            }
+        }
+    }
+    if (error) {
+        rt_release(contents);
+        return rt_try_read_file_error(error);
+    }
     return rt_result_ok((long long)(intptr_t)contents);
 }
 

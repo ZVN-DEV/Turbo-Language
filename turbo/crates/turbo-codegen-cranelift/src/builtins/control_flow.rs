@@ -491,10 +491,10 @@ pub(crate) fn compile_while<M: Module>(
     cx.builder.switch_to_block(body_block);
     cx.builder.seal_block(body_block);
     cx.loop_stack.push((header_block, exit_block));
-    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
+    cx.local_loop_depths.push(cx.local_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
-    cx.buffer_loop_depths.pop();
+    cx.local_loop_depths.pop();
 
     if !cx.builder.is_unreachable() {
         cx.builder.ins().jump(header_block, &[]);
@@ -516,7 +516,7 @@ pub(crate) fn compile_for_classic<M: Module>(
     body: &Spanned<Expr>,
 ) -> Result<MaybeTyped, CodegenError> {
     let saved_vars = cx.vars.clone();
-    cx.buffer_scopes.push(Vec::new());
+    cx.local_scopes.push(Vec::new());
     let saved_generic_var_origins = cx.generic_var_origins.clone();
     let saved_generic_struct_field_overrides = cx.generic_struct_field_overrides.clone();
 
@@ -545,10 +545,10 @@ pub(crate) fn compile_for_classic<M: Module>(
     cx.builder.switch_to_block(body_block);
     cx.builder.seal_block(body_block);
     cx.loop_stack.push((step_block, exit_block));
-    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
+    cx.local_loop_depths.push(cx.local_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
-    cx.buffer_loop_depths.pop();
+    cx.local_loop_depths.pop();
 
     if !cx.builder.is_unreachable() {
         cx.builder.ins().jump(step_block, &[]);
@@ -568,8 +568,8 @@ pub(crate) fn compile_for_classic<M: Module>(
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
 
-    crate::expr::release_buffer_scopes_from(cx, cx.buffer_scopes.len() - 1);
-    cx.buffer_scopes.pop();
+    crate::expr::release_local_scopes_from(cx, cx.local_scopes.len() - 1);
+    cx.local_scopes.pop();
     cx.vars = saved_vars;
     cx.generic_var_origins = saved_generic_var_origins;
     cx.generic_struct_field_overrides = saved_generic_struct_field_overrides;
@@ -642,10 +642,10 @@ pub(crate) fn compile_for_in_range<M: Module>(
     cx.builder.seal_block(body_block);
 
     cx.loop_stack.push((continue_block, exit_block));
-    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
+    cx.local_loop_depths.push(cx.local_scopes.len());
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
-    cx.buffer_loop_depths.pop();
+    cx.local_loop_depths.pop();
 
     // Fall through to continue block
     if !cx.builder.is_unreachable() {
@@ -773,7 +773,7 @@ pub(crate) fn compile_for_in_array<M: Module>(
 
     // Compile loop body
     cx.loop_stack.push((continue_block, exit_block));
-    cx.buffer_loop_depths.push(cx.buffer_scopes.len());
+    cx.local_loop_depths.push(cx.local_scopes.len());
     cx.array_iterations.push(ArrayIteration {
         array: arr_ptr,
         array_ty: arr_tty.clone(),
@@ -784,7 +784,7 @@ pub(crate) fn compile_for_in_array<M: Module>(
     compile_expr(cx, body)?;
     cx.array_iterations.pop();
     cx.loop_stack.pop();
-    cx.buffer_loop_depths.pop();
+    cx.local_loop_depths.pop();
 
     // Fall through to continue block
     if !cx.builder.is_unreachable() {
@@ -831,12 +831,33 @@ pub(crate) fn compile_match<M: Module>(
     subject: &Spanned<Expr>,
     arms: &[MatchArm],
 ) -> Result<MaybeTyped, CodegenError> {
+    // An owned subject must also unwind if an arm returns/breaks/continues.
+    // Normal completion still releases it after retaining the selected value.
+    cx.local_scopes.push(Vec::new());
+    let result = compile_match_inner(cx, subject, arms);
+    cx.local_scopes.pop();
+    result
+}
+
+fn compile_match_inner<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    subject: &Spanned<Expr>,
+    arms: &[MatchArm],
+) -> Result<MaybeTyped, CodegenError> {
     let (subj_val, subj_tty) = compile_expr(cx, subject)?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_match: `subject` produced no value during code generation".to_string(),
     })?;
     let release_owned_subject =
         is_rc_managed_type(cx, &subj_tty) && expr_produces_owned_rc_temp(cx, subject);
+    if release_owned_subject {
+        let var = cx.fresh_var(cx.builder.func.dfg.value_type(subj_val), subj_tty.clone());
+        cx.builder.def_var(var, subj_val);
+        cx.local_scopes
+            .last_mut()
+            .unwrap()
+            .push((var, subj_tty.clone()));
+    }
 
     if arms.is_empty() {
         if release_owned_subject {
@@ -866,7 +887,6 @@ pub(crate) fn compile_match<M: Module>(
         if is_catchall {
             // Unconditional arm -- bind variable if ident pattern, compile body
             let saved_vars = cx.vars.clone();
-            let mut pattern_bindings = Vec::new();
             if let Pattern::Ident(name) = &arm.pattern.node {
                 let cl_ty = cx.builder.func.dfg.value_type(subj_val);
                 let var = Variable::new(cx.next_var);
@@ -874,16 +894,8 @@ pub(crate) fn compile_match<M: Module>(
                 cx.builder.declare_var(var, cl_ty);
                 cx.builder.def_var(var, subj_val);
                 cx.vars.insert(name.clone(), (var, cl_ty, subj_tty.clone()));
-                pattern_bindings.push((var, subj_tty.clone()));
             }
-            let body_result = compile_expr(cx, &arm.body)?;
-            retain_match_result_if_subject_binding(
-                cx,
-                release_owned_subject,
-                &body_result,
-                &arm.body,
-                &pattern_bindings,
-            );
+            let body_result = compile_match_arm_value(cx, &arm.body)?;
             let body_origin = body_result
                 .as_ref()
                 .and_then(|(value, _)| generic_origin_for_value(cx, *value));
@@ -1002,7 +1014,6 @@ pub(crate) fn compile_match<M: Module>(
 
         // Bind pattern variables in the match block
         let saved_vars = cx.vars.clone();
-        let mut pattern_bindings = Vec::new();
         match &arm.pattern.node {
             Pattern::Ok(binding) | Pattern::Err(binding) => {
                 let val_fid = cx.rt_fns["rt_result_value"];
@@ -1039,7 +1050,6 @@ pub(crate) fn compile_match<M: Module>(
                 cx.builder.def_var(var, val);
                 cx.vars
                     .insert(binding.clone(), (var, cl_ty, turbo_ty.clone()));
-                pattern_bindings.push((var, turbo_ty));
             }
             Pattern::Some(binding) => {
                 let val_fid = cx.rt_fns["rt_option_value"];
@@ -1072,7 +1082,6 @@ pub(crate) fn compile_match<M: Module>(
                 cx.builder.def_var(var, bind_val);
                 cx.vars
                     .insert(binding.clone(), (var, cl_ty, turbo_ty.clone()));
-                pattern_bindings.push((var, turbo_ty));
             }
             Pattern::VariantDestructure { variant, bindings } => {
                 let field_tys = if let TurboTy::Enum(ref enum_name) = subj_tty {
@@ -1118,7 +1127,6 @@ pub(crate) fn compile_match<M: Module>(
                     cx.builder.def_var(var, val);
                     cx.vars
                         .insert(binding.clone(), (var, cl_ty, field_tty.clone()));
-                    pattern_bindings.push((var, field_tty));
                 }
             }
             Pattern::Ident(name) if is_catchall_pattern => {
@@ -1129,7 +1137,6 @@ pub(crate) fn compile_match<M: Module>(
                 cx.builder.declare_var(var, cl_ty);
                 cx.builder.def_var(var, subj_val);
                 cx.vars.insert(name.clone(), (var, cl_ty, subj_tty.clone()));
-                pattern_bindings.push((var, subj_tty.clone()));
             }
             _ => {}
         }
@@ -1147,14 +1154,7 @@ pub(crate) fn compile_match<M: Module>(
             }
         }
 
-        let body_result = compile_expr(cx, &arm.body)?;
-        retain_match_result_if_subject_binding(
-            cx,
-            release_owned_subject,
-            &body_result,
-            &arm.body,
-            &pattern_bindings,
-        );
+        let body_result = compile_match_arm_value(cx, &arm.body)?;
         let body_origin = body_result
             .as_ref()
             .and_then(|(value, _)| generic_origin_for_value(cx, *value));
@@ -1194,34 +1194,23 @@ pub(crate) fn compile_match<M: Module>(
     }
 }
 
-fn retain_match_result_if_subject_binding<M: Module>(
+fn compile_match_arm_value<M: Module>(
     cx: &mut Ctx<'_, M>,
-    release_owned_subject: bool,
-    body_result: &MaybeTyped,
     body_expr: &Spanned<Expr>,
-    pattern_bindings: &[(Variable, TurboTy)],
-) {
-    if !release_owned_subject || cx.builder.is_unreachable() {
-        return;
+) -> Result<MaybeTyped, CodegenError> {
+    if matches!(body_expr.node, Expr::Block { .. }) {
+        return compile_expr(cx, body_expr);
     }
-    if expr_produces_owned_rc_temp(cx, body_expr) {
-        return;
-    }
-    let Some((result_val, result_tty)) = body_result else {
-        return;
-    };
-    if !is_rc_managed_type(cx, result_tty) {
-        return;
-    }
-    for (var, binding_tty) in pattern_bindings {
-        if !is_rc_managed_type(cx, binding_tty) {
-            continue;
-        }
-        if cx.builder.use_var(*var) == *result_val {
-            retain_if_needed(cx, *result_val, result_tty);
-            break;
-        }
-    }
+    compile_expr(
+        cx,
+        &Spanned::new(
+            Expr::Block {
+                stmts: Vec::new(),
+                tail_expr: Some(Box::new(body_expr.clone())),
+            },
+            body_expr.span.clone(),
+        ),
+    )
 }
 
 /// Helper: emit the jump from a compiled match arm body to the merge block.
