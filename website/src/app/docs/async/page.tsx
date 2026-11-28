@@ -31,7 +31,7 @@ export default function AsyncPage() {
         </p>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="async-functions" className="text-2xl font-bold text-white mt-10 mb-4">
         Async Functions
       </h2>
       <p className="mb-4">
@@ -53,7 +53,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="spawn-and-await" className="text-2xl font-bold text-white mt-10 mb-4">
         Spawn and Await
       </h2>
       <p className="mb-4">
@@ -81,7 +81,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Channels</h2>
+      <h2 id="channels" className="text-2xl font-bold text-white mt-10 mb-4">Channels</h2>
       <p className="mb-4">
         Channels provide message passing between concurrent tasks:
       </p>
@@ -105,7 +105,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Mutex</h2>
+      <h2 id="mutex" className="text-2xl font-bold text-white mt-10 mb-4">Mutex</h2>
       <p className="mb-4">
         Protect shared state with mutex primitives:
       </p>
@@ -123,7 +123,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Sleep</h2>
+      <h2 id="sleep" className="text-2xl font-bold text-white mt-10 mb-4">Sleep</h2>
       <p className="mb-4">
         Pause execution for a given number of milliseconds:
       </p>
@@ -141,7 +141,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="concurrent-patterns" className="text-2xl font-bold text-white mt-10 mb-4">
         Concurrent Patterns
       </h2>
       <p className="mb-4">

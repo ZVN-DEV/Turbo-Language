@@ -55,7 +55,7 @@ export default function AgentsPage() {
         </p>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="why-move-this-out-of-the-compiler" className="text-2xl font-bold text-white mt-10 mb-4">
         Why move this out of the compiler?
       </h2>
       <p className="mb-4">
@@ -80,7 +80,7 @@ export default function AgentsPage() {
         library can iterate freely on top of it.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="what-the-core-ships-that-makes-a-sidecar-credible" className="text-2xl font-bold text-white mt-10 mb-4">
         What the core ships that makes a sidecar credible
       </h2>
       <ul className="list-disc list-inside space-y-2 mb-6">
@@ -117,7 +117,7 @@ export default function AgentsPage() {
         </li>
       </ul>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="whats-on-the-roadmap" className="text-2xl font-bold text-white mt-10 mb-4">
         What&apos;s on the roadmap
       </h2>
       <ul className="list-disc list-inside space-y-2 mb-6">

@@ -16,7 +16,7 @@ export default function StructsEnumsPage() {
         enums.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="struct-definitions" className="text-2xl font-bold text-white mt-10 mb-4">
         Struct Definitions
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -32,7 +32,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="mutable-struct-fields" className="text-2xl font-bold text-white mt-10 mb-4">
         Mutable Struct Fields
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -44,7 +44,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="impl-blocks-and-methods" className="text-2xl font-bold text-white mt-10 mb-4">
         Impl Blocks and Methods
       </h2>
       <p className="mb-4">
@@ -77,7 +77,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="generic-structs" className="text-2xl font-bold text-white mt-10 mb-4">
         Generic Structs
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -92,7 +92,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="derive-attributes" className="text-2xl font-bold text-white mt-10 mb-4">
         Derive Attributes
       </h2>
       <p className="mb-4">
@@ -115,7 +115,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="enum-definitions" className="text-2xl font-bold text-white mt-10 mb-4">
         Enum Definitions
       </h2>
       <p className="mb-4">
@@ -146,7 +146,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="data-carrying-variants" className="text-2xl font-bold text-white mt-10 mb-4">
         Data-Carrying Variants
       </h2>
       <p className="mb-4">

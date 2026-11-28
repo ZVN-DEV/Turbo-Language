@@ -25,7 +25,7 @@ export default function ExamplesPage() {
         </ul>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="running-examples-today" className="text-2xl font-bold text-white mt-10 mb-4">
         Running examples today
       </h2>
       <p className="mb-4">
@@ -44,7 +44,7 @@ turbolang build examples/todo-cli/main.tb`}
       {/* Web Dashboard */}
       <div className="border border-[#1a1a2e] rounded-lg p-6 mb-6">
         <div className="flex items-center gap-3 mb-2">
-          <h3 className="text-xl font-bold text-white">
+          <h3 id="web-dashboard-flagship-browser-demo" className="text-xl font-bold text-white">
             web-dashboard -- Flagship Browser Demo
           </h3>
           <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
@@ -91,7 +91,7 @@ turbolang build examples/todo-cli/main.tb`}
       {/* Simple Script */}
       <div className="border border-[#1a1a2e] rounded-lg p-6 mb-6">
         <div className="flex items-center gap-3 mb-2">
-          <h3 className="text-xl font-bold text-white">
+          <h3 id="simple-script-text-statistics-analyzer" className="text-xl font-bold text-white">
             simple-script -- Text Statistics Analyzer
           </h3>
           <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
@@ -128,7 +128,7 @@ let upper = cleaned |> upper`}
       {/* Speed Server */}
       <div className="border border-[#1a1a2e] rounded-lg p-6 mb-6">
         <div className="flex items-center gap-3 mb-2">
-          <h3 className="text-xl font-bold text-white">
+          <h3 id="speed-server-http-speed-server" className="text-xl font-bold text-white">
             speed-server -- HTTP Speed Server
           </h3>
           <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
@@ -149,7 +149,7 @@ let upper = cleaned |> upper`}
         </ul>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="more-runnable-examples" className="text-2xl font-bold text-white mt-10 mb-4">
         More runnable examples
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -187,7 +187,7 @@ let upper = cleaned |> upper`}
         </table>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="roadmap-examples" className="text-2xl font-bold text-white mt-10 mb-4">
         Roadmap examples
       </h2>
       <p className="mb-4">

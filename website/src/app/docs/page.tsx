@@ -24,7 +24,7 @@ export default function DocsPage() {
         </p>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="what-is-turbo" className="text-2xl font-bold text-white mt-10 mb-4">
         What is Turbo?
       </h2>
       <p className="mb-4">
@@ -36,7 +36,7 @@ export default function DocsPage() {
         of hidden behind a slogan.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="key-features" className="text-2xl font-bold text-white mt-10 mb-4">
         Key Features
       </h2>
       <ul className="list-disc list-inside space-y-2 mb-6 text-gray-300">
@@ -72,7 +72,7 @@ export default function DocsPage() {
         </li>
       </ul>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="a-quick-taste" className="text-2xl font-bold text-white mt-10 mb-4">
         A Quick Taste
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -93,7 +93,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="who-is-turbo-for" className="text-2xl font-bold text-white mt-10 mb-4">
         Who is Turbo for?
       </h2>
       <ul className="list-disc list-inside space-y-2 mb-8 text-gray-300">
@@ -103,7 +103,7 @@ fn main() {
         <li>Systems, GUI, and game developers evaluating a future direction, not a finished platform today</li>
       </ul>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="performance" className="text-2xl font-bold text-white mt-10 mb-4">
         Performance
       </h2>
       <p className="mb-4">
@@ -146,7 +146,7 @@ fn main() {
         <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">python3 benchmarks/evaluator.py --output benchmarks/results/a-new-run-name</code>.
       </p>
 
-      <h3 className="text-xl font-bold text-white mt-8 mb-4">
+      <h3 id="real-world-workload-word-count" className="text-xl font-bold text-white mt-8 mb-4">
         Real-world workload: word-count
       </h3>
       <p className="mb-4">

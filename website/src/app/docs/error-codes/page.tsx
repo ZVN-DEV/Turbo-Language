@@ -27,7 +27,7 @@ E0100: Type mismatch
       </div>
 
       {/* Parse Errors */}
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="parse-errors-e0001-e0099" className="text-2xl font-bold text-white mt-10 mb-4">
         Parse Errors (E0001--E0099)
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -57,7 +57,7 @@ E0100: Type mismatch
       </div>
 
       {/* Type Errors */}
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="type-errors-e0100-e0199" className="text-2xl font-bold text-white mt-10 mb-4">
         Type Errors (E0100--E0199)
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -121,7 +121,7 @@ E0100: Type mismatch
       </div>
 
       {/* Pattern/Match Errors */}
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="pattern-match-errors-e0200-e0299" className="text-2xl font-bold text-white mt-10 mb-4">
         Pattern/Match Errors (E0200--E0299)
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -150,7 +150,7 @@ E0100: Type mismatch
       </div>
 
       {/* Name Resolution Errors */}
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="name-resolution-errors-e0300-e0399" className="text-2xl font-bold text-white mt-10 mb-4">
         Name Resolution Errors (E0300--E0399)
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -197,7 +197,7 @@ E0100: Type mismatch
       </div>
 
       {/* Codegen Errors */}
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="codegen-errors-e0400-e0499" className="text-2xl font-bold text-white mt-10 mb-4">
         Codegen Errors (E0400--E0499)
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -230,7 +230,7 @@ E0100: Type mismatch
       </div>
 
       {/* Misc Errors */}
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="misc-errors-e0500-e0599" className="text-2xl font-bold text-white mt-10 mb-4">
         Misc Errors (E0500--E0599)
       </h2>
       <div className="overflow-x-auto mb-8">

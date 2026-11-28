@@ -16,7 +16,7 @@ export default function VariablesTypesPage() {
         verbosity.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="variable-declarations" className="text-2xl font-bold text-white mt-10 mb-4">
         Variable Declarations
       </h2>
       <p className="mb-4">
@@ -41,7 +41,7 @@ export default function VariablesTypesPage() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="primitive-types" className="text-2xl font-bold text-white mt-10 mb-4">
         Primitive Types
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -79,7 +79,7 @@ export default function VariablesTypesPage() {
         </table>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="type-inference" className="text-2xl font-bold text-white mt-10 mb-4">
         Type Inference
       </h2>
       <p className="mb-4">
@@ -96,7 +96,7 @@ export default function VariablesTypesPage() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="string-interpolation" className="text-2xl font-bold text-white mt-10 mb-4">
         String Interpolation
       </h2>
       <p className="mb-4">
@@ -127,7 +127,7 @@ export default function VariablesTypesPage() {
         .
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Constants</h2>
+      <h2 id="constants" className="text-2xl font-bold text-white mt-10 mb-4">Constants</h2>
       <p className="mb-4">
         Top-level constants are declared with{" "}
         <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
@@ -164,7 +164,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h3 className="text-xl font-bold text-white mt-8 mb-4">
+      <h3 id="array-operations" className="text-xl font-bold text-white mt-8 mb-4">
         Array Operations
       </h3>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -179,7 +179,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="hashmaps" className="text-2xl font-bold text-white mt-10 mb-4">
         Hashmaps
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -219,7 +219,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="optionals-and-results" className="text-2xl font-bold text-white mt-10 mb-4">
         Optionals and Results
       </h2>
       <p className="mb-4">
@@ -246,7 +246,7 @@ fn process() -> i64 ! str {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="copy-on-write-semantics" className="text-2xl font-bold text-white mt-10 mb-4">
         Copy-on-Write Semantics
       </h2>
       <p className="mb-4">

@@ -16,7 +16,7 @@ export default function FunctionsPage() {
         around, and compose them with pipes.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="function-definitions" className="text-2xl font-bold text-white mt-10 mb-4">
         Function Definitions
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -45,7 +45,7 @@ fn main() {
         for early returns).
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="expression-body-functions" className="text-2xl font-bold text-white mt-10 mb-4">
         Expression-Body Functions
       </h2>
       <p className="mb-4">
@@ -58,7 +58,7 @@ fn is_positive(n: i64) -> bool { n > 0 }
 fn identity<T>(x: T) -> T { x }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="higher-order-functions" className="text-2xl font-bold text-white mt-10 mb-4">
         Higher-Order Functions
       </h2>
       <p className="mb-4">
@@ -100,7 +100,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="the-pipe-operator" className="text-2xl font-bold text-white mt-10 mb-4">
         The Pipe Operator
       </h2>
       <p className="mb-4">
@@ -134,7 +134,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Recursion</h2>
+      <h2 id="recursion" className="text-2xl font-bold text-white mt-10 mb-4">Recursion</h2>
       <p className="mb-4">
         Functions can call themselves recursively:
       </p>
