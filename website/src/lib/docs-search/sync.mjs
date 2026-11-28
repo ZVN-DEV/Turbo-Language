@@ -43,8 +43,10 @@ import { DOCS_SEARCH_DEFAULT_HOST, DOCS_SEARCH_SETTINGS } from "./config.mjs";
 
 /** Most JSON per write request: half the API's 4 MB request cap. The docs are far smaller. */
 const WRITE_BATCH_BYTES = 2 * 1024 * 1024;
-/** Ids per read when listing what the index holds. */
+/** Ids asked for per page when walking what the index holds. The engine may answer fewer. */
 const READ_PAGE = 1000;
+/** Most pages a walk reads before it gives up: far past any docs index. */
+const MAX_READ_PAGES = 1000;
 
 export class DocsSyncError extends Error {
   /**
@@ -143,6 +145,16 @@ export function byteBatches(records, maxBytes) {
 }
 
 /**
+ * The task an answer names, or "" when it names none.
+ *
+ * @param {Record<string, unknown>} json
+ */
+function taskOf(json) {
+  const uid = json.taskUid;
+  return uid === undefined || uid === null ? "" : String(uid);
+}
+
+/**
  * @param {SyncOptions} opts
  * @param {SyncDeps} deps
  * @returns {Promise<SyncResult>}
@@ -194,8 +206,11 @@ export async function syncDocsIndex(opts, deps) {
       r.status,
     );
 
-  /** @param {string} taskUid */
-  async function waitForTask(taskUid) {
+  /**
+   * @param {string} what the step, for the error
+   * @param {string} taskUid
+   */
+  async function waitForTask(what, taskUid) {
     const deadline = Date.now() + (opts.taskWaitMs ?? 30_000);
     for (;;) {
       const task = await call("GET", `/v1/tasks/${encodeURIComponent(taskUid)}?index=${index}`);
@@ -204,10 +219,10 @@ export async function syncDocsIndex(opts, deps) {
       if (status === "succeeded") return;
       if (status === "failed" || status === "canceled") {
         const error = /** @type {{ message?: string } | null | undefined} */ (task.json.error);
-        throw new DocsSyncError(`write documents: task ${taskUid} ${status}: ${error?.message ?? ""}`);
+        throw new DocsSyncError(`${what}: task ${taskUid} ${status}: ${error?.message ?? ""}`);
       }
       if (Date.now() >= deadline) {
-        throw new DocsSyncError(`write documents: task ${taskUid} still ${status || "pending"}`);
+        throw new DocsSyncError(`${what}: task ${taskUid} still ${status || "pending"}`);
       }
       await sleep(500);
     }
@@ -219,29 +234,39 @@ export async function syncDocsIndex(opts, deps) {
     throw fail("create index", created);
   }
 
-  // 2. Settings, every time: they are in code, so the code decides them.
+  // 2. Settings, every time: they are in code, so the code decides them. A
+  // settings task that fails stops the sync before any write.
   const settings = await call("PATCH", `/v1/indexes/${index}/settings`, DOCS_SEARCH_SETTINGS);
   if (settings.status >= 300) throw fail("apply settings", settings);
+  const settingsTask = taskOf(settings.json);
+  if (settingsTask) await waitForTask("apply settings", settingsTask);
 
-  // 3. The ids the index holds now, with the version that wrote each. A
-  // just-created index may not answer yet: it holds none.
+  // 3. The ids the index holds now, with the version that wrote each, by a
+  // cursor walk that ends only when the answer's nextCursor is null (a page
+  // may be shorter than asked). A just-created index may not answer yet: it
+  // holds none.
   /** @type {Map<string, number>} */
   const existing = new Map();
-  for (let offset = 0; ; offset += READ_PAGE) {
+  let cursor = "";
+  for (let n = 0; ; n++) {
+    if (n >= MAX_READ_PAGES) throw new DocsSyncError(`list documents: no end after ${n} pages`);
     const page = await call(
       "GET",
-      `/v1/documents?index=${index}&limit=${READ_PAGE}&offset=${offset}&fields=id,version`,
+      `/v1/documents?index=${index}&limit=${READ_PAGE}&cursor=${encodeURIComponent(cursor)}&fields=id,version`,
     );
-    if (page.status === 404 && offset === 0) break;
+    if (page.status === 404 && n === 0) break;
     if (page.status >= 300) throw fail("list documents", page);
-    const results = Array.isArray(page.json.results)
-      ? /** @type {Record<string, unknown>[]} */ (page.json.results)
-      : [];
-    for (const doc of results) {
+    if (!Array.isArray(page.json.results)) throw fail("list documents: no results in the answer", page);
+    for (const doc of /** @type {Record<string, unknown>[]} */ (page.json.results)) {
       if (doc.id === undefined || doc.id === null) continue;
       existing.set(String(doc.id), typeof doc.version === "number" ? doc.version : 0);
     }
-    if (results.length < READ_PAGE) break;
+    const next = page.json.nextCursor;
+    if (next === null) break;
+    if (typeof next !== "string" || next === "" || next === cursor) {
+      throw fail("list documents: the answer named no next cursor", page);
+    }
+    cursor = next;
   }
   const newest = Math.max(0, ...existing.values());
   if (newest > opts.version) {
@@ -261,13 +286,11 @@ export async function syncDocsIndex(opts, deps) {
   for (const batch of byteBatches(docs, WRITE_BATCH_BYTES)) {
     const write = await call("POST", `/v1/documents?index=${index}&primaryKey=id`, batch);
     if (write.status >= 300) throw fail("write documents", write);
-    const taskUid = write.json.taskUid;
-    if (taskUid === undefined || taskUid === null || taskUid === "") {
-      throw new DocsSyncError("write documents: the answer named no task to wait for");
-    }
-    tasks.push(String(taskUid));
+    const taskUid = taskOf(write.json);
+    if (!taskUid) throw new DocsSyncError("write documents: the answer named no task to wait for");
+    tasks.push(taskUid);
   }
-  for (const taskUid of tasks) await waitForTask(taskUid);
+  for (const taskUid of tasks) await waitForTask("write documents", taskUid);
 
   // 5. The ids the docs no longer have, never one a newer build wrote.
   const current = new Set(opts.records.map((r) => r.id));
@@ -277,6 +300,8 @@ export async function syncDocsIndex(opts, deps) {
   if (stale.length > 0) {
     const del = await call("DELETE", `/v1/documents?index=${index}`, { ids: stale });
     if (del.status >= 300) throw fail("delete stale documents", del);
+    const delTask = taskOf(del.json);
+    if (delTask) await waitForTask("delete stale documents", delTask);
   }
 
   return { written: opts.records.length, deleted: stale.length };

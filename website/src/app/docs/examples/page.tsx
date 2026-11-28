@@ -241,7 +241,7 @@ let upper = cleaned |> upper`}
         </p>
       </div>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs"
           className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-6 py-3 rounded-lg hover:border-[#00ff88] hover:text-[#00ff88] transition-colors"

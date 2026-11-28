@@ -50,8 +50,9 @@ function buildVersion() {
     );
     if (Number.isInteger(t) && t > 0) return t;
   } catch {
-    // No git in this build: fall back to the clock.
+    // No git in this build: fall back to the clock, and say so.
   }
+  log("warning: no commit time from git, so this build's version is the clock");
   return Math.floor(Date.now() / 1000);
 }
 

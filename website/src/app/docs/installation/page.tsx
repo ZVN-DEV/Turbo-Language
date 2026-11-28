@@ -102,7 +102,7 @@ command -v turbo-lsp`}</code>
 code --install-extension zvndev.turbo-lang`}</code>
       </pre>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/hello-world"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

@@ -91,6 +91,7 @@ test("a first sync creates the index, applies settings, writes and waits", async
   const hb = fakeHeadband({
     "POST /v1/indexes": () => [202, { taskUid: 1 }],
     "PATCH /v1/indexes/turbo-docs/settings": () => [202, { taskUid: 2 }],
+    "GET /v1/tasks/2": () => [200, { status: "succeeded" }],
     "POST /v1/documents": () => [202, { taskUid: 3 }],
     "GET /v1/tasks/3": () => [200, { status: "succeeded" }],
   });
@@ -99,14 +100,21 @@ test("a first sync creates the index, applies settings, writes and waits", async
   assert.deepEqual(result, { written: 2, deleted: 0 });
   assert.deepEqual(
     hb.calls.map((c) => `${c.method} ${c.path}`),
-    ["POST /v1/indexes", "PATCH /v1/indexes/turbo-docs/settings", "GET /v1/documents", "POST /v1/documents", "GET /v1/tasks/3"],
+    [
+      "POST /v1/indexes",
+      "PATCH /v1/indexes/turbo-docs/settings",
+      "GET /v1/tasks/2",
+      "GET /v1/documents",
+      "POST /v1/documents",
+      "GET /v1/tasks/3",
+    ],
   );
   assert.ok(hb.calls.every((c) => c.auth === `Bearer ${ADMIN}`));
   assert.deepEqual(hb.calls[0].body, { uid: "turbo-docs", primaryKey: "id" });
   assert.deepEqual(hb.calls[1].body, DOCS_SEARCH_SETTINGS);
   assert.ok(hb.calls[0].path.startsWith("/v1/"), "the host's trailing slash is dropped");
   assert.deepEqual(
-    hb.calls[3].body.map((d) => [d.id, d.version]),
+    hb.calls[4].body.map((d) => [d.id, d.version]),
     [
       ["a", 200],
       ["a__x", 200],
@@ -118,7 +126,7 @@ test("a later sync deletes the ids the docs no longer have, never a newer one", 
   const hb = fakeHeadband({
     "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
     "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
-    "GET /v1/documents": () => [200, { results: [{ id: "a", version: 100 }, { id: "old", version: 100 }, { id: "keep", version: 200 }, { id: "nover" }] }],
+    "GET /v1/documents": () => [200, { results: [{ id: "a", version: 100 }, { id: "old", version: 100 }, { id: "keep", version: 200 }, { id: "nover" }], nextCursor: null }],
     "POST /v1/documents": () => [202, { taskUid: 9 }],
     "GET /v1/tasks/9": () => [200, { status: "succeeded" }],
     "DELETE /v1/documents": () => [202, {}],
@@ -130,11 +138,75 @@ test("a later sync deletes the ids the docs no longer have, never a newer one", 
   assert.equal(del.search, "?index=turbo-docs");
 });
 
+test("the ids are read by cursor until nextCursor is null, short pages or not", async () => {
+  const hb = fakeHeadband({
+    "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
+    "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
+    // A first page far shorter than the limit asked for: the walk goes on.
+    "GET /v1/documents": (_, url) =>
+      url.searchParams.get("cursor") === ""
+        ? [200, { results: [{ id: "a", version: 100 }], nextCursor: "c2" }]
+        : [200, { results: [{ id: "old", version: 100 }], nextCursor: null }],
+    "POST /v1/documents": () => [202, { taskUid: 9 }],
+    "GET /v1/tasks/9": () => [200, { status: "succeeded" }],
+    "DELETE /v1/documents": () => [202, { taskUid: 10 }],
+    "GET /v1/tasks/10": () => [200, { status: "succeeded" }],
+  });
+  const result = await syncDocsIndex({ ...OPTS, records: [rec("a", "")] }, { fetch: hb.fetch, sleep });
+  assert.deepEqual(result, { written: 1, deleted: 1 });
+  const reads = hb.calls.filter((c) => c.method === "GET" && c.path === "/v1/documents");
+  assert.deepEqual(
+    reads.map((c) => new URL(`https://x${c.search}`).searchParams.get("cursor")),
+    ["", "c2"],
+  );
+  assert.ok(reads.every((c) => !c.search.includes("offset=")));
+  assert.equal(hb.calls.at(-1).path, "/v1/tasks/10", "the delete task is waited for");
+});
+
+test("a listing with no next cursor fails before any write", async () => {
+  const hb = fakeHeadband({
+    "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
+    "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
+    "GET /v1/documents": () => [200, { results: [{ id: "a", version: 1 }] }],
+  });
+  await assert.rejects(syncDocsIndex({ ...OPTS, records: [rec("a", "")] }, { fetch: hb.fetch, sleep }), /no next cursor/);
+  assert.ok(!hb.calls.some((c) => c.method === "POST" && c.path === "/v1/documents"));
+});
+
+test("a failed settings task fails before any write", async () => {
+  const hb = fakeHeadband({
+    "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
+    "PATCH /v1/indexes/turbo-docs/settings": () => [202, { taskUid: 7 }],
+    "GET /v1/tasks/7": () => [200, { status: "failed", error: { message: "bad setting" } }],
+  });
+  await assert.rejects(
+    syncDocsIndex({ ...OPTS, records: [rec("a", "")] }, { fetch: hb.fetch, sleep }),
+    /apply settings: task 7 failed: bad setting/,
+  );
+  assert.ok(!hb.calls.some((c) => c.method === "POST" && c.path === "/v1/documents"));
+});
+
+test("a failed delete task fails the sync", async () => {
+  const hb = fakeHeadband({
+    "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
+    "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
+    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }], nextCursor: null }],
+    "POST /v1/documents": () => [202, { taskUid: 9 }],
+    "GET /v1/tasks/9": () => [200, { status: "succeeded" }],
+    "DELETE /v1/documents": () => [202, { taskUid: 11 }],
+    "GET /v1/tasks/11": () => [200, { status: "failed", error: { message: "nope" } }],
+  });
+  await assert.rejects(
+    syncDocsIndex({ ...OPTS, records: [rec("a", "")] }, { fetch: hb.fetch, sleep }),
+    /delete stale documents: task 11 failed: nope/,
+  );
+});
+
 test("an older build than the index holds writes nothing", async () => {
   const hb = fakeHeadband({
     "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
     "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
-    "GET /v1/documents": () => [200, { results: [{ id: "a", version: 300 }] }],
+    "GET /v1/documents": () => [200, { results: [{ id: "a", version: 300 }], nextCursor: null }],
   });
   const result = await syncDocsIndex({ ...OPTS, records: [rec("a", "")] }, { fetch: hb.fetch, sleep });
   assert.equal(result.written, 0);
@@ -154,7 +226,7 @@ test("a failed write task throws before any delete", async () => {
   const hb = fakeHeadband({
     "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
     "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
-    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }] }],
+    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }], nextCursor: null }],
     "POST /v1/documents": () => [202, { taskUid: 4 }],
     "GET /v1/tasks/4": () => [200, { status: "failed", error: { message: "bad doc" } }],
   });
@@ -167,7 +239,7 @@ test("every write batch's task is checked: a failed earlier batch stops the sync
   const hb = fakeHeadband({
     "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
     "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
-    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }] }],
+    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }], nextCursor: null }],
     "POST /v1/documents": () => [202, { taskUid: task++ }],
     // The first batch failed, the last one succeeded.
     "GET /v1/tasks/10": () => [200, { status: "failed", error: { message: "document too large" } }],
@@ -187,7 +259,7 @@ test("a write that names no task fails before any delete", async () => {
   const hb = fakeHeadband({
     "POST /v1/indexes": () => [409, { code: "index_already_exists" }],
     "PATCH /v1/indexes/turbo-docs/settings": () => [202, {}],
-    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }] }],
+    "GET /v1/documents": () => [200, { results: [{ id: "old", version: 1 }], nextCursor: null }],
     "POST /v1/documents": () => [202, {}],
   });
   await assert.rejects(syncDocsIndex({ ...OPTS, records: [rec("a", "")] }, { fetch: hb.fetch, sleep }), /named no task/);

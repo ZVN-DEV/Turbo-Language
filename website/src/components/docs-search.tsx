@@ -125,7 +125,12 @@ export function DocSearch() {
   // behind the docs index, so the first search does not wait for it.
   useEffect(() => {
     const show = () => {
-      returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      // Where focus goes back to on close: what had it before the dialog, never the dialog's own
+      // field (Cmd K pressed again while it is open).
+      const active = document.activeElement;
+      if (!(active instanceof Element && active.closest("[data-docs-search-dialog]"))) {
+        returnFocus.current = active instanceof HTMLElement ? active : null;
+      }
       setQuery("");
       setChosen(null);
       setAnswer(null);
@@ -238,6 +243,7 @@ export function DocSearch() {
     <div
       className="fixed inset-0 z-[70] flex items-start justify-center px-4 pt-[12vh]"
       role="dialog"
+      data-docs-search-dialog
       aria-modal="true"
       aria-label="Search docs"
       onKeyDown={(e) => {

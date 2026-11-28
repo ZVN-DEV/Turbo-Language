@@ -22,11 +22,12 @@ export const DOCS_SEARCH_DEFAULT_HOST = "https://api.headband.dev";
  * in a title beats one in a heading, then the page's title and description,
  * then prose, then code samples. Typo tolerance allows one typo from four
  * letters and two from eight: docs words are short. Ties go to the record
- * that comes first in the docs' reading order (`order`).
+ * that comes first in the docs' reading order (`order`). `version` (the
+ * build that wrote a record) is displayed so the sync can read it back.
  */
 export const DOCS_SEARCH_SETTINGS = {
   searchableAttributes: ["title", "headings", "pageTitle", "description", "body", "code"],
-  displayedAttributes: ["id", "page", "anchor", "title", "pageTitle", "section", "body"],
+  displayedAttributes: ["id", "page", "anchor", "title", "pageTitle", "section", "body", "version"],
   rankingRules: ["words", "typo", "proximity", "attribute", "sort", "exactness", "order:asc"],
   typoTolerance: { enabled: true, minWordSizeForTypos: { oneTypo: 4, twoTypos: 8 } },
 };
