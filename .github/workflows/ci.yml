@@ -358,8 +358,16 @@ jobs:
         run: npm run lint
         working-directory: website
 
+      # The build's docs search step skips here (not a Vercel production build).
       - name: npm run build
         run: npm run build
+        working-directory: website
+
+      # The records the production build would send to Headband, checked
+      # without a key: a docs layout change that breaks them fails here, not
+      # silently in the production build's sync.
+      - name: Docs search records (dry run)
+        run: npm run docs-search:dry-run
         working-directory: website
 
       - name: npm audit (high severity gate)

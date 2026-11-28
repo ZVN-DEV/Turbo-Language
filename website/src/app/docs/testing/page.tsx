@@ -16,7 +16,7 @@ export default function TestingPage() {
         run them with a single command.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="test-functions" className="text-2xl font-bold text-white mt-10 mb-4">
         @test Functions
       </h2>
       <p className="mb-4">
@@ -41,7 +41,7 @@ export default function TestingPage() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="assertion-functions" className="text-2xl font-bold text-white mt-10 mb-4">
         Assertion Functions
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -69,7 +69,7 @@ export default function TestingPage() {
         </table>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="running-tests" className="text-2xl font-bold text-white mt-10 mb-4">
         Running Tests
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -79,7 +79,7 @@ export default function TestingPage() {
 2 passed, 0 failed`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="example-testing-with-assertions" className="text-2xl font-bold text-white mt-10 mb-4">
         Example: Testing with Assertions
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -95,7 +95,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="integration-tests" className="text-2xl font-bold text-white mt-10 mb-4">
         Integration Tests
       </h2>
       <p className="mb-4">
@@ -132,7 +132,7 @@ world`}</code>
         file.
       </p>
 
-      <h3 className="text-xl font-bold text-white mt-8 mb-4">
+      <h3 id="expected-error-tests" className="text-xl font-bold text-white mt-8 mb-4">
         Expected-Error Tests
       </h3>
       <p className="mb-4">
@@ -155,7 +155,7 @@ ERROR:type mismatch`}</code>
         .
       </p>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/error-codes"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

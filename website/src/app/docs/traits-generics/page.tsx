@@ -16,7 +16,7 @@ export default function TraitsGenericsPage() {
         generics.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="trait-definitions" className="text-2xl font-bold text-white mt-10 mb-4">
         Trait Definitions
       </h2>
       <p className="mb-4">
@@ -32,7 +32,7 @@ trait Area {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="implementing-traits" className="text-2xl font-bold text-white mt-10 mb-4">
         Implementing Traits
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -59,7 +59,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="default-methods" className="text-2xl font-bold text-white mt-10 mb-4">
         Default Methods
       </h2>
       <p className="mb-4">
@@ -74,7 +74,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="generic-functions" className="text-2xl font-bold text-white mt-10 mb-4">
         Generic Functions
       </h2>
       <p className="mb-4">
@@ -90,7 +90,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="generic-structs" className="text-2xl font-bold text-white mt-10 mb-4">
         Generic Structs
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -110,7 +110,7 @@ type Option<T> {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="trait-bounds" className="text-2xl font-bold text-white mt-10 mb-4">
         Trait Bounds
       </h2>
       <p className="mb-4">
@@ -126,7 +126,7 @@ fn describe<T: Display>(item: T) -> str {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="built-in-derive-traits" className="text-2xl font-bold text-white mt-10 mb-4">
         Built-in Derive Traits
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -158,7 +158,7 @@ fn describe<T: Display>(item: T) -> str {
         </table>
       </div>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/async"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

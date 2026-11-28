@@ -15,7 +15,7 @@ export default function ControlFlowPage() {
         In Turbo, control flow constructs are expressions that return values.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="if-else-expressions" className="text-2xl font-bold text-white mt-10 mb-4">
         If / Else Expressions
       </h2>
       <p className="mb-4">
@@ -37,7 +37,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="while-loops" className="text-2xl font-bold text-white mt-10 mb-4">
         While Loops
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -50,7 +50,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="for-in-loops-and-ranges" className="text-2xl font-bold text-white mt-10 mb-4">
         For-In Loops and Ranges
       </h2>
       <p className="mb-4">
@@ -75,7 +75,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="break-and-continue" className="text-2xl font-bold text-white mt-10 mb-4">
         Break and Continue
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -124,7 +124,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h3 className="text-xl font-bold text-white mt-8 mb-4">Match Guards</h3>
+      <h3 id="match-guards" className="text-xl font-bold text-white mt-8 mb-4">Match Guards</h3>
       <p className="mb-4">
         Add conditions to match arms with{" "}
         <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
@@ -148,7 +148,7 @@ fn main() {
 }`}</code>
       </pre>
 
-      <h3 className="text-xl font-bold text-white mt-8 mb-4">
+      <h3 id="pattern-matching-on-enums" className="text-xl font-bold text-white mt-8 mb-4">
         Pattern Matching on Enums
       </h3>
       <p className="mb-4">
@@ -177,7 +177,7 @@ fn main() {
         a variant, you get a compile error (E0200).
       </p>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/structs-enums"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

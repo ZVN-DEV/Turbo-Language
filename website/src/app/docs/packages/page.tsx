@@ -39,7 +39,7 @@ export default function PackagesDocsPage() {
         </p>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="declaring-dependencies" className="text-2xl font-bold text-white mt-10 mb-4">
         Declaring dependencies
       </h2>
       <p className="mb-4">
@@ -71,7 +71,7 @@ turbo-test-utils = "0.1"`}</code>
         <code className={code}>v</code>.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="installing" className="text-2xl font-bold text-white mt-10 mb-4">
         Installing
       </h2>
       <pre className={pre}>
@@ -107,7 +107,7 @@ turbo-test-utils = "0.1"`}</code>
         <code>{`import turbo_http`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="the-lockfile" className="text-2xl font-bold text-white mt-10 mb-4">
         The lockfile
       </h2>
       <p className="mb-4">
@@ -129,7 +129,7 @@ turbo-http = "ZVN-DEV/turbo-http#a1b2c3d4e5f6..."`}</code>
         typically leave it out.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Updating</h2>
+      <h2 id="updating" className="text-2xl font-bold text-white mt-10 mb-4">Updating</h2>
       <pre className={pre}>
         <code>{`turbolang update`}</code>
       </pre>
@@ -143,7 +143,7 @@ turbo-http = "ZVN-DEV/turbo-http#a1b2c3d4e5f6..."`}</code>
         present yet.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="registry-resolution" className="text-2xl font-bold text-white mt-10 mb-4">
         Registry resolution
       </h2>
       <p className="mb-4">
@@ -174,7 +174,7 @@ cool-lib = "myorg/cool-lib"`}</code>
         built-in default — a registry outage never blocks an install.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="finding-packages" className="text-2xl font-bold text-white mt-10 mb-4">
         Finding packages
       </h2>
       <pre className={pre}>
@@ -187,7 +187,7 @@ turbolang search             # list every published package`}</code>
         <code className={code}>turbolang install</code> command.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="publishing-a-package" className="text-2xl font-bold text-white mt-10 mb-4">
         Publishing a package
       </h2>
       <p className="mb-4">
@@ -225,7 +225,7 @@ turbolang search             # list every published package`}</code>
 }`}</code>
       </pre>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/packages"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

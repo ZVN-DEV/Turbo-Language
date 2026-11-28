@@ -65,3 +65,13 @@ html {
 ::-webkit-scrollbar-thumb:hover {
   background: #2a2a3e;
 }
+
+/* Docs headings clear the fixed navbar when a link or a search result jumps to them. */
+[data-docs-content] :is(h2, h3)[id] {
+  scroll-margin-top: 5rem;
+}
+
+/* The docs search field sits inside its own framed panel: the panel shows focus, not a ring. */
+[data-docs-search-input]:focus-visible {
+  outline: none;
+}

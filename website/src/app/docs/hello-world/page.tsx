@@ -15,7 +15,7 @@ export default function HelloWorldPage() {
         Write, run, and compile your first Turbo program.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="create-a-source-file" className="text-2xl font-bold text-white mt-10 mb-4">
         Create a Source File
       </h2>
       <p className="mb-4">
@@ -42,7 +42,7 @@ export default function HelloWorldPage() {
         function is a built-in that outputs to stdout.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="run-with-jit" className="text-2xl font-bold text-white mt-10 mb-4">
         Run with JIT
       </h2>
       <p className="mb-4">
@@ -62,7 +62,7 @@ Hello, world!`}</code>
         to iterate during development.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="build-a-native-binary" className="text-2xl font-bold text-white mt-10 mb-4">
         Build a Native Binary
       </h2>
       <p className="mb-4">
@@ -83,7 +83,7 @@ Hello, world!`}</code>
         I/O and memory operations.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="jit-vs-aot" className="text-2xl font-bold text-white mt-10 mb-4">
         JIT vs AOT
       </h2>
       <div className="overflow-x-auto mb-8">
@@ -114,7 +114,7 @@ Hello, world!`}</code>
         </table>
       </div>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="a-slightly-bigger-example" className="text-2xl font-bold text-white mt-10 mb-4">
         A Slightly Bigger Example
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -142,7 +142,7 @@ fn main() {
         explicit return statements.
       </p>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/variables-types"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

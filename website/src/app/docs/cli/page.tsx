@@ -16,7 +16,7 @@ export default function CliPage() {
         formatting, REPL, and more.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">Commands</h2>
+      <h2 id="commands" className="text-2xl font-bold text-white mt-10 mb-4">Commands</h2>
 
       <div className="overflow-x-auto mb-8">
         <table className="w-full text-sm text-left border border-[#1a1a2e] rounded-lg overflow-hidden">
@@ -82,7 +82,7 @@ export default function CliPage() {
 # opens http://localhost:8080`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="turbolang-run" className="text-2xl font-bold text-white mt-10 mb-4">
         turbolang run
       </h2>
       <p className="mb-4">
@@ -97,7 +97,7 @@ Hello, world!
 $ turbolang run --verbose hello.tb`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="turbolang-build" className="text-2xl font-bold text-white mt-10 mb-4">
         turbolang build
       </h2>
       <p className="mb-4">
@@ -114,7 +114,7 @@ $ turbolang build hello.tb --output my-app
 $ ./my-app`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="turbolang-test" className="text-2xl font-bold text-white mt-10 mb-4">
         turbolang test
       </h2>
       <p className="mb-4">
@@ -180,7 +180,7 @@ turbo> print(x * 2)
 $ turbo-lsp`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="turbolang-explain" className="text-2xl font-bold text-white mt-10 mb-4">
         turbolang explain
       </h2>
       <p className="mb-4">
@@ -232,7 +232,7 @@ E0200: match expression is not exhaustive`}</code>
         </table>
       </div>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/testing"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"

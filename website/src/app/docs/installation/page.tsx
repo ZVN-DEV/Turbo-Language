@@ -15,7 +15,7 @@ export default function InstallationPage() {
         Get Turbo up and running on your machine.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="prerequisites" className="text-2xl font-bold text-white mt-10 mb-4">
         Prerequisites
       </h2>
       <ul className="list-disc list-inside space-y-2 mb-6">
@@ -31,7 +31,7 @@ export default function InstallationPage() {
         </li>
       </ul>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="option-1-homebrew-macos" className="text-2xl font-bold text-white mt-10 mb-4">
         Option 1: Homebrew (macOS)
       </h2>
       <p className="mb-4">
@@ -43,14 +43,14 @@ export default function InstallationPage() {
 brew install turbo-lang`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="option-2-curl-installer" className="text-2xl font-bold text-white mt-10 mb-4">
         Option 2: Curl Installer
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
         <code>{`curl -fsSL https://raw.githubusercontent.com/ZVN-DEV/Turbo-Language/master/distribution/install.sh | bash`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="option-3-build-from-source" className="text-2xl font-bold text-white mt-10 mb-4">
         Option 3: Build from Source
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -64,7 +64,7 @@ cargo build --release -p turbo-cli -p turbo-lsp
 # The binaries are at target/release/turbolang and target/release/turbo-lsp`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="add-to-path" className="text-2xl font-bold text-white mt-10 mb-4">
         Add to PATH
       </h2>
       <p className="mb-4">
@@ -76,7 +76,7 @@ cargo build --release -p turbo-cli -p turbo-lsp
 export PATH="$HOME/Turbo-Language/turbo/target/release:$PATH"`}</code>
       </pre>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="verify-installation" className="text-2xl font-bold text-white mt-10 mb-4">
         Verify Installation
       </h2>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -88,7 +88,7 @@ command -v turbo-lsp`}</code>
         LSP server binary is available for editors.
       </p>
 
-      <h2 className="text-2xl font-bold text-white mt-10 mb-4">
+      <h2 id="editor-support" className="text-2xl font-bold text-white mt-10 mb-4">
         Editor Support
       </h2>
       <p className="mb-4">
@@ -102,7 +102,7 @@ command -v turbo-lsp`}</code>
 code --install-extension zvndev.turbo-lang`}</code>
       </pre>
 
-      <div className="flex gap-4 mt-10">
+      <div data-docs-search-skip className="flex gap-4 mt-10">
         <Link
           href="/docs/hello-world"
           className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"
