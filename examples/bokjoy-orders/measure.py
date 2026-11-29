@@ -79,17 +79,19 @@ def canonical_digest(path, expected=None):
     return {"canonical_sha256": digest.hexdigest(), "stdout_sha256": sha256(path), **totals}
 
 
-def timed(command, output, metric_path):
+def timed(command, output):
     """Wall clock includes fresh-process startup, file I/O, conversion and output."""
     system = platform.system()
-    timer = Path("/usr/bin/time")
+    timer = Path(shutil.which("time") or "/usr/bin/time")
     measured = timer.is_file() and system in ("Darwin", "Linux")
     invoked = [str(timer), "-l" if system == "Darwin" else "-v", *command] if measured else command
     started = time.perf_counter_ns()
-    with open(output, "wb") as stdout, open(metric_path, "wb") as stderr:
-        result = subprocess.run(invoked, cwd=ROOT, stdout=stdout, stderr=stderr, timeout=300)
+    # Waiting for EOF on stderr avoids the exponential sleep in POSIX
+    # Popen.wait(timeout), which would round short startup samples upward.
+    with open(output, "wb") as stdout:
+        result = subprocess.run(invoked, cwd=ROOT, stdout=stdout, stderr=subprocess.PIPE, timeout=300)
     elapsed = (time.perf_counter_ns() - started) / 1e9
-    metrics = metric_path.read_text(encoding="utf-8", errors="replace")
+    metrics = result.stderr.decode("utf-8", errors="replace")
     if result.returncode:
         raise RuntimeError(f"timed command failed ({result.returncode}): {command!r}\n{metrics[:8000]}")
     peak = None
@@ -162,7 +164,6 @@ def main():
         input_path = temporary / "input.jsonl"
         expected = temporary / "expected.jsonl"
         actual = temporary / "actual.jsonl"
-        metrics = temporary / "time.txt"
         empty = temporary / "empty.jsonl"
         empty.write_bytes(b"")
         build = [str(compiler), "--edition", "2027", "build", str(HERE / "main.tb"), "-o", str(native)]
@@ -192,7 +193,7 @@ def main():
             order = ("native", "node") if iteration % 2 == 0 else ("node", "native")
             pairs.append({"pair": iteration + 1, "order": list(order)})
             for name in order:
-                sample = timed(commands[name], actual, metrics)
+                sample = timed(commands[name], actual)
                 canonical_digest(actual, expected)  # Outside the measured interval.
                 sample.update({"pair": iteration + 1, "correct": True})
                 samples[name].append(sample)
@@ -201,7 +202,7 @@ def main():
                             "node": [node, str(HERE / "reference/oracle.mjs"), str(empty)]}
         for iteration in range(args.runs):
             for name in ("node", "native") if iteration % 2 == 0 else ("native", "node"):
-                sample = timed(startup_commands[name], actual, metrics)
+                sample = timed(startup_commands[name], actual)
                 if actual.stat().st_size:
                     raise RuntimeError("empty startup input unexpectedly produced output")
                 startup[name].append(sample)
