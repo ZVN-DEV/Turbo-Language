@@ -142,7 +142,7 @@ fn test_codegen_rejects_pathologically_deep_ast() {
             let trait_impls: HashMap<String, Vec<String>> = HashMap::new();
             let mut closure_captures: HashMap<usize, CaptureInfo> = HashMap::new();
             let spawn_thunks: HashMap<usize, String> = HashMap::new();
-            let constants: HashMap<String, Spanned<Expr>> = HashMap::new();
+            let constants = HashMap::new();
             let struct_derives: HashMap<String, Vec<String>> = HashMap::new();
 
             let mut cx = Ctx {
@@ -1657,11 +1657,18 @@ fn test_turbo_ty_nested_array() {
 }
 
 #[test]
-fn test_turbo_ty_all_int_aliases() {
+fn test_turbo_ty_integer_names() {
     let empty_enum: HashMap<String, Vec<String>> = HashMap::new();
-    for name in &["int", "i32", "i64", "u32", "u64", "usize"] {
+    for (name, expected) in [
+        ("int", TurboTy::Int),
+        ("i32", TurboTy::I32),
+        ("i64", TurboTy::Int),
+        ("u32", TurboTy::U32),
+        ("u64", TurboTy::U64),
+        ("usize", TurboTy::U64),
+    ] {
         let ty = turbo_ty_from_type_expr(&TypeExpr::Named(name.to_string()), &empty_enum);
-        assert_eq!(ty, TurboTy::Int, "{} should map to TurboTy::Int", name);
+        assert_eq!(ty, expected, "type name `{name}`");
     }
 }
 

@@ -116,6 +116,16 @@ turbolang run variables.tb
 
 Turbo also has sized integer types (`i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `u64`, `usize`) and `f32` for low-level control.
 
+For native programs that process bytes, use `u8` for values from 0 through 255. Integer division discards the remainder. Cast a byte to `int` when a calculation needs a wider result.
+
+```turbo
+fn main() {
+    let samples: [u8] = [253, 251]
+    print(samples[0] / 2)                      // 126
+    print(samples[0] as int + samples[1] as int) // 504
+}
+```
+
 ---
 
 ## 4. Functions

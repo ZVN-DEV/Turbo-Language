@@ -27,9 +27,12 @@ impl std::error::Error for CodegenError {}
 pub(crate) enum TurboTy {
     I8,
     I16,
+    I32,
     Int,
     U8,
     U16,
+    U32,
+    U64,
     Float,
     Bool,
     Str,
@@ -50,6 +53,16 @@ pub(crate) enum TurboTy {
     /// carrying its key and value types so codegen can pick key-kind hashing
     /// and retain/release the values.
     HashMap(Box<TurboTy>, Box<TurboTy>),
+}
+
+impl TurboTy {
+    pub(crate) fn is_unsigned(&self) -> bool {
+        matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64)
+    }
+
+    pub(crate) fn is_integer(&self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::Int) || self.is_unsigned()
+    }
 }
 
 pub(crate) fn turbo_ty_from_type_expr(
@@ -75,7 +88,10 @@ pub(crate) fn turbo_ty_from_type_expr_with_params(
                 "i16" => TurboTy::I16,
                 "u8" => TurboTy::U8,
                 "u16" => TurboTy::U16,
-                "int" | "i32" | "i64" | "u32" | "u64" | "usize" => TurboTy::Int,
+                "i32" => TurboTy::I32,
+                "u32" => TurboTy::U32,
+                "u64" | "usize" => TurboTy::U64,
+                "int" | "i64" => TurboTy::Int,
                 "float" | "f32" | "f64" => TurboTy::Float,
                 "bool" => TurboTy::Bool,
                 "str" => TurboTy::Str,

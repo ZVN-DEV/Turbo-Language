@@ -1,0 +1,85 @@
+const DOUBLE_WORD: u32 = 4294967291
+
+fn divide_u64(value: u64, divisor: u64) -> u64 {
+    value / divisor
+}
+
+fn remainder_u64(value: u64, divisor: u64) -> u64 {
+    value % divisor
+}
+
+fn main() {
+    print("u8")
+    let byte: u8 = 253
+    print(byte as i64)
+    print(byte / 2)
+    print(byte % 2)
+    print(byte / 5)
+    print(byte % 5)
+    print(5 / byte)
+    print(byte > 1 as u8)
+    print((1 as u8) < byte)
+
+    print("u16")
+    let word: u16 = 65531
+    print(word as i64)
+    print(word / 2)
+    print(word / 7)
+    print(word % 7)
+    print(word >= 1 as u16)
+    print(1 as u16 <= word)
+
+    print("u32")
+    let double_word = DOUBLE_WORD
+    print(double_word as i64)
+    print(double_word / 2)
+    print(double_word % 2)
+    print(double_word / 7)
+    print(double_word % 7)
+    print(double_word > 1 as u32)
+    print((1 as u32) < double_word)
+    print((double_word + 9) as i64)
+    print(match double_word {
+        4294967291 => true
+        _ => false
+    })
+
+    print("u32 bounds")
+    let start: u32 = 4294967290
+    let end: u32 = 4294967292
+    for value in start..end {
+        print(value)
+    }
+    let drawn = random_range(start, start + 1)
+    print(drawn >= 4294967290 && drawn <= 4294967291)
+
+    print("u64 and usize")
+    // Cast a negative i64 to get a value above the signed literal range.
+    let wide = -5 as u64
+    print(wide)
+    print(wide as float == 18446744073709551616.0)
+    print((wide / 2) as i64)
+    print((wide % 2) as i64)
+    print(divide_u64(wide, 7) as i64)
+    print(remainder_u64(wide, 7) as i64)
+    print((wide / (-1 as u64)) as i64)
+    print(wide >= 1 as u64)
+    print(1 as u64 <= wide)
+    let size = -5 as usize
+    print((size / 2) as i64)
+
+    print("signed controls")
+    let signed: i8 = -5
+    print(signed as i64)
+    print(signed / 2)
+    print(signed % 2)
+    print(signed < 1 as i8)
+    let signed_word: i32 = -5
+    print(signed_word as i64)
+    print(signed_word / 2)
+    let tag: i32 = 2
+    print(match tag {
+        2 => "matched i32"
+        _ => "wrong i32"
+    })
+}

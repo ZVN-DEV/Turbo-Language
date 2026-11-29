@@ -76,6 +76,7 @@ pub(crate) fn compile_module<M: Module>(
     let mut rt_fns: HashMap<String, FuncId> = HashMap::new();
     declare_rt_fn(module, &mut rt_fns, "rt_print_str", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_i64", &[types::I64], None)?;
+    declare_rt_fn(module, &mut rt_fns, "rt_print_u64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_f64", &[types::F64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_bool", &[types::I8], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_panic", &[ptr_type], None)?;
@@ -184,6 +185,13 @@ pub(crate) fn compile_module<M: Module>(
         module,
         &mut rt_fns,
         "rt_i64_to_str",
+        &[types::I64],
+        Some(ptr_type),
+    )?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
+        "rt_u64_to_str",
         &[types::I64],
         Some(ptr_type),
     )?;
@@ -1181,10 +1189,10 @@ pub(crate) fn compile_module<M: Module>(
     }
 
     // Build constants map from AST
-    let mut constants_map: HashMap<String, Spanned<Expr>> = HashMap::new();
+    let mut constants_map = HashMap::new();
     for item in &ast_module.items {
         if let Item::Const(c) = &item.node {
-            constants_map.insert(c.name.clone(), c.value.clone());
+            constants_map.insert(c.name.clone(), c);
         }
     }
 
@@ -2176,32 +2184,10 @@ pub(crate) fn compile_module<M: Module>(
 
                 // Convert field value to string based on type
                 let field_str = match field_ty {
-                    TurboTy::Int => {
-                        let fid = cx.rt_fns["rt_i64_to_str"];
-                        let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                        let call = cx.builder.ins().call(fref, &[raw_val]);
-                        cx.builder.inst_results(call)[0]
-                    }
-                    TurboTy::Str => {
-                        // raw_val is already a pointer to a string
-                        raw_val
-                    }
-                    TurboTy::Bool => {
-                        let bool_val = cx.builder.ins().ireduce(types::I8, raw_val);
-                        let fid = cx.rt_fns["rt_bool_to_str"];
-                        let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                        let call = cx.builder.ins().call(fref, &[bool_val]);
-                        cx.builder.inst_results(call)[0]
-                    }
-                    TurboTy::Float => {
-                        let float_val =
-                            cx.builder
-                                .ins()
-                                .bitcast(types::F64, MemFlags::new(), raw_val);
-                        let fid = cx.rt_fns["rt_f64_to_str"];
-                        let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                        let call = cx.builder.ins().call(fref, &[float_val]);
-                        cx.builder.inst_results(call)[0]
+                    ty if ty.is_integer()
+                        || matches!(ty, TurboTy::Str | TurboTy::Bool | TurboTy::Float) =>
+                    {
+                        crate::builtins::render_slot(&mut cx, raw_val, ty)?
                     }
                     _ => {
                         // For other types, just show a placeholder
@@ -2354,15 +2340,7 @@ pub(crate) fn compile_module<M: Module>(
                         cx.builder
                             .ins()
                             .load(types::I64, MemFlags::new(), env_ptr_val, offset);
-                    let val = match cap_tty {
-                        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_val),
-                        TurboTy::Float => {
-                            cx.builder
-                                .ins()
-                                .bitcast(types::F64, MemFlags::new(), raw_val)
-                        }
-                        _ => raw_val,
-                    };
+                    let val = crate::value_from_slot(&mut cx, raw_val, cap_tty);
                     cx.builder.def_var(var, val);
                     cx.vars
                         .insert(cap_name.clone(), (var, cl_ty, cap_tty.clone()));
@@ -2387,25 +2365,8 @@ pub(crate) fn compile_module<M: Module>(
 
             if !cx.builder.is_unreachable() {
                 match (result, closure_ret_cl_ty) {
-                    (Some((val, _)), Some(want_ty)) => {
-                        // Coerce the body value to the declared return ABI type.
-                        let have_ty = cx.builder.func.dfg.value_type(val);
-                        let val = if have_ty == want_ty {
-                            val
-                        } else if have_ty.is_int() && want_ty.is_int() {
-                            if have_ty.bits() < want_ty.bits() {
-                                cx.builder.ins().uextend(want_ty, val)
-                            } else {
-                                cx.builder.ins().ireduce(want_ty, val)
-                            }
-                        } else if (have_ty.is_float() && want_ty == types::I64)
-                            || (have_ty == types::I64 && want_ty.is_float())
-                        {
-                            // Float payload <-> i64 ABI slot (reinterpret bits).
-                            cx.builder.ins().bitcast(want_ty, MemFlags::new(), val)
-                        } else {
-                            val
-                        };
+                    (Some((val, tty)), Some(want_ty)) => {
+                        let val = crate::adapt_value(&mut cx, val, &tty, want_ty);
                         release_mutable_param_vars(&mut cx);
                         cx.builder.ins().return_(&[val]);
                     }
@@ -2499,11 +2460,11 @@ pub(crate) fn compile_module<M: Module>(
                 let mut val = builder
                     .ins()
                     .load(types::I64, MemFlags::new(), args_ptr, offset);
-                // If the callee expects a float here, reinterpret the i64 bits
-                // as the float (the packing side bitcast F64 -> I64 on the way in).
-                if let Some(want) = callee_param_cl.get(i) {
-                    if want.is_float() && want.bits() == 64 {
-                        val = builder.ins().bitcast(*want, MemFlags::new(), val);
+                if let Some(&want) = callee_param_cl.get(i) {
+                    if want.is_int() && want.bits() < 64 {
+                        val = builder.ins().ireduce(want, val);
+                    } else if want == types::F64 {
+                        val = builder.ins().bitcast(want, MemFlags::new(), val);
                     }
                 }
                 arg_vals.push(val);
@@ -2523,11 +2484,10 @@ pub(crate) fn compile_module<M: Module>(
                 // Check if the target function has a return type, and whether
                 // that return is a float (so we declare the right register class).
                 let ret_turbo = fn_ret_types.get(&site.callee_name);
-                let has_return = ret_turbo.map(|t| *t != TurboTy::Unit).unwrap_or(false);
-                let ret_is_float = matches!(ret_turbo, Some(TurboTy::Float));
-                if has_return {
-                    let ret_cl = if ret_is_float { types::F64 } else { types::I64 };
-                    callee_sig.returns.push(AbiParam::new(ret_cl));
+                if let Some(tty) = ret_turbo.filter(|t| **t != TurboTy::Unit) {
+                    callee_sig
+                        .returns
+                        .push(AbiParam::new(turbo_ty_to_cl_type(tty, ptr_type)));
                 }
                 let sig_ref = builder.import_signature(callee_sig);
                 let call = builder.ins().call_indirect(sig_ref, fn_ptr, &arg_vals);
@@ -2546,10 +2506,16 @@ pub(crate) fn compile_module<M: Module>(
                 }
                 if !results.is_empty() {
                     let mut result = results[0];
-                    // The thunk always returns i64 to rt_spawn_thunk; if the
-                    // callee returned a float, move its bits into the i64 slot.
-                    if ret_is_float {
+                    let actual = builder.func.dfg.value_type(result);
+                    if actual == types::F64 {
                         result = builder.ins().bitcast(types::I64, MemFlags::new(), result);
+                    } else if actual.bits() < 64 {
+                        result =
+                            if ret_turbo.is_some_and(|t| t.is_unsigned() || *t == TurboTy::Bool) {
+                                builder.ins().uextend(types::I64, result)
+                            } else {
+                                builder.ins().sextend(types::I64, result)
+                            };
                     }
                     builder.ins().return_(&[result]);
                 } else {

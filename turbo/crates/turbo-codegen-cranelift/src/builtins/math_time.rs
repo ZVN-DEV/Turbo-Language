@@ -12,29 +12,8 @@ pub(crate) fn compile_stdlib_pow<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (base_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_stdlib_pow: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
-    let (exp_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_stdlib_pow: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure both are i64
-    let base_ty = cx.builder.func.dfg.value_type(base_val);
-    let base_val = if base_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, base_val)
-    } else {
-        base_val
-    };
-    let exp_ty = cx.builder.func.dfg.value_type(exp_val);
-    let exp_val = if exp_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, exp_val)
-    } else {
-        exp_val
-    };
+    let base_val = super::compile_i64_arg(cx, &args[0])?;
+    let exp_val = super::compile_i64_arg(cx, &args[1])?;
     let fid = cx.rt_fns["rt_pow"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[base_val, exp_val]);

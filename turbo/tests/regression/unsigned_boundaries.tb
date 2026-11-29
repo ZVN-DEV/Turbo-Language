@@ -1,0 +1,84 @@
+@derive(Display)
+struct Counters {
+    small: u16,
+    large: u64,
+}
+
+type Reading {
+    Valid(u32),
+    Missing,
+}
+
+fn byte(value: u8) -> u8 {
+    value / 2
+}
+
+fn indirect(divide: fn(u64) -> u64, value: u64) -> u64 {
+    divide(value)
+}
+
+fn identity<T>(value: T) -> T {
+    value
+}
+
+fn optional(value: u8, present: bool) -> u8? {
+    if present {
+        some(value)
+    } else {
+        none
+    }
+}
+
+fn main() {
+    print("calls")
+    print(byte(253))
+    let divide = |n: u64| -> u64 { n / 7 }
+    let wide = -5 as u64
+    print(indirect(divide, wide) as i64)
+    print(identity(65531 as u16) / 7)
+
+    print("arrays")
+    let mut bytes: [u8] = [253, 1]
+    print(bytes[0] as i64)
+    bytes[1] = 251 as u8
+    print(bytes[0] > bytes[1])
+    for value in bytes {
+        print(value / 2)
+    }
+
+    print("hashmap")
+    let measurements: HashMap<str, u32> = hashmap()
+    hashmap_set(measurements, "high", 4294967291 as u32)
+    print((hashmap_get(measurements, "high") ?? 0 as u32) / 7)
+
+    print("fields")
+    let counters = Counters { small: 65531, large: wide }
+    print(counters.small / 7)
+    print((counters.large / 2) as i64)
+    print(counters.to_string())
+    print(to_json(counters))
+    print(to_str(counters.large))
+    let { small, large } = counters
+    print(small % 7)
+    print(large > 1 as u64)
+
+    print("enum payload")
+    match Reading.Valid(4294967291 as u32) {
+        Valid(value) => print(value / 7)
+        Missing => print("unexpected missing reading")
+    }
+
+    print("optional payload")
+    let present = optional(253, true)
+    match present {
+        some(value) => print(value / 2)
+        none => print("unexpected empty optional")
+    }
+    print((present ?? 0 as u8) as i64)
+    print((optional(0, false) ?? 251 as u8) / 2)
+    let result = match present {
+        some(value) => value % 5
+        none => 0 as u8
+    }
+    print(result)
+}

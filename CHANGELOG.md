@@ -5,6 +5,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Native JIT and AOT preserve unsigned values through division, remainder,
+  comparisons, function calls, arrays, and optional payloads. High-bit
+  `u64` values print as unsigned decimal numbers.
+
 ## [0.16.0] - 2026-09-07
 
 This release is a correctness and observability checkpoint for Turbo's

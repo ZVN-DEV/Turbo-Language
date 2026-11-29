@@ -7,9 +7,10 @@ use turbo_ast::*;
 
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
-    compile_expr, expr_produces_owned_rc_temp, generic_origin_for_value,
+    adapt_value, coerce_value, compile_expr, expr_produces_owned_rc_temp, generic_origin_for_value,
     generic_return_retain_flag_for_value, is_rc_managed_type, mark_generic_value_origin,
-    mark_generic_value_origin_with_retain_flag, release_if_needed, retain_if_needed, Ctx,
+    mark_generic_value_origin_with_retain_flag, release_if_needed, retain_if_needed,
+    turbo_ty_to_cl_type, value_from_slot, Ctx,
 };
 
 fn extract_single_assign(branch: &Spanned<Expr>) -> Option<(&str, &Spanned<Expr>)> {
@@ -69,24 +70,31 @@ pub(crate) fn compile_if<M: Module>(
                 && is_pure_expr(&then_val.node)
                 && is_pure_expr(&else_val.node)
             {
-                if let Some((var, _, _)) = cx.vars.get(then_target) {
+                if let Some((var, _, target_ty)) = cx.vars.get(then_target) {
                     let var = *var;
-                    let (then_v, _) = compile_expr(cx, then_val)?.ok_or_else(|| CodegenError {
-                        code: ErrorCode::E0400,
-                        message: "compile_if: `then_val` produced no value during code generation"
-                            .to_string(),
-                    })?;
-                    let (else_v, _) = compile_expr(cx, else_val)?.ok_or_else(|| CodegenError {
-                        code: ErrorCode::E0400,
-                        message: "compile_if: `else_val` produced no value during code generation"
-                            .to_string(),
-                    })?;
+                    let target_ty = target_ty.clone();
+                    let (then_v, then_ty) =
+                        compile_expr(cx, then_val)?.ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message:
+                                "compile_if: `then_val` produced no value during code generation"
+                                    .to_string(),
+                        })?;
+                    let (else_v, else_ty) =
+                        compile_expr(cx, else_val)?.ok_or_else(|| CodegenError {
+                            code: ErrorCode::E0400,
+                            message:
+                                "compile_if: `else_val` produced no value during code generation"
+                                    .to_string(),
+                        })?;
                     let (cond, _) = compile_expr(cx, condition)?.ok_or_else(|| CodegenError {
                         code: ErrorCode::E0400,
                         message: "compile_if: `condition` produced no value during code generation"
                             .to_string(),
                     })?;
                     let cond_bool = cx.to_bool(cond);
+                    let (then_v, _) = coerce_value(cx, then_v, &then_ty, &target_ty);
+                    let (else_v, _) = coerce_value(cx, else_v, &else_ty, &target_ty);
                     let result = cx.builder.ins().select(cond_bool, then_v, else_v);
                     cx.builder.def_var(var, result);
                     return Ok(None);
@@ -313,19 +321,8 @@ pub(crate) fn compile_if_let<M: Module>(
                 _ => TurboTy::Int,
             };
 
-            // A `float?` stores its payload as raw i64 bits; bind it as F64 so
-            // later float arithmetic doesn't fadd an i64-classed register
-            // (backend register-class panic). Mirrors the Ok/Err arm below.
-            let (cl_ty, bind_val) = if matches!(turbo_ty, TurboTy::Float) {
-                (
-                    types::F64,
-                    cx.builder
-                        .ins()
-                        .bitcast(types::F64, MemFlags::new(), raw_val),
-                )
-            } else {
-                (types::I64, raw_val)
-            };
+            let bind_val = value_from_slot(cx, raw_val, &turbo_ty);
+            let cl_ty = cx.builder.func.dfg.value_type(bind_val);
 
             let var = Variable::new(cx.next_var);
             cx.next_var += 1;
@@ -350,17 +347,8 @@ pub(crate) fn compile_if_let<M: Module>(
                 _ => TurboTy::Int,
             };
 
-            // If the turbo type is Float, bitcast the i64 bits to f64
-            let (cl_ty, bind_val) = if matches!(turbo_ty, TurboTy::Float) {
-                (
-                    types::F64,
-                    cx.builder
-                        .ins()
-                        .bitcast(types::F64, MemFlags::new(), raw_val),
-                )
-            } else {
-                (types::I64, raw_val)
-            };
+            let bind_val = value_from_slot(cx, raw_val, &turbo_ty);
+            let cl_ty = cx.builder.func.dfg.value_type(bind_val);
 
             let var = Variable::new(cx.next_var);
             cx.next_var += 1;
@@ -494,23 +482,31 @@ pub(crate) fn compile_for_in_range<M: Module>(
     end: &Spanned<Expr>,
     body: &Spanned<Expr>,
 ) -> Result<MaybeTyped, CodegenError> {
-    let (range_start, _) = compile_expr(cx, start)?.ok_or_else(|| CodegenError {
+    let (range_start, start_ty) = compile_expr(cx, start)?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_for_in_range: `start` produced no value during code generation"
             .to_string(),
     })?;
-    let (range_end, _) = compile_expr(cx, end)?.ok_or_else(|| CodegenError {
+    let (range_end, end_ty) = compile_expr(cx, end)?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_for_in_range: `end` produced no value during code generation".to_string(),
     })?;
 
-    // Create loop variable
-    let var = Variable::new(cx.next_var);
-    cx.next_var += 1;
-    cx.builder.declare_var(var, types::I64);
-    cx.builder.def_var(var, range_start);
-    cx.vars
-        .insert(var_name.to_string(), (var, types::I64, TurboTy::Int));
+    // Sema permits mixed-width endpoints and gives the visible loop binding
+    // type int. A signed endpoint and a full-width unsigned endpoint need a
+    // wider induction variable to represent both mathematical bounds.
+    let mixed_u64 = (start_ty == TurboTy::U64 && !end_ty.is_unsigned())
+        || (end_ty == TurboTy::U64 && !start_ty.is_unsigned());
+    let count_ty = if mixed_u64 { types::I128 } else { types::I64 };
+    let cc = if start_ty.is_unsigned() && end_ty.is_unsigned() {
+        IntCC::UnsignedLessThan
+    } else {
+        IntCC::SignedLessThan
+    };
+    let range_start = adapt_value(cx, range_start, &start_ty, count_ty);
+    let range_end = adapt_value(cx, range_end, &end_ty, count_ty);
+    let counter = cx.fresh_var(count_ty, TurboTy::Int);
+    cx.builder.def_var(counter, range_start);
 
     // Create blocks: header, body, continue (increment), exit
     let header_block = cx.builder.create_block();
@@ -524,11 +520,8 @@ pub(crate) fn compile_for_in_range<M: Module>(
     // Do NOT seal header yet -- it has predecessors (entry + continue back edge + possible continue jumps)
     cx.builder.switch_to_block(header_block);
 
-    let current_i = cx.builder.use_var(var);
-    let cond = cx
-        .builder
-        .ins()
-        .icmp(IntCC::SignedLessThan, current_i, range_end);
+    let current_i = cx.builder.use_var(counter);
+    let cond = cx.builder.ins().icmp(cc, current_i, range_end);
     cx.builder
         .ins()
         .brif(cond, body_block, &[], exit_block, &[]);
@@ -537,9 +530,21 @@ pub(crate) fn compile_for_in_range<M: Module>(
     cx.builder.switch_to_block(body_block);
     cx.builder.seal_block(body_block);
 
+    let var = cx.fresh_var(types::I64, TurboTy::Int);
+    let visible = adapt_value(cx, current_i, &TurboTy::Int, types::I64);
+    cx.builder.def_var(var, visible);
+    let previous = cx
+        .vars
+        .insert(var_name.to_owned(), (var, types::I64, TurboTy::Int));
+
     cx.loop_stack.push((continue_block, exit_block));
     compile_expr(cx, body)?;
     cx.loop_stack.pop();
+    if let Some(previous) = previous {
+        cx.vars.insert(var_name.to_owned(), previous);
+    } else {
+        cx.vars.remove(var_name);
+    }
 
     // Fall through to continue block
     if !cx.builder.is_unreachable() {
@@ -549,10 +554,9 @@ pub(crate) fn compile_for_in_range<M: Module>(
     // Continue block: increment i = i + 1, then jump to header
     cx.builder.switch_to_block(continue_block);
     // Don't seal continue_block yet -- it can have predecessors from body fallthrough + continue jumps
-    let current_i = cx.builder.use_var(var);
-    let one = cx.builder.ins().iconst(types::I64, 1);
-    let next_i = cx.builder.ins().iadd(current_i, one);
-    cx.builder.def_var(var, next_i);
+    let current_i = cx.builder.use_var(counter);
+    let next_i = cx.builder.ins().iadd_imm(current_i, 1);
+    cx.builder.def_var(counter, next_i);
     cx.builder.ins().jump(header_block, &[]);
 
     // NOW seal the header and continue block (all predecessors are known)
@@ -592,11 +596,7 @@ pub(crate) fn compile_for_in_array<M: Module>(
     };
 
     // Determine Cranelift type for the element
-    let elem_cl_ty = match &elem_tty {
-        TurboTy::Float => types::F64,
-        TurboTy::Bool => types::I8,
-        _ => types::I64, // Int, Str are all i64/ptr-sized
-    };
+    let elem_cl_ty = turbo_ty_to_cl_type(&elem_tty, cx.ptr_type);
 
     // Create index counter variable
     let idx_var = Variable::new(cx.next_var);
@@ -659,14 +659,7 @@ pub(crate) fn compile_for_in_array<M: Module>(
         .load(types::I64, MemFlags::trusted(), elem_ptr, 0i32);
 
     // Raw i64 bits; convert to the correct type
-    let typed_elem = match &elem_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let typed_elem = value_from_slot(cx, raw_elem, &elem_tty);
     cx.builder.def_var(elem_var, typed_elem);
 
     // Compile loop body
@@ -813,8 +806,8 @@ pub(crate) fn compile_match<M: Module>(
                     cx.builder.ins().icmp(IntCC::Equal, actual_tag, pat_val)
                 }
                 Pattern::IntLit(n) => {
-                    let pat_val = cx.builder.ins().iconst(types::I64, *n);
-                    cx.builder.ins().icmp(IntCC::Equal, subj_val, pat_val)
+                    let actual = crate::value_to_slot(cx, subj_val, &subj_tty);
+                    cx.builder.ins().icmp_imm(IntCC::Equal, actual, *n)
                 }
                 Pattern::BoolLit(b) => {
                     let pat_val = cx.builder.ins().iconst(types::I8, *b as i64);
@@ -907,17 +900,8 @@ pub(crate) fn compile_match<M: Module>(
                     _ => TurboTy::Int,
                 };
 
-                // If the turbo type is Float, bitcast the i64 bits to f64
-                let (cl_ty, val) = if matches!(turbo_ty, TurboTy::Float) {
-                    (
-                        types::F64,
-                        cx.builder
-                            .ins()
-                            .bitcast(types::F64, MemFlags::new(), raw_val),
-                    )
-                } else {
-                    (types::I64, raw_val)
-                };
+                let val = value_from_slot(cx, raw_val, &turbo_ty);
+                let cl_ty = cx.builder.func.dfg.value_type(val);
 
                 let var = Variable::new(cx.next_var);
                 cx.next_var += 1;
@@ -938,19 +922,8 @@ pub(crate) fn compile_match<M: Module>(
                     _ => TurboTy::Int,
                 };
 
-                // A `float?` payload is stored as raw i64 bits; bind it as F64
-                // so float arithmetic on the binding is well-typed. Mirrors the
-                // Ok/Err arm above (the Some arm previously forgot to bitcast).
-                let (cl_ty, bind_val) = if matches!(turbo_ty, TurboTy::Float) {
-                    (
-                        types::F64,
-                        cx.builder
-                            .ins()
-                            .bitcast(types::F64, MemFlags::new(), raw_val),
-                    )
-                } else {
-                    (types::I64, raw_val)
-                };
+                let bind_val = value_from_slot(cx, raw_val, &turbo_ty);
+                let cl_ty = cx.builder.func.dfg.value_type(bind_val);
 
                 let var = Variable::new(cx.next_var);
                 cx.next_var += 1;
@@ -983,20 +956,8 @@ pub(crate) fn compile_match<M: Module>(
                         TurboTy::Int
                     };
 
-                    let (val, cl_ty) = match &field_tty {
-                        TurboTy::Float => {
-                            let f = cx
-                                .builder
-                                .ins()
-                                .bitcast(types::F64, MemFlags::new(), raw_val);
-                            (f, types::F64)
-                        }
-                        TurboTy::Bool => {
-                            let b = cx.builder.ins().ireduce(types::I8, raw_val);
-                            (b, types::I8)
-                        }
-                        _ => (raw_val, types::I64),
-                    };
+                    let val = value_from_slot(cx, raw_val, &field_tty);
+                    let cl_ty = cx.builder.func.dfg.value_type(val);
 
                     let var = Variable::new(cx.next_var);
                     cx.next_var += 1;
@@ -1248,19 +1209,12 @@ pub(crate) fn compile_optional_chain<M: Module>(
         .ins()
         .load(types::I64, MemFlags::new(), inner_val, offset);
 
-    // For float fields, bitcast to i64 before wrapping in optional
-    // (rt_option_some takes i64)
-    let field_val_i64 = match &field_tty {
-        TurboTy::Bool => cx.builder.ins().sextend(types::I64, field_val),
-        _ => field_val,
-    };
-
     retain_if_needed(cx, field_val, &field_tty);
 
     // Wrap field value in some()
     let some_fid = cx.rt_fns["rt_option_some"];
     let some_fref = cx.module.declare_func_in_func(some_fid, cx.builder.func);
-    let some_call = cx.builder.ins().call(some_fref, &[field_val_i64]);
+    let some_call = cx.builder.ins().call(some_fref, &[field_val]);
     let some_result = cx.builder.inst_results(some_call)[0];
     cx.builder.ins().jump(merge_block, &[some_result]);
 

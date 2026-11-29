@@ -149,6 +149,7 @@ fn build_jit_module(
 fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_print_str", rt_print_str as *const u8);
     jit_builder.symbol("rt_print_i64", rt_print_i64 as *const u8);
+    jit_builder.symbol("rt_print_u64", rt_print_u64 as *const u8);
     jit_builder.symbol("rt_print_f64", rt_print_f64 as *const u8);
     jit_builder.symbol("rt_print_bool", rt_print_bool as *const u8);
     jit_builder.symbol("rt_panic", rt_panic as *const u8);
@@ -170,6 +171,7 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_struct_alloc", rt_struct_alloc as *const u8);
     jit_builder.symbol("rt_struct_cow", rt_struct_cow as *const u8);
     jit_builder.symbol("rt_i64_to_str", rt_i64_to_str as *const u8);
+    jit_builder.symbol("rt_u64_to_str", rt_u64_to_str as *const u8);
     jit_builder.symbol("rt_f64_to_str", rt_f64_to_str as *const u8);
     jit_builder.symbol("rt_bool_to_str", rt_bool_to_str as *const u8);
     jit_builder.symbol("rt_result_ok", rt_result_ok as *const u8);

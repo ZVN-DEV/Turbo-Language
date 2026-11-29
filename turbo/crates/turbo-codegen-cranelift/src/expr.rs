@@ -57,9 +57,13 @@ fn compile_expr_inner<M: Module>(
 
         Expr::Ident(name) => {
             // Check if this is a module-level constant — inline the value
-            if let Some(const_expr) = cx.constants.get(name.as_str()) {
-                let const_expr = const_expr.clone();
-                return compile_expr(cx, &const_expr);
+            if let Some(&constant) = cx.constants.get(name.as_str()) {
+                let value = compile_expr(cx, &constant.value)?;
+                if let (Some((v, tty)), Some(ty)) = (&value, &constant.ty) {
+                    let declared = turbo_ty_from_type_expr(&ty.node, cx.enum_variants);
+                    return Ok(Some(coerce_value(cx, *v, tty, &declared)));
+                }
+                return Ok(value);
             }
             if let Some((var, _cl_ty, turbo_ty)) = cx.vars.get(name) {
                 let turbo_ty = turbo_ty.clone();
@@ -124,31 +128,16 @@ fn compile_expr_inner<M: Module>(
                 }
             }
 
-            // Unify mismatched integer operand tags for arithmetic. Sema only
-            // permits a mix when an untyped int literal coerces into a sized
-            // operand (`n + 1` where `n: i8`), and the result is that sized
-            // type. Coerce both operands to the narrower tag so the value's IR
-            // width matches its TurboTy — otherwise a narrow-tagged i64 result
-            // would later hit `sextend(i64, i64)` in the print/convert path and
-            // panic Cranelift.
-            let (lhs, rhs, arith_tty) = if matches!(
-                op,
-                BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod
-            ) && lhs_tty != rhs_tty
-            {
-                match unify_int_tty(&lhs_tty, &rhs_tty) {
-                    Some(common) => {
-                        let (l, _) = coerce_value(cx, lhs, &lhs_tty, &common);
-                        let (r, _) = coerce_value(cx, rhs, &rhs_tty, &common);
-                        (l, r, common)
-                    }
-                    None => (lhs, rhs, lhs_tty.clone()),
-                }
+            // Sema allows an untyped literal to take its other operand's
+            // integer type. Preserve that width and signedness in the IR.
+            let arith_tty = if lhs_tty == TurboTy::Int && rhs_tty.is_integer() {
+                rhs_tty.clone()
             } else {
-                (lhs, rhs, lhs_tty.clone())
+                lhs_tty.clone()
             };
-
-            let result = compile_binop(cx, lhs, *op, rhs)?;
+            let (lhs, _) = coerce_value(cx, lhs, &lhs_tty, &arith_tty);
+            let (rhs, _) = coerce_value(cx, rhs, &rhs_tty, &arith_tty);
+            let result = compile_binop(cx, lhs, *op, rhs, &arith_tty)?;
 
             // Comparison/logical ops produce Bool, arithmetic preserves input type
             let result_tty = match op {
@@ -200,9 +189,10 @@ fn compile_expr_inner<M: Module>(
             // Sema guarantees numeric ↔ numeric (or an identity cast). For the
             // numeric case lower the real conversion; an identity / non-numeric
             // cast is a defensive no-op retag.
-            if is_numeric_tty(&from_tty) && is_numeric_tty(&to_tty) {
-                let to_unsigned = type_expr_is_unsigned(&ty.node);
-                let cast = numeric_cast(cx, val, &from_tty, &to_tty, to_unsigned);
+            if (from_tty.is_integer() || from_tty == TurboTy::Float)
+                && (to_tty.is_integer() || to_tty == TurboTy::Float)
+            {
+                let cast = numeric_cast(cx, val, &from_tty, &to_tty);
                 Ok(Some(cast))
             } else {
                 Ok(Some((val, to_tty)))
@@ -344,6 +334,7 @@ fn compile_expr_inner<M: Module>(
             })?;
             let var = *var;
             let prev_tty = prev_tty.clone();
+            let (val, tty) = coerce_value(cx, val, &tty, &prev_tty);
 
             if is_rc_managed_type(cx, &prev_tty) && is_rc_managed_type(cx, &tty) {
                 // Assignment to refcounted values must handle aliasing as:
@@ -398,17 +389,19 @@ fn compile_expr_inner<M: Module>(
         }
 
         Expr::CompoundAssign { target, op, value } => {
-            let (rhs, _) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
+            let (rhs, rhs_tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
-            let (var, _, _) = cx.vars.get(target).ok_or_else(|| CodegenError {
+            let (var, _, tty) = cx.vars.get(target).ok_or_else(|| CodegenError {
                 code: ErrorCode::E0401,
                 message: format!("undefined variable: {target}"),
             })?;
             let var = *var;
+            let tty = tty.clone();
+            let (rhs, _) = coerce_value(cx, rhs, &rhs_tty, &tty);
             let lhs = cx.builder.use_var(var);
-            let result = compile_binop(cx, lhs, *op, rhs)?;
+            let result = compile_binop(cx, lhs, *op, rhs, &tty)?;
             cx.builder.def_var(var, result);
             Ok(None)
         }
@@ -422,7 +415,7 @@ fn compile_expr_inner<M: Module>(
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
-            let (val, _) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
+            let (val, val_tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
@@ -507,20 +500,7 @@ fn compile_expr_inner<M: Module>(
                 }
             }
 
-            // Widen smaller types to 64-bit for uniform storage
-            let val_ty = cx.builder.func.dfg.value_type(val);
-            let val = if val_ty.bits() < 64 && val_ty.is_int() {
-                cx.builder.ins().sextend(types::I64, val)
-            } else if val_ty.is_float() && val_ty.bits() == 64 {
-                cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-            } else if val_ty.is_float() && val_ty.bits() == 32 {
-                let extended = cx.builder.ins().fpromote(types::F64, val);
-                cx.builder
-                    .ins()
-                    .bitcast(types::I64, MemFlags::new(), extended)
-            } else {
-                val
-            };
+            let val = value_to_slot(cx, val, &val_tty);
 
             if is_rc_managed_type(cx, &field_tty) {
                 if expr_result_borrows_existing_rc(cx, value) {
@@ -550,36 +530,17 @@ fn compile_expr_inner<M: Module>(
                 TurboTy::Array(inner) => *inner.clone(),
                 _ => TurboTy::Int,
             };
-            let (idx, _) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
+            let (idx, idx_tty) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
-            let idx = {
-                let idx_ty = cx.builder.func.dfg.value_type(idx);
-                if idx_ty.is_int() && idx_ty.bits() < 64 {
-                    cx.builder.ins().uextend(types::I64, idx)
-                } else {
-                    idx
-                }
-            };
-            let (val, _) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
+            let idx = value_to_slot(cx, idx, &idx_tty);
+            let (val, val_tty) = compile_expr(cx, value)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
 
-            let val_ty = cx.builder.func.dfg.value_type(val);
-            let val = if val_ty.bits() < 64 && val_ty.is_int() {
-                cx.builder.ins().sextend(types::I64, val)
-            } else if val_ty.is_float() && val_ty.bits() == 64 {
-                cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-            } else if val_ty.is_float() && val_ty.bits() == 32 {
-                let extended = cx.builder.ins().fpromote(types::F64, val);
-                cx.builder
-                    .ins()
-                    .bitcast(types::I64, MemFlags::new(), extended)
-            } else {
-                val
-            };
+            let val = value_to_slot(cx, val, &val_tty);
 
             let trusted = MemFlags::trusted();
             let elem_is_rc = is_rc_managed_type(cx, &elem_tty);
@@ -693,16 +654,8 @@ fn compile_expr_inner<M: Module>(
                         let fid = cx.rt_fns["rt_await_handle"];
                         let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
                         let call = cx.builder.ins().call(fref, &[val]);
-                        let mut result_val = cx.builder.inst_results(call)[0];
-                        // rt_await_handle returns the result as raw i64 bits; if the
-                        // future's value is a float, reinterpret those bits as F64 so
-                        // the Cranelift value type matches its TurboTy.
-                        if matches!(*inner_tty, TurboTy::Float) {
-                            result_val =
-                                cx.builder
-                                    .ins()
-                                    .bitcast(types::F64, MemFlags::new(), result_val);
-                        }
+                        let raw = cx.builder.inst_results(call)[0];
+                        let result_val = value_from_slot(cx, raw, &inner_tty);
                         Ok(Some((result_val, *inner_tty)))
                     }
                     _ => {
@@ -758,13 +711,7 @@ fn compile_expr_inner<M: Module>(
                                 {
                                     owned_string_arg_temps.push((val, tty.clone()));
                                 }
-                                let val = match tty {
-                                    TurboTy::Bool => cx.builder.ins().sextend(types::I64, val),
-                                    TurboTy::Float => {
-                                        cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-                                    }
-                                    _ => val,
-                                };
+                                let val = value_to_slot(cx, val, &tty);
                                 arg_vals.push(val);
                             }
                         }
@@ -870,6 +817,7 @@ fn compile_expr_inner<M: Module>(
                 TurboTy::Result(ref ok, _) => *ok.clone(),
                 _ => TurboTy::Int,
             };
+            let ok_value = value_from_slot(cx, ok_value, &ok_tty);
             Ok(Some((ok_value, ok_tty)))
         }
 
@@ -922,11 +870,12 @@ fn compile_expr_inner<M: Module>(
                     message: "expected a value, but sub-expression has unit type".to_string(),
                 })?;
                 if i == 0 {
-                    elem_tty = tty;
+                    elem_tty = tty.clone();
                 }
                 if is_rc_managed_type(cx, &elem_tty) && expr_result_borrows_existing_rc(cx, elem) {
                     retain_if_needed(cx, val, &elem_tty);
                 }
+                let val = value_to_slot(cx, val, &tty);
                 let offset = cx.builder.ins().iconst(cx.ptr_type, (8 + i * 8) as i64);
                 let elem_ptr = cx.builder.ins().iadd(arr_ptr, offset);
                 cx.builder.ins().store(MemFlags::new(), val, elem_ptr, 0);
@@ -940,18 +889,11 @@ fn compile_expr_inner<M: Module>(
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
-            let (idx, _) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
+            let (idx, idx_tty) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
-            let idx = {
-                let idx_ty = cx.builder.func.dfg.value_type(idx);
-                if idx_ty.is_int() && idx_ty.bits() < 64 {
-                    cx.builder.ins().uextend(types::I64, idx)
-                } else {
-                    idx
-                }
-            };
+            let idx = value_to_slot(cx, idx, &idx_tty);
 
             let trusted = MemFlags::trusted();
 
@@ -989,32 +931,8 @@ fn compile_expr_inner<M: Module>(
                 _ => TurboTy::Int,
             };
 
-            let (result, result_tty) = match &elem_tty {
-                TurboTy::Bool => {
-                    let truncated = cx.builder.ins().ireduce(types::I8, raw);
-                    (truncated, elem_tty)
-                }
-                // Narrow integer elements are stored in the array's 8-byte slots
-                // but flow as their own width elsewhere. Truncate the loaded i64
-                // back to the element width so its IR type matches its tag
-                // (e.g. `let b: [u8] = [104, 105]; b[0]` yields an i8, not an
-                // i64 mislabelled `u8`, which the print/convert path would
-                // double-extend and crash on).
-                TurboTy::I8 | TurboTy::U8 => {
-                    let truncated = cx.builder.ins().ireduce(types::I8, raw);
-                    (truncated, elem_tty)
-                }
-                TurboTy::I16 | TurboTy::U16 => {
-                    let truncated = cx.builder.ins().ireduce(types::I16, raw);
-                    (truncated, elem_tty)
-                }
-                TurboTy::Float => {
-                    let f = cx.builder.ins().bitcast(types::F64, MemFlags::new(), raw);
-                    (f, elem_tty)
-                }
-                _ => (raw, elem_tty),
-            };
-            Ok(Some((result, result_tty)))
+            let result = value_from_slot(cx, raw, &elem_tty);
+            Ok(Some((result, elem_tty)))
         }
 
         Expr::StructLit { name, fields } => {
@@ -1056,24 +974,17 @@ fn compile_expr_inner<M: Module>(
                 if expr_result_borrows_existing_rc(cx, field_value) {
                     retain_if_needed(cx, val, &tty);
                 }
+                let field_tty = &struct_layout[field_index].1;
+                // A sized field gives an untyped literal its width. Generic
+                // fields use the uniform Int tag and retain the concrete type.
+                let (val, tty) = if tty == TurboTy::Int && field_tty.is_integer() {
+                    coerce_value(cx, val, &tty, field_tty)
+                } else {
+                    (val, tty)
+                };
+                let val = value_to_slot(cx, val, &tty);
                 concrete_fields.push((field_name.clone(), tty));
                 let offset = (field_index * 8) as i32;
-
-                // Widen smaller types to 64-bit for uniform storage
-                let val_ty = cx.builder.func.dfg.value_type(val);
-                let val = if val_ty.bits() < 64 && val_ty.is_int() {
-                    cx.builder.ins().sextend(types::I64, val)
-                } else if val_ty.is_float() && val_ty.bits() == 64 {
-                    cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-                } else if val_ty.is_float() && val_ty.bits() == 32 {
-                    let extended = cx.builder.ins().fpromote(types::F64, val);
-                    cx.builder
-                        .ins()
-                        .bitcast(types::I64, MemFlags::new(), extended)
-                } else {
-                    val
-                };
-
                 cx.builder.ins().store(MemFlags::new(), val, ptr, offset);
             }
 
@@ -1261,7 +1172,7 @@ fn compile_expr_inner<M: Module>(
                 let env_ptr = cx.builder.inst_results(call)[0];
 
                 // Store each captured variable into the env struct
-                for (cap_idx, (cap_name, _cap_tty)) in captures.iter().enumerate() {
+                for (cap_idx, (cap_name, cap_tty)) in captures.iter().enumerate() {
                     let (var, _cl_ty, _turbo_ty) =
                         cx.vars.get(cap_name).ok_or_else(|| CodegenError {
                             code: ErrorCode::E0400,
@@ -1273,20 +1184,7 @@ fn compile_expr_inner<M: Module>(
                     let val = cx.builder.use_var(*var);
                     let offset = (cap_idx * 8) as i32;
 
-                    // Widen to i64 for uniform storage
-                    let val_ty = cx.builder.func.dfg.value_type(val);
-                    let val = if val_ty.bits() < 64 && val_ty.is_int() {
-                        cx.builder.ins().sextend(types::I64, val)
-                    } else if val_ty.is_float() && val_ty.bits() == 64 {
-                        cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-                    } else if val_ty.is_float() && val_ty.bits() == 32 {
-                        let extended = cx.builder.ins().fpromote(types::F64, val);
-                        cx.builder
-                            .ins()
-                            .bitcast(types::I64, MemFlags::new(), extended)
-                    } else {
-                        val
-                    };
+                    let val = value_to_slot(cx, val, cap_tty);
                     cx.builder
                         .ins()
                         .store(MemFlags::new(), val, env_ptr, offset);
@@ -1324,15 +1222,7 @@ fn compile_expr_inner<M: Module>(
             if expr_result_borrows_existing_rc(cx, value) {
                 retain_if_needed(cx, val, &tty);
             }
-            // Widen to i64 if needed (bools, etc.)
-            let val_ty = cx.builder.func.dfg.value_type(val);
-            let val = if val_ty.is_int() && val_ty.bits() < 64 {
-                cx.builder.ins().sextend(types::I64, val)
-            } else if val_ty.is_float() {
-                cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-            } else {
-                val
-            };
+            let val = value_to_slot(cx, val, &tty);
             let fid = cx.rt_fns["rt_result_ok"];
             let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
             let call = cx.builder.ins().call(fref, &[val]);
@@ -1351,15 +1241,7 @@ fn compile_expr_inner<M: Module>(
             if expr_result_borrows_existing_rc(cx, value) {
                 retain_if_needed(cx, val, &tty);
             }
-            // Widen to i64 if needed
-            let val_ty = cx.builder.func.dfg.value_type(val);
-            let val = if val_ty.is_int() && val_ty.bits() < 64 {
-                cx.builder.ins().sextend(types::I64, val)
-            } else if val_ty.is_float() {
-                cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-            } else {
-                val
-            };
+            let val = value_to_slot(cx, val, &tty);
             let fid = cx.rt_fns["rt_result_err"];
             let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
             let call = cx.builder.ins().call(fref, &[val]);
@@ -1378,15 +1260,7 @@ fn compile_expr_inner<M: Module>(
             if expr_result_borrows_existing_rc(cx, value) {
                 retain_if_needed(cx, val, &tty);
             }
-            // Widen to i64 if needed (bools, etc.)
-            let val_ty = cx.builder.func.dfg.value_type(val);
-            let val = if val_ty.is_int() && val_ty.bits() < 64 {
-                cx.builder.ins().sextend(types::I64, val)
-            } else if val_ty.is_float() {
-                cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-            } else {
-                val
-            };
+            let val = value_to_slot(cx, val, &tty);
             let fid = cx.rt_fns["rt_option_some"];
             let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
             let call = cx.builder.ins().call(fref, &[val]);
@@ -1453,38 +1327,20 @@ fn compile_expr_inner<M: Module>(
                 retain_if_needed(cx, def_val, &def_tty);
             }
             release_expr_temp_if_needed(cx, opt_val, &opt_tty, value);
-            // Widen default to i64 if needed for consistency
-            let def_ty = cx.builder.func.dfg.value_type(def_val);
-            let def_val = if def_ty.is_int() && def_ty.bits() < 64 {
-                cx.builder.ins().sextend(types::I64, def_val)
-            } else if def_ty.is_float() {
-                cx.builder
-                    .ins()
-                    .bitcast(types::I64, MemFlags::new(), def_val)
-            } else {
-                def_val
-            };
+            let def_val = value_to_slot(cx, def_val, &def_tty);
             cx.builder.ins().jump(merge_block, &[def_val]);
 
-            // Merge block. Both edges carry the value as raw i64 bits (the
-            // some-path payload and the float-bitcast default), so the param is
-            // i64. If the result type is Float, bitcast back to F64 before
-            // returning — otherwise the caller would fadd an i64-classed value
-            // (wrong answer + backend register-class panic).
             cx.builder.append_block_param(merge_block, types::I64);
             cx.builder.switch_to_block(merge_block);
             cx.builder.seal_block(merge_block);
             let result = cx.builder.block_params(merge_block)[0];
 
-            let result = if matches!(def_tty, TurboTy::Float) {
-                cx.builder
-                    .ins()
-                    .bitcast(types::F64, MemFlags::new(), result)
-            } else {
-                result
+            let result_tty = match opt_tty {
+                TurboTy::Optional(inner) if !matches!(value.node, Expr::NoneExpr) => *inner,
+                _ => def_tty,
             };
-
-            Ok(Some((result, def_tty)))
+            let result = value_from_slot(cx, result, &result_tty);
+            Ok(Some((result, result_tty)))
         }
 
         Expr::OptionalChain { object, field } => compile_optional_chain(cx, object, field),
@@ -1547,36 +1403,7 @@ pub(crate) fn load_struct_field_slot<M: Module>(
         .ins()
         .load(types::I64, MemFlags::new(), struct_ptr, offset);
 
-    match field_tty {
-        TurboTy::Bool => {
-            let truncated = cx.builder.ins().ireduce(types::I8, raw_val);
-            (truncated, TurboTy::Bool)
-        }
-        TurboTy::I8 => {
-            let truncated = cx.builder.ins().ireduce(types::I8, raw_val);
-            (truncated, TurboTy::I8)
-        }
-        TurboTy::U8 => {
-            let truncated = cx.builder.ins().ireduce(types::I8, raw_val);
-            (truncated, TurboTy::U8)
-        }
-        TurboTy::I16 => {
-            let truncated = cx.builder.ins().ireduce(types::I16, raw_val);
-            (truncated, TurboTy::I16)
-        }
-        TurboTy::U16 => {
-            let truncated = cx.builder.ins().ireduce(types::I16, raw_val);
-            (truncated, TurboTy::U16)
-        }
-        TurboTy::Float => {
-            let f = cx
-                .builder
-                .ins()
-                .bitcast(types::F64, MemFlags::new(), raw_val);
-            (f, TurboTy::Float)
-        }
-        _ => (raw_val, field_tty.clone()),
-    }
+    (value_from_slot(cx, raw_val, field_tty), field_tty.clone())
 }
 
 pub(crate) fn retain_array_prefix_if_needed<M: Module>(
@@ -2218,25 +2045,12 @@ fn try_iconst_value<M: Module>(cx: &Ctx<'_, M>, val: Value) -> Option<i64> {
     }
 }
 
-/// Pick the common tag for two mismatched integer operands in arithmetic. The
-/// only mix sema allows is an untyped int literal (`TurboTy::Int`) against a
-/// sized narrow operand (`i8`/`i16`/`u8`/`u16`); the literal coerces into the
-/// sized type, so the narrow tag wins. Anything else returns `None` (no
-/// unification — sema rejects e.g. `i8` + `i16` before codegen).
-fn unify_int_tty(a: &TurboTy, b: &TurboTy) -> Option<TurboTy> {
-    let is_narrow =
-        |t: &TurboTy| matches!(t, TurboTy::I8 | TurboTy::I16 | TurboTy::U8 | TurboTy::U16);
-    match (a, b) {
-        (TurboTy::Int, n) | (n, TurboTy::Int) if is_narrow(n) => Some(n.clone()),
-        _ => None,
-    }
-}
-
 fn compile_binop<M: Module>(
     cx: &mut Ctx<'_, M>,
     lhs: Value,
     op: BinOp,
     rhs: Value,
+    tty: &TurboTy,
 ) -> Result<Value, CodegenError> {
     let lhs_ty = cx.builder.func.dfg.value_type(lhs);
 
@@ -2261,33 +2075,18 @@ fn compile_binop<M: Module>(
         };
         Ok(result)
     } else {
-        // Widen mismatched integer widths
-        let rhs_ty = cx.builder.func.dfg.value_type(rhs);
-        let (lhs, rhs) = if lhs_ty.bits() != rhs_ty.bits() {
-            let target = if lhs_ty.bits() > rhs_ty.bits() {
-                lhs_ty
-            } else {
-                rhs_ty
-            };
-            let lhs = if lhs_ty.bits() < target.bits() {
-                cx.builder.ins().sextend(target, lhs)
-            } else {
-                lhs
-            };
-            let rhs = if rhs_ty.bits() < target.bits() {
-                cx.builder.ins().sextend(target, rhs)
-            } else {
-                rhs
-            };
-            (lhs, rhs)
-        } else {
-            (lhs, rhs)
-        };
-
         let result = match op {
             BinOp::Add => cx.builder.ins().iadd(lhs, rhs),
             BinOp::Sub => cx.builder.ins().isub(lhs, rhs),
             BinOp::Mul => cx.builder.ins().imul(lhs, rhs),
+            BinOp::Div | BinOp::Mod if tty.is_unsigned() => {
+                emit_div_zero_check(cx, rhs);
+                if op == BinOp::Div {
+                    cx.builder.ins().udiv(lhs, rhs)
+                } else {
+                    cx.builder.ins().urem(lhs, rhs)
+                }
+            }
             BinOp::Div | BinOp::Mod => {
                 // Strength-reduce division/modulo by power-of-2 constants
                 if let Some(imm) = try_iconst_value(cx, rhs) {
@@ -2296,7 +2095,8 @@ fn compile_binop<M: Module>(
                         if op == BinOp::Div {
                             // Signed division by power of 2:
                             // (x + (x >> 63 & (divisor-1))) >> shift
-                            let sign_bits = cx.builder.ins().sshr_imm(lhs, 63);
+                            let sign_bits =
+                                cx.builder.ins().sshr_imm(lhs, i64::from(lhs_ty.bits() - 1));
                             let bias = cx.builder.ins().band_imm(sign_bits, imm - 1);
                             let biased = cx.builder.ins().iadd(lhs, bias);
                             cx.builder.ins().sshr_imm(biased, shift)
@@ -2305,7 +2105,8 @@ fn compile_binop<M: Module>(
                             // x - ((x + (x >> 63 & (d-1))) >> shift) * d
                             // For mod 2 specifically: x & 1 doesn't work for negative
                             // Use: x - (x / d) * d  with the optimized div above
-                            let sign_bits = cx.builder.ins().sshr_imm(lhs, 63);
+                            let sign_bits =
+                                cx.builder.ins().sshr_imm(lhs, i64::from(lhs_ty.bits() - 1));
                             let bias = cx.builder.ins().band_imm(sign_bits, imm - 1);
                             let biased = cx.builder.ins().iadd(lhs, bias);
                             let quot = cx.builder.ins().sshr_imm(biased, shift);
@@ -2333,16 +2134,20 @@ fn compile_binop<M: Module>(
             }
             BinOp::Eq => cx.builder.ins().icmp(IntCC::Equal, lhs, rhs),
             BinOp::NotEq => cx.builder.ins().icmp(IntCC::NotEqual, lhs, rhs),
-            BinOp::Less => cx.builder.ins().icmp(IntCC::SignedLessThan, lhs, rhs),
-            BinOp::LessEq => cx
-                .builder
-                .ins()
-                .icmp(IntCC::SignedLessThanOrEqual, lhs, rhs),
-            BinOp::Greater => cx.builder.ins().icmp(IntCC::SignedGreaterThan, lhs, rhs),
-            BinOp::GreaterEq => cx
-                .builder
-                .ins()
-                .icmp(IntCC::SignedGreaterThanOrEqual, lhs, rhs),
+            BinOp::Less | BinOp::LessEq | BinOp::Greater | BinOp::GreaterEq => {
+                let signed = match op {
+                    BinOp::Less => IntCC::SignedLessThan,
+                    BinOp::LessEq => IntCC::SignedLessThanOrEqual,
+                    BinOp::Greater => IntCC::SignedGreaterThan,
+                    _ => IntCC::SignedGreaterThanOrEqual,
+                };
+                let cc = if tty.is_unsigned() {
+                    signed.unsigned()
+                } else {
+                    signed
+                };
+                cx.builder.ins().icmp(cc, lhs, rhs)
+            }
             BinOp::And => cx.builder.ins().band(lhs, rhs),
             BinOp::Or => cx.builder.ins().bor(lhs, rhs),
         };
@@ -2379,7 +2184,7 @@ fn emit_int_overflow_check<M: Module>(cx: &mut Ctx<'_, M>, dividend: Value, divi
     let is_neg_one = cx.builder.ins().icmp(IntCC::Equal, divisor, neg_one);
 
     // Check if dividend is INT_MIN (0x8000...0)
-    let int_min = cx.builder.ins().iconst(ty, i64::MIN);
+    let int_min = cx.builder.ins().iconst(ty, -1i64 << (ty.bits() - 1));
     let is_int_min = cx.builder.ins().icmp(IntCC::Equal, dividend, int_min);
 
     // Both conditions must be true for overflow
@@ -2648,29 +2453,23 @@ fn compile_call<M: Module>(
                     param_mutable.first().copied().unwrap_or(false),
                 );
                 remember_owned_call_arg_temp(cx, &mut owned_arg_temps, obj_val, &obj_tty, object);
-                let mut arg_vals = vec![obj_val];
-                for (arg_index, arg) in args.iter().enumerate() {
-                    if let Some((v, tty)) = compile_expr(cx, arg)? {
-                        retain_borrowed_call_arg_if_needed(
-                            cx,
-                            v,
-                            &tty,
-                            arg,
-                            param_mutable.get(arg_index + 1).copied().unwrap_or(false),
-                            &mut owned_arg_temps,
-                        );
-                        retain_owned_mut_call_arg_if_needed(
-                            cx,
-                            v,
-                            &tty,
-                            arg,
-                            param_mutable.get(arg_index + 1).copied().unwrap_or(false),
-                        );
-                        remember_owned_call_arg_temp(cx, &mut owned_arg_temps, v, &tty, arg);
-                        arg_vals.push(v);
-                    }
-                }
                 let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+                let sig = cx.builder.func.dfg.ext_funcs[fref].signature;
+                let params: Vec<_> = cx.builder.func.dfg.signatures[sig]
+                    .params
+                    .iter()
+                    .skip(1)
+                    .map(|param| param.value_type)
+                    .collect();
+                let (args, _, temps) = compile_fn_call_args(
+                    cx,
+                    args,
+                    &params,
+                    param_mutable.get(1..).unwrap_or_default(),
+                )?;
+                owned_arg_temps.extend(temps);
+                let mut arg_vals = vec![obj_val];
+                arg_vals.extend(args);
                 let call = cx.builder.ins().call(fref, &arg_vals);
                 let results = cx.builder.inst_results(call).to_vec();
                 let ret_tty = cx
@@ -2953,21 +2752,7 @@ fn compile_enum_variant_ctor<M: Module>(
                                 retain_if_needed(cx, val, field_tty);
                             }
 
-                            // Widen/convert to i64 for uniform storage
-                            let val_ty = cx.builder.func.dfg.value_type(val);
-                            let store_val = if val_ty.is_float() && val_ty.bits() == 64 {
-                                cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-                            } else if val_ty.is_float() && val_ty.bits() == 32 {
-                                let extended = cx.builder.ins().fpromote(types::F64, val);
-                                cx.builder
-                                    .ins()
-                                    .bitcast(types::I64, MemFlags::new(), extended)
-                            } else if val_ty.bits() < 64 && val_ty.is_int() {
-                                cx.builder.ins().sextend(types::I64, val)
-                            } else {
-                                val
-                            };
-
+                            let store_val = value_to_slot(cx, val, &tty);
                             cx.builder
                                 .ins()
                                 .store(MemFlags::new(), store_val, ptr, offset);
@@ -3136,29 +2921,23 @@ fn compile_ufcs_with_receiver<M: Module>(
             param_mutable.first().copied().unwrap_or(false),
         );
         remember_owned_call_arg_temp(cx, &mut owned_arg_temps, first_val, first_tty, receiver_arg);
-        let mut arg_vals = vec![first_val];
-        for (arg_index, arg) in args[1..].iter().enumerate() {
-            if let Some((v, tty)) = compile_expr(cx, arg)? {
-                retain_borrowed_call_arg_if_needed(
-                    cx,
-                    v,
-                    &tty,
-                    arg,
-                    param_mutable.get(arg_index + 1).copied().unwrap_or(false),
-                    &mut owned_arg_temps,
-                );
-                remember_owned_call_arg_temp(cx, &mut owned_arg_temps, v, &tty, arg);
-                retain_owned_mut_call_arg_if_needed(
-                    cx,
-                    v,
-                    &tty,
-                    arg,
-                    param_mutable.get(arg_index + 1).copied().unwrap_or(false),
-                );
-                arg_vals.push(v);
-            }
-        }
         let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+        let sig = cx.builder.func.dfg.ext_funcs[fref].signature;
+        let params: Vec<_> = cx.builder.func.dfg.signatures[sig]
+            .params
+            .iter()
+            .skip(1)
+            .map(|param| param.value_type)
+            .collect();
+        let (args, _, temps) = compile_fn_call_args(
+            cx,
+            &args[1..],
+            &params,
+            param_mutable.get(1..).unwrap_or_default(),
+        )?;
+        owned_arg_temps.extend(temps);
+        let mut arg_vals = vec![first_val];
+        arg_vals.extend(args);
         let call = cx.builder.ins().call(fref, &arg_vals);
         let results = cx.builder.inst_results(call).to_vec();
         let ret_tty = cx
@@ -3340,23 +3119,9 @@ pub(crate) fn compile_indirect_call_from_value<M: Module>(
     let mut owned_arg_temps = Vec::new();
     for (i, arg) in args.iter().enumerate() {
         if let Some((val, tty)) = compile_expr(cx, arg)? {
-            // If the value's param slot is a uniform i64 but the value is a
-            // float (inferred-param closure called with a float), move the
-            // bits through the integer register so both sides agree on the
-            // register class.
-            let val = if let Some(&expected) = param_cl_tys.get(i) {
-                let actual = cx.builder.func.dfg.value_type(val);
-                if actual != expected
-                    && actual.bits() == expected.bits()
-                    && (actual.is_float() && expected.is_int()
-                        || actual.is_int() && expected.is_float())
-                {
-                    cx.builder.ins().bitcast(expected, MemFlags::new(), val)
-                } else {
-                    val
-                }
-            } else {
-                val
+            let val = match param_cl_tys.get(i) {
+                Some(expected) => adapt_value(cx, val, &tty, *expected),
+                None => val,
             };
             // Function-value signatures expose borrowed parameters. Named
             // adapters separately acquire any mutable callee reference.
@@ -3479,31 +3244,9 @@ fn compile_fn_call_args<M: Module>(
     let mut owned_arg_temps = Vec::new();
     for (i, arg) in args.iter().enumerate() {
         if let Some((val, tty)) = compile_expr(cx, arg)? {
-            let val = if i < param_types.len() {
-                let expected = param_types[i];
-                let actual = cx.builder.func.dfg.value_type(val);
-                if actual == expected {
-                    val
-                } else if actual.is_int() && expected.is_int() {
-                    if actual.bits() > expected.bits() {
-                        cx.builder.ins().ireduce(expected, val)
-                    } else {
-                        cx.builder.ins().sextend(expected, val)
-                    }
-                } else if actual.bits() == expected.bits()
-                    && (actual.is_float() && expected.is_int()
-                        || actual.is_int() && expected.is_float())
-                {
-                    // Float type-argument flowing through a generic's
-                    // uniform i64 ABI slot (e.g. `fn id<T>(x: T)` called
-                    // with a float): move the bits through the integer
-                    // register so both sides agree on the register class.
-                    cx.builder.ins().bitcast(expected, MemFlags::new(), val)
-                } else {
-                    val
-                }
-            } else {
-                val
+            let val = match param_types.get(i) {
+                Some(expected) => adapt_value(cx, val, &tty, *expected),
+                None => val,
             };
             // COW/ARC: passing a borrowed refcounted value to a mutable parameter
             // aliases the caller's binding — the callee receives the
@@ -3776,6 +3519,7 @@ fn try_inline_fn_call<M: Module>(
                 cx.vars = saved_vars;
                 cx.inline_depth = saved_depth;
 
+                let result = result.map(|(v, tty)| coerce_value(cx, v, &tty, actual_ret_tty));
                 return Ok(Some(result));
             }
         }
@@ -3821,8 +3565,7 @@ fn compile_plain_fn_call<M: Module>(
     // For generic functions, infer the actual return TurboTy from args.
     let actual_ret_tty = infer_generic_ret_tty(cx, name, &type_params, ret_tty, &arg_ttys);
 
-    // For generic functions, widen bool args (I8) to I64 since
-    // the generic function's parameter is compiled as I64.
+    // Pass the runtime ownership flag for each generic type parameter.
     if !type_params.is_empty() {
         let f_def = cx.fn_asts.get(name).copied();
         let type_bindings = f_def
@@ -3831,12 +3574,6 @@ fn compile_plain_fn_call<M: Module>(
         let dynamic_rc_flags = f_def
             .map(|f_def| infer_generic_dynamic_rc_flags(cx, f_def, &type_params, &arg_values))
             .unwrap_or_default();
-        for (i, val) in arg_values.iter_mut().enumerate() {
-            let vty = cx.builder.func.dfg.value_type(*val);
-            if param_types.get(i).copied() == Some(types::I64) && vty.bits() < 64 {
-                *val = cx.builder.ins().sextend(types::I64, *val);
-            }
-        }
         for type_param in &type_params {
             if let Some(flag) = dynamic_rc_flags.get(type_param).copied() {
                 arg_values.push(flag);
@@ -3875,20 +3612,7 @@ fn compile_plain_fn_call<M: Module>(
         release_owned_call_arg_temps(cx, &owned_arg_temps);
         Ok(None)
     } else {
-        let mut result = results[0];
-        // Generic functions return their type-parameter result through a
-        // uniform i64 slot. If the inferred return type is float, the
-        // value arrives as raw i64 bits — reinterpret them as F64 so the
-        // Cranelift value type matches its TurboTy.
-        if matches!(actual_ret_tty, TurboTy::Float) {
-            let rty = cx.builder.func.dfg.value_type(result);
-            if rty.is_int() && rty.bits() == 64 {
-                result = cx
-                    .builder
-                    .ins()
-                    .bitcast(types::F64, MemFlags::new(), result);
-            }
-        }
+        let mut result = value_from_slot(cx, results[0], &actual_ret_tty);
         if cx.extern_fns.contains(name) && matches!(actual_ret_tty, TurboTy::Str) {
             let fid = cx.rt_fns["rt_str_copy"];
             let fref = cx.module.declare_func_in_func(fid, cx.builder.func);

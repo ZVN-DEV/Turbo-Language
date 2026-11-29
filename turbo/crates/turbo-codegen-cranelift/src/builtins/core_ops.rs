@@ -7,7 +7,7 @@ use turbo_ast::*;
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
     compile_expr, expr_produces_owned_rc_temp, release_expr_temp_if_needed, release_if_needed,
-    retain_if_needed, Ctx,
+    retain_if_needed, value_to_slot, Ctx,
 };
 
 use super::*;
@@ -37,36 +37,21 @@ pub(crate) fn compile_print<M: Module>(
                 };
                 cx.rt_call("rt_print_bool", &[v]);
             }
-            TurboTy::I8 | TurboTy::I16 => {
-                // Sign-extend to i64 for printing. Guard on the IR width: a
-                // narrow-tagged value that already rides a full i64 slot (e.g.
-                // a cast result) must not be re-extended, or Cranelift panics.
-                let ty = cx.builder.func.dfg.value_type(v);
-                let v = if ty.bits() < 64 {
-                    cx.builder.ins().sextend(types::I64, v)
+            TurboTy::I8
+            | TurboTy::I16
+            | TurboTy::I32
+            | TurboTy::Int
+            | TurboTy::U8
+            | TurboTy::U16
+            | TurboTy::U32
+            | TurboTy::U64 => {
+                let v = value_to_slot(cx, v, &tty);
+                let print = if tty == TurboTy::U64 {
+                    "rt_print_u64"
                 } else {
-                    v
+                    "rt_print_i64"
                 };
-                cx.rt_call("rt_print_i64", &[v]);
-            }
-            TurboTy::U8 | TurboTy::U16 => {
-                // Zero-extend to i64 for printing (see note above on the guard).
-                let ty = cx.builder.func.dfg.value_type(v);
-                let v = if ty.bits() < 64 {
-                    cx.builder.ins().uextend(types::I64, v)
-                } else {
-                    v
-                };
-                cx.rt_call("rt_print_i64", &[v]);
-            }
-            TurboTy::Int => {
-                let ty = cx.builder.func.dfg.value_type(v);
-                let v = if ty.bits() < 64 {
-                    cx.builder.ins().sextend(types::I64, v)
-                } else {
-                    v
-                };
-                cx.rt_call("rt_print_i64", &[v]);
+                cx.rt_call(print, &[v]);
             }
             TurboTy::Unit => {
                 let ptr = cx.create_string("()")?;
@@ -232,22 +217,8 @@ pub(crate) fn compile_assert_eq<M: Module>(
         TurboTy::Bool => cx.builder.ins().icmp(IntCC::Equal, left_val, right_val),
         _ => {
             // For Int, Enum (unit), etc: i64 comparison
-            let lv = {
-                let ty = cx.builder.func.dfg.value_type(left_val);
-                if ty.bits() < 64 {
-                    cx.builder.ins().sextend(types::I64, left_val)
-                } else {
-                    left_val
-                }
-            };
-            let rv = {
-                let ty = cx.builder.func.dfg.value_type(right_val);
-                if ty.bits() < 64 {
-                    cx.builder.ins().sextend(types::I64, right_val)
-                } else {
-                    right_val
-                }
-            };
+            let lv = value_to_slot(cx, left_val, &left_tty);
+            let rv = value_to_slot(cx, right_val, &right_tty);
             cx.builder.ins().icmp(IntCC::Equal, lv, rv)
         }
     };
@@ -335,6 +306,10 @@ pub(crate) fn compile_abs<M: Module>(
         let result = cx.builder.ins().fabs(val);
         Ok(Some((result, TurboTy::Float)))
     } else {
+        let val = value_to_slot(cx, val, &tty);
+        if tty.is_unsigned() {
+            return Ok(Some((val, TurboTy::Int)));
+        }
         let zero = cx.builder.ins().iconst(types::I64, 0);
         let is_neg = cx.builder.ins().icmp(IntCC::SignedLessThan, val, zero);
         let neg_val = cx.builder.ins().ineg(val);
@@ -351,22 +326,26 @@ pub(crate) fn compile_min<M: Module>(
         code: ErrorCode::E0400,
         message: "compile_min: `&args[0]` produced no value during code generation".to_string(),
     })?;
-    let (b, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
+    let (b, b_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_min: `&args[1]` produced no value during code generation".to_string(),
     })?;
-    if a_tty == TurboTy::Float {
+    if a_tty == TurboTy::Float || b_tty == TurboTy::Float {
+        let (a, _) = crate::numeric_cast(cx, a, &a_tty, &TurboTy::Float);
+        let (b, _) = crate::numeric_cast(cx, b, &b_tty, &TurboTy::Float);
         let result = cx.builder.ins().fmin(a, b);
         Ok(Some((result, TurboTy::Float)))
     } else {
-        let cc = if a_tty == TurboTy::U8 || a_tty == TurboTy::U16 {
+        let a = value_to_slot(cx, a, &a_tty);
+        let b = value_to_slot(cx, b, &b_tty);
+        let cc = if a_tty.is_unsigned() && b_tty.is_unsigned() {
             IntCC::UnsignedLessThan
         } else {
             IntCC::SignedLessThan
         };
         let cmp = cx.builder.ins().icmp(cc, a, b);
         let result = cx.builder.ins().select(cmp, a, b);
-        Ok(Some((result, a_tty)))
+        Ok(Some((result, TurboTy::Int)))
     }
 }
 
@@ -378,22 +357,26 @@ pub(crate) fn compile_max<M: Module>(
         code: ErrorCode::E0400,
         message: "compile_max: `&args[0]` produced no value during code generation".to_string(),
     })?;
-    let (b, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
+    let (b, b_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_max: `&args[1]` produced no value during code generation".to_string(),
     })?;
-    if a_tty == TurboTy::Float {
+    if a_tty == TurboTy::Float || b_tty == TurboTy::Float {
+        let (a, _) = crate::numeric_cast(cx, a, &a_tty, &TurboTy::Float);
+        let (b, _) = crate::numeric_cast(cx, b, &b_tty, &TurboTy::Float);
         let result = cx.builder.ins().fmax(a, b);
         Ok(Some((result, TurboTy::Float)))
     } else {
-        let cc = if a_tty == TurboTy::U8 || a_tty == TurboTy::U16 {
+        let a = value_to_slot(cx, a, &a_tty);
+        let b = value_to_slot(cx, b, &b_tty);
+        let cc = if a_tty.is_unsigned() && b_tty.is_unsigned() {
             IntCC::UnsignedGreaterThan
         } else {
             IntCC::SignedGreaterThan
         };
         let cmp = cx.builder.ins().icmp(cc, a, b);
         let result = cx.builder.ins().select(cmp, a, b);
-        Ok(Some((result, a_tty)))
+        Ok(Some((result, TurboTy::Int)))
     }
 }
 
@@ -481,16 +464,8 @@ pub(crate) fn compile_random_range<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (min_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_random_range: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
-    let (max_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_random_range: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let min_val = super::compile_i64_arg(cx, &args[0])?;
+    let max_val = super::compile_i64_arg(cx, &args[1])?;
     let fid = cx.rt_fns["rt_random_range"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[min_val, max_val]);
@@ -505,16 +480,7 @@ pub(crate) fn compile_exit<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (code_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_exit: `&args[0]` produced no value during code generation".to_string(),
-    })?;
-    let code_ty = cx.builder.func.dfg.value_type(code_val);
-    let code_val = if code_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, code_val)
-    } else {
-        code_val
-    };
+    let code_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_exit"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     cx.builder.ins().call(fref, &[code_val]);
@@ -551,9 +517,12 @@ pub(crate) fn compile_type_of<M: Module>(
         let name = match tty {
             TurboTy::I8 => "i8",
             TurboTy::I16 => "i16",
+            TurboTy::I32 => "i32",
             TurboTy::Int => "i64",
             TurboTy::U8 => "u8",
             TurboTy::U16 => "u16",
+            TurboTy::U32 => "u32",
+            TurboTy::U64 => "u64",
             TurboTy::Float => "f64",
             TurboTy::Bool => "bool",
             TurboTy::Str => "str",
@@ -583,18 +552,7 @@ pub(crate) fn compile_builtin_sleep<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (ms_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_sleep: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure it's i64
-    let ms_ty = cx.builder.func.dfg.value_type(ms_val);
-    let ms_val = if ms_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, ms_val)
-    } else {
-        ms_val
-    };
+    let ms_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_sleep_ms"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     cx.builder.ins().call(fref, &[ms_val]);

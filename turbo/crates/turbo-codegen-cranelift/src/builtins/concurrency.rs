@@ -23,23 +23,8 @@ pub(crate) fn compile_builtin_send<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (ch_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_send: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
-    let (value_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_send: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure value is i64
-    let val_ty = cx.builder.func.dfg.value_type(value_val);
-    let value_val = if val_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, value_val)
-    } else {
-        value_val
-    };
+    let ch_val = super::compile_i64_arg(cx, &args[0])?;
+    let value_val = super::compile_i64_arg(cx, &args[1])?;
     let fid = cx.rt_fns["rt_channel_send"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     cx.builder.ins().call(fref, &[ch_val, value_val]);
@@ -51,11 +36,7 @@ pub(crate) fn compile_builtin_recv<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (ch_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_recv: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let ch_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_channel_recv"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[ch_val]);
@@ -70,18 +51,7 @@ pub(crate) fn compile_builtin_mutex<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (value_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_mutex: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure value is i64
-    let val_ty = cx.builder.func.dfg.value_type(value_val);
-    let value_val = if val_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, value_val)
-    } else {
-        value_val
-    };
+    let value_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_mutex_create"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[value_val]);
@@ -94,11 +64,7 @@ pub(crate) fn compile_builtin_mutex_get<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (m_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_mutex_get: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let m_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_mutex_get"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[m_val]);
@@ -111,23 +77,8 @@ pub(crate) fn compile_builtin_mutex_set<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (m_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_mutex_set: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
-    let (value_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_mutex_set: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure value is i64
-    let val_ty = cx.builder.func.dfg.value_type(value_val);
-    let value_val = if val_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, value_val)
-    } else {
-        value_val
-    };
+    let m_val = super::compile_i64_arg(cx, &args[0])?;
+    let value_val = super::compile_i64_arg(cx, &args[1])?;
     let fid = cx.rt_fns["rt_mutex_set"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     cx.builder.ins().call(fref, &[m_val, value_val]);
@@ -145,12 +96,7 @@ pub(crate) fn compile_builtin_mutex_update<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (m_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message:
-            "compile_builtin_mutex_update: `&args[0]` produced no value during code generation"
-                .to_string(),
-    })?;
+    let m_val = super::compile_i64_arg(cx, &args[0])?;
     let (closure_ptr, _fn_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message:

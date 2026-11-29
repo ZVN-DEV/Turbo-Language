@@ -114,6 +114,8 @@ pub(crate) fn compile_stmt<M: Module>(
                     }
                     retain_generic_return_if_needed(cx, v);
                     release_mutable_param_vars(cx);
+                    let expected = cx.builder.func.signature.returns[0].value_type;
+                    let v = adapt_value(cx, v, &tty, expected);
                     cx.builder.ins().return_(&[v]);
                 } else {
                     release_mutable_param_vars(cx);

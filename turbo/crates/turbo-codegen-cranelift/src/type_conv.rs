@@ -19,7 +19,8 @@ pub(crate) fn turbo_ty_to_cl_type(tty: &TurboTy, ptr_type: types::Type) -> types
     match tty {
         TurboTy::I8 | TurboTy::U8 => types::I8,
         TurboTy::I16 | TurboTy::U16 => types::I16,
-        TurboTy::Int => types::I64,
+        TurboTy::I32 | TurboTy::U32 => types::I32,
+        TurboTy::Int | TurboTy::U64 => types::I64,
         TurboTy::Float => types::F64,
         TurboTy::Bool => types::I8,
         TurboTy::Str => ptr_type,
@@ -35,116 +36,91 @@ pub(crate) fn turbo_ty_to_cl_type(tty: &TurboTy, ptr_type: types::Type) -> types
     }
 }
 
-/// Coerce a value from one TurboTy to another, inserting narrowing or widening
-/// instructions as needed. Returns the coerced value and the target type.
+/// Convert between a typed register and an ABI or heap slot. Integer extension
+/// is determined by the source value, independently of the destination width.
+pub(crate) fn adapt_value<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    val: Value,
+    from: &TurboTy,
+    target: types::Type,
+) -> Value {
+    let actual = cx.builder.func.dfg.value_type(val);
+    if actual == target {
+        val
+    } else if actual.is_int() && target.is_int() {
+        if actual.bits() > target.bits() {
+            cx.builder.ins().ireduce(target, val)
+        } else if from.is_unsigned() || *from == TurboTy::Bool {
+            cx.builder.ins().uextend(target, val)
+        } else {
+            cx.builder.ins().sextend(target, val)
+        }
+    } else if actual.bits() == target.bits() {
+        cx.builder.ins().bitcast(target, MemFlags::new(), val)
+    } else if actual == types::F32 && target == types::I64 {
+        let wide = cx.builder.ins().fpromote(types::F64, val);
+        cx.builder.ins().bitcast(target, MemFlags::new(), wide)
+    } else {
+        val
+    }
+}
+
+pub(crate) fn value_to_slot<M: Module>(cx: &mut Ctx<'_, M>, val: Value, tty: &TurboTy) -> Value {
+    adapt_value(cx, val, tty, types::I64)
+}
+
+pub(crate) fn value_from_slot<M: Module>(cx: &mut Ctx<'_, M>, raw: Value, tty: &TurboTy) -> Value {
+    adapt_value(cx, raw, tty, turbo_ty_to_cl_type(tty, cx.ptr_type))
+}
+
+/// Coerce an expression to its annotation or declared return type.
 pub(crate) fn coerce_value<M: Module>(
     cx: &mut Ctx<'_, M>,
     val: Value,
     from: &TurboTy,
     to: &TurboTy,
 ) -> (Value, TurboTy) {
-    if from == to {
-        return (val, from.clone());
+    if from.is_integer() && to.is_integer() {
+        let cl_ty = turbo_ty_to_cl_type(to, cx.ptr_type);
+        return (adapt_value(cx, val, from, cl_ty), to.clone());
     }
     match (from, to) {
-        // Narrowing from Int (i64) to smaller types
-        (TurboTy::Int, TurboTy::I8) | (TurboTy::Int, TurboTy::U8) => {
-            (cx.builder.ins().ireduce(types::I8, val), to.clone())
-        }
-        (TurboTy::Int, TurboTy::I16) | (TurboTy::Int, TurboTy::U16) => {
-            (cx.builder.ins().ireduce(types::I16, val), to.clone())
-        }
-        // Widening from smaller types to Int (i64) - sign-extend for signed
-        (TurboTy::I8, TurboTy::Int) | (TurboTy::I16, TurboTy::Int) => {
-            (cx.builder.ins().sextend(types::I64, val), TurboTy::Int)
-        }
-        // Widening from smaller types to Int (i64) - zero-extend for unsigned
-        (TurboTy::U8, TurboTy::Int) | (TurboTy::U16, TurboTy::Int) => {
-            (cx.builder.ins().uextend(types::I64, val), TurboTy::Int)
-        }
-        // Array-to-Array: runtime representation is identical (pointer to a
-        // length-prefixed heap block of 8-byte slots). Trust the declared
-        // element type from the annotation. In practice this path only fires
-        // when the value is an empty `ArrayLit([])` whose element type
-        // codegen couldn't infer — sema catches any real element-type
-        // mismatches before we get here. See ISSUES.md Issue #1.
-        (TurboTy::Array(_), TurboTy::Array(_)) => (val, to.clone()),
-        // No coercion available / same size
+        (TurboTy::Array(_), TurboTy::Array(_))
+        | (TurboTy::Optional(_), TurboTy::Optional(_))
+        | (TurboTy::Result(_, _), TurboTy::Result(_, _)) => (val, to.clone()),
         _ => (val, from.clone()),
     }
 }
 
-/// Whether a `TurboTy` is one of the scalar numeric tags an `as` cast operates
-/// on. (`Bool` is *not* numeric here — sema rejects `bool as int`.)
-pub(crate) fn is_numeric_tty(tty: &TurboTy) -> bool {
-    matches!(
-        tty,
-        TurboTy::I8 | TurboTy::I16 | TurboTy::U8 | TurboTy::U16 | TurboTy::Int | TurboTy::Float
-    )
-}
-
-/// Whether a target type expression names an unsigned integer. Used to pick the
-/// signed vs unsigned float→int conversion: `i32`/`i64` and the `Int` tag default
-/// to signed, while `u8…u64`/`usize` use the unsigned conversion. This matters
-/// only for `float as u32`/`u64`, since those widths ride the uniform 64-bit
-/// `Int` slot and so can't be told apart by `TurboTy` alone.
-pub(crate) fn type_expr_is_unsigned(te: &TypeExpr) -> bool {
-    matches!(
-        te,
-        TypeExpr::Named(name)
-            if matches!(name.as_str(), "u8" | "u16" | "u32" | "u64" | "usize")
-    )
-}
-
-/// Lower a numeric `as` cast value from `from` to `to`. Both are expected to be
-/// numeric `TurboTy`s (sema rejects everything else). Semantics:
-///
-/// * **int → int**: normalise the source to a 64-bit value (sign/zero-extending
-///   per the source's signedness) then narrow to the target. Narrowing to
-///   `i8`/`i16`/`u8`/`u16` wraps via `ireduce` (two's-complement truncation, so
-///   `300 as u8 == 44`). `i32`/`u32`/`u64`/`i64` all share one 64-bit slot
-///   internally (`TurboTy::Int`), so casts among them are identity at the IR
-///   level — only the 8/16-bit types have a distinct width that can wrap.
-/// * **int → float**: widen to i64 then `fcvt_from_sint` (unsigned narrow
-///   sources are zero-extended first, so they convert correctly; only `u64`
-///   values ≥ 2⁶³ would differ, an accepted edge of the uniform-i64 model).
-/// * **float → int**: saturating `fcvt_to_{s,u}int_sat` (NaN → 0, out-of-range
-///   clamps) then narrow to the target width. Truncates toward zero, so
-///   `3.9 as i64 == 3`.
-/// * **float → float**: identity — `f32` and `f64` share one F64 slot
-///   internally (BL-3), so `as f32` is a no-op except at the C FFI boundary.
+/// Lower an explicit numeric cast, using the source's signedness to widen and
+/// the destination's signedness to convert from floating point.
 pub(crate) fn numeric_cast<M: Module>(
     cx: &mut Ctx<'_, M>,
     val: Value,
     from: &TurboTy,
     to: &TurboTy,
-    to_unsigned: bool,
 ) -> (Value, TurboTy) {
-    let from_is_float = matches!(from, TurboTy::Float);
-    let to_is_float = matches!(to, TurboTy::Float);
-    match (from_is_float, to_is_float) {
-        (false, false) => {
-            // int -> int: widen to i64, then narrow to the target width.
-            let (i64v, _) = coerce_value(cx, val, from, &TurboTy::Int);
-            coerce_value(cx, i64v, &TurboTy::Int, to)
-        }
-        (false, true) => {
-            // int -> float
-            let (i64v, _) = coerce_value(cx, val, from, &TurboTy::Int);
-            let f = cx.builder.ins().fcvt_from_sint(types::F64, i64v);
-            (f, TurboTy::Float)
-        }
-        (true, false) => {
-            // float -> int (saturating), then narrow to the target width.
-            let i64v = if to_unsigned {
+    let val = match (from, to) {
+        (TurboTy::Float, TurboTy::Float) => val,
+        (TurboTy::Float, _) => {
+            let wide = if to.is_unsigned() {
                 cx.builder.ins().fcvt_to_uint_sat(types::I64, val)
             } else {
                 cx.builder.ins().fcvt_to_sint_sat(types::I64, val)
             };
-            coerce_value(cx, i64v, &TurboTy::Int, to)
+            adapt_value(cx, wide, to, turbo_ty_to_cl_type(to, cx.ptr_type))
         }
-        (true, true) => (val, TurboTy::Float),
-    }
+        (_, TurboTy::Float) => {
+            let wide = value_to_slot(cx, val, from);
+            if from.is_unsigned() {
+                cx.builder.ins().fcvt_from_uint(types::F64, wide)
+            } else {
+                cx.builder.ins().fcvt_from_sint(types::F64, wide)
+            }
+        }
+        _ => return coerce_value(cx, val, from, to),
+    };
+    (val, to.clone())
 }
 
 // ── TypeExpr → Cranelift type resolution ──────────────────────────

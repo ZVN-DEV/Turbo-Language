@@ -8,7 +8,7 @@ use turbo_ast::*;
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
     compile_expr, retain_array_elements_if_needed, retain_array_prefix_if_needed, retain_if_needed,
-    turbo_ty_to_cl_type, Ctx,
+    turbo_ty_to_cl_type, value_from_slot, value_to_slot, Ctx,
 };
 
 /// compile_builtin_map: map(arr, fn) -> [U]
@@ -91,14 +91,7 @@ pub(crate) fn compile_builtin_map<M: Module>(
     let get_call = cx.builder.ins().call(get_ref, &[arr_ptr, idx_val]);
     let raw_elem = cx.builder.inst_results(get_call)[0];
 
-    let typed_elem = match &param_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let typed_elem = value_from_slot(cx, raw_elem, &param_tty);
 
     let indirect_call = cx
         .builder
@@ -106,14 +99,7 @@ pub(crate) fn compile_builtin_map<M: Module>(
         .call_indirect(sig_ref, fn_ptr, &[env_ptr, typed_elem]);
     let mapped_val = cx.builder.inst_results(indirect_call)[0];
 
-    let store_val = match &ret_tty {
-        TurboTy::Bool => cx.builder.ins().sextend(types::I64, mapped_val),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::I64, MemFlags::new(), mapped_val),
-        _ => mapped_val,
-    };
+    let store_val = value_to_slot(cx, mapped_val, &ret_tty);
 
     let set_fid = cx.rt_fns["rt_array_set"];
     let set_ref = cx.module.declare_func_in_func(set_fid, cx.builder.func);
@@ -239,14 +225,7 @@ pub(crate) fn compile_builtin_filter<M: Module>(
     let get_call = cx.builder.ins().call(get_ref, &[arr_ptr, idx_val]);
     let raw_elem = cx.builder.inst_results(get_call)[0];
 
-    let typed_elem = match &param_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let typed_elem = value_from_slot(cx, raw_elem, &param_tty);
 
     let indirect_call = cx
         .builder
@@ -380,14 +359,7 @@ pub(crate) fn compile_builtin_reduce<M: Module>(
     let get_call = cx.builder.ins().call(get_ref, &[arr_ptr, idx_val]);
     let raw_elem = cx.builder.inst_results(get_call)[0];
 
-    let typed_elem = match &elem_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let typed_elem = value_from_slot(cx, raw_elem, &elem_tty);
 
     let current_acc = cx.builder.use_var(acc_var);
     let indirect_call =
@@ -502,7 +474,8 @@ pub(crate) fn compile_builtin_push<M: Module>(
     }
     let push_fid = cx.rt_fns["rt_array_push"];
     let push_ref = cx.module.declare_func_in_func(push_fid, cx.builder.func);
-    let call = cx.builder.ins().call(push_ref, &[arr_val, elem_val]);
+    let slot = value_to_slot(cx, elem_val, &elem_val_tty);
+    let call = cx.builder.ins().call(push_ref, &[arr_val, slot]);
     let result = cx.builder.inst_results(call)[0];
     let same_ptr = cx.builder.ins().icmp(IntCC::Equal, arr_val, result);
     let copied_block = cx.builder.create_block();
@@ -629,30 +602,11 @@ pub(crate) fn compile_slice<M: Module>(
         code: ErrorCode::E0400,
         message: "compile_slice: `&args[0]` produced no value during code generation".to_string(),
     })?;
-    let (start_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_slice: `&args[1]` produced no value during code generation".to_string(),
-    })?;
-    let (end_val, _) = compile_expr(cx, &args[2])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_slice: `&args[2]` produced no value during code generation".to_string(),
-    })?;
+    let start_val = super::compile_i64_arg(cx, &args[1])?;
+    let end_val = super::compile_i64_arg(cx, &args[2])?;
     let elem_tty = match &arr_tty {
         TurboTy::Array(inner) => *inner.clone(),
         _ => TurboTy::Int,
-    };
-    // Ensure start and end are i64
-    let start_ty = cx.builder.func.dfg.value_type(start_val);
-    let start_val = if start_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, start_val)
-    } else {
-        start_val
-    };
-    let end_ty = cx.builder.func.dfg.value_type(end_val);
-    let end_val = if end_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, end_val)
-    } else {
-        end_val
     };
     let fid = cx.rt_fns["rt_slice"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
@@ -739,14 +693,7 @@ pub(crate) fn compile_builtin_any<M: Module>(
     let get_call = cx.builder.ins().call(get_ref, &[arr_ptr, idx_val]);
     let raw_elem = cx.builder.inst_results(get_call)[0];
 
-    let typed_elem = match &param_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let typed_elem = value_from_slot(cx, raw_elem, &param_tty);
 
     let indirect_call = cx
         .builder
@@ -857,14 +804,7 @@ pub(crate) fn compile_builtin_all<M: Module>(
     let get_call = cx.builder.ins().call(get_ref, &[arr_ptr, idx_val]);
     let raw_elem = cx.builder.inst_results(get_call)[0];
 
-    let typed_elem = match &param_tty {
-        TurboTy::Bool => cx.builder.ins().ireduce(types::I8, raw_elem),
-        TurboTy::Float => cx
-            .builder
-            .ins()
-            .bitcast(types::F64, MemFlags::new(), raw_elem),
-        _ => raw_elem,
-    };
+    let typed_elem = value_from_slot(cx, raw_elem, &param_tty);
 
     let indirect_call = cx
         .builder

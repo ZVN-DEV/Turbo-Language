@@ -9,7 +9,7 @@ use crate::expr::{
     hashmap_value_release_thunk_key, is_rc_managed_type,
 };
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
-use crate::{compile_expr, Ctx};
+use crate::{compile_expr, value_to_slot, Ctx};
 
 /// A hashmap builtin sub-expression compiled to nothing (unit) — surface an
 /// E0400 rather than panicking, keeping codegen within the panic budget.
@@ -17,27 +17,6 @@ fn no_value(what: &str) -> CodegenError {
     CodegenError {
         code: ErrorCode::E0400,
         message: format!("hashmap builtin: {what} produced no value during code generation"),
-    }
-}
-
-/// Widen a compiled value into the uniform i64 map slot. The extension must
-/// match the value's declared type so it round-trips through `get`: **unsigned**
-/// narrow types (`u8`/`u16`/`u32`) zero-extend, **signed** narrow types
-/// (`i8`/`i16`) sign-extend, floats move through the integer register via
-/// bitcast, and pointers pass through unchanged. Getting this wrong makes a key
-/// like `u8` 255 store as the i64 `-1` and never match a later lookup.
-fn value_to_slot<M: Module>(cx: &mut Ctx<'_, M>, val: Value, tty: &TurboTy) -> Value {
-    let vt = cx.builder.func.dfg.value_type(val);
-    if vt.is_int() && vt.bits() < 64 {
-        if matches!(tty, TurboTy::U8 | TurboTy::U16 | TurboTy::Bool) {
-            cx.builder.ins().uextend(types::I64, val)
-        } else {
-            cx.builder.ins().sextend(types::I64, val)
-        }
-    } else if vt.is_float() {
-        cx.builder.ins().bitcast(types::I64, MemFlags::new(), val)
-    } else {
-        val
     }
 }
 

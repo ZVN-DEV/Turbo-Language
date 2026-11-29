@@ -26,11 +26,15 @@ fn emit_sqlite_call<M: Module>(
 ) -> Result<MaybeTyped, CodegenError> {
     let mut vals = Vec::with_capacity(args.len());
     for arg in args {
-        let (v, _) = compile_expr(cx, arg)?.ok_or_else(|| CodegenError {
+        let (v, ty) = compile_expr(cx, arg)?.ok_or_else(|| CodegenError {
             code: ErrorCode::E0400,
             message: format!("{rt_name}: argument produced no value during code generation"),
         })?;
-        vals.push(v);
+        vals.push(if ty.is_integer() {
+            crate::value_to_slot(cx, v, &ty)
+        } else {
+            v
+        });
     }
     let fid = cx.rt_fns[rt_name];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);

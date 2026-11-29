@@ -24,3 +24,15 @@ pub(crate) use math_time::*;
 pub(crate) use net_json::*;
 pub(crate) use sqlite::*;
 pub(crate) use string_ops::*;
+
+/// Lower an integer argument to the native runtime's 64-bit ABI.
+fn compile_i64_arg<M: cranelift_module::Module>(
+    cx: &mut crate::Ctx<'_, M>,
+    arg: &turbo_ast::Spanned<turbo_ast::Expr>,
+) -> Result<cranelift::prelude::Value, crate::CodegenError> {
+    let (value, ty) = crate::compile_expr(cx, arg)?.ok_or_else(|| crate::CodegenError {
+        code: turbo_ast::ErrorCode::E0400,
+        message: "expected an integer argument, found unit".to_string(),
+    })?;
+    Ok(crate::value_to_slot(cx, value, &ty))
+}

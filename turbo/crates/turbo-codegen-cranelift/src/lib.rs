@@ -307,8 +307,8 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) last_struct_lit_concrete_fields: Option<Vec<(String, TurboTy)>>,
     /// Spawn thunk map: spawn expr span start -> thunk function name
     pub(crate) spawn_thunks: &'a HashMap<usize, String>,
-    /// Module-level constants: name -> AST expression (inlined at usage sites)
-    pub(crate) constants: &'a HashMap<String, Spanned<Expr>>,
+    /// Module-level constants, inlined with their declared type at use sites.
+    pub(crate) constants: &'a HashMap<String, &'a ConstDef>,
     /// Struct derives: struct_name -> vec of derived trait names
     pub(crate) struct_derives: &'a HashMap<String, Vec<String>>,
     /// Stack of loop contexts for break/continue: (header_block, exit_block)

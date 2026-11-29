@@ -155,11 +155,7 @@ pub(crate) fn compile_builtin_http_server<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (port_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_builtin_http_server: `&args[0]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let port_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_http_server"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[port_val]);
@@ -173,7 +169,7 @@ pub(crate) fn compile_builtin_http_server_public<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (port_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError { code: ErrorCode::E0400, message: "compile_builtin_http_server_public: `&args[0]` produced no value during code generation".to_string() })?;
+    let port_val = super::compile_i64_arg(cx, &args[0])?;
     let fid = cx.rt_fns["rt_http_server_public"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[port_val]);
@@ -270,12 +266,7 @@ fn compile_builtin_respond_with_type<M: Module>(
     args: &[Spanned<Expr>],
     content_type: &str,
 ) -> Result<MaybeTyped, CodegenError> {
-    let (status_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message:
-            "compile_builtin_respond_with_type: `&args[0]` produced no value during code generation"
-                .to_string(),
-    })?;
+    let status_val = super::compile_i64_arg(cx, &args[0])?;
     let (body_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message:
@@ -462,30 +453,7 @@ pub(crate) fn compile_struct_to_json<M: Module>(
                 let call = cx.builder.ins().call(fref, &[raw_val]);
                 cx.builder.inst_results(call)[0]
             }
-            TurboTy::Int => {
-                let fid = cx.rt_fns["rt_i64_to_str"];
-                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                let call = cx.builder.ins().call(fref, &[raw_val]);
-                cx.builder.inst_results(call)[0]
-            }
-            TurboTy::Bool => {
-                let bool_val = cx.builder.ins().ireduce(types::I8, raw_val);
-                let fid = cx.rt_fns["rt_bool_to_str"];
-                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                let call = cx.builder.ins().call(fref, &[bool_val]);
-                cx.builder.inst_results(call)[0]
-            }
-            TurboTy::Float => {
-                let float_val = cx
-                    .builder
-                    .ins()
-                    .bitcast(types::F64, MemFlags::new(), raw_val);
-                let fid = cx.rt_fns["rt_f64_to_str"];
-                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                let call = cx.builder.ins().call(fref, &[float_val]);
-                cx.builder.inst_results(call)[0]
-            }
-            _ => convert_to_str(cx, raw_val, field_ty)?,
+            _ => render_slot(cx, raw_val, field_ty)?,
         };
 
         // Concat the field value
@@ -673,30 +641,7 @@ pub(crate) fn compile_builtin_to_json_array<M: Module>(
                 let call = cx.builder.ins().call(fref, &[raw_val]);
                 cx.builder.inst_results(call)[0]
             }
-            TurboTy::Int => {
-                let fid = cx.rt_fns["rt_i64_to_str"];
-                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                let c = cx.builder.ins().call(fref, &[raw_val]);
-                cx.builder.inst_results(c)[0]
-            }
-            TurboTy::Bool => {
-                let bool_val = cx.builder.ins().ireduce(types::I8, raw_val);
-                let fid = cx.rt_fns["rt_bool_to_str"];
-                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                let c = cx.builder.ins().call(fref, &[bool_val]);
-                cx.builder.inst_results(c)[0]
-            }
-            TurboTy::Float => {
-                let float_val = cx
-                    .builder
-                    .ins()
-                    .bitcast(types::F64, MemFlags::new(), raw_val);
-                let fid = cx.rt_fns["rt_f64_to_str"];
-                let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-                let c = cx.builder.ins().call(fref, &[float_val]);
-                cx.builder.inst_results(c)[0]
-            }
-            _ => convert_to_str(cx, raw_val, fty)?,
+            _ => render_slot(cx, raw_val, fty)?,
         };
 
         let cr = cx

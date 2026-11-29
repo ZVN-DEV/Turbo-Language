@@ -7,7 +7,7 @@ use turbo_ast::*;
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
 use crate::{
     compile_expr, expr_produces_owned_rc_temp, release_expr_temp_if_needed, release_if_needed,
-    retain_if_needed, Ctx,
+    retain_if_needed, value_from_slot, value_to_slot, Ctx,
 };
 
 enum StringCleanup<'a> {
@@ -148,18 +148,7 @@ pub(crate) fn compile_stdlib_char_at<M: Module>(
         message: "compile_stdlib_char_at: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (idx_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_stdlib_char_at: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure index is i64
-    let idx_ty = cx.builder.func.dfg.value_type(idx_val);
-    let idx_val = if idx_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, idx_val)
-    } else {
-        idx_val
-    };
+    let idx_val = super::compile_i64_arg(cx, &args[1])?;
     let fid = cx.rt_fns["rt_str_char_at"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[s_val, idx_val]);
@@ -226,18 +215,7 @@ pub(crate) fn compile_stdlib_repeat<M: Module>(
         message: "compile_stdlib_repeat: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (n_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_stdlib_repeat: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
-    // Ensure n is i64
-    let n_ty = cx.builder.func.dfg.value_type(n_val);
-    let n_val = if n_ty.bits() < 64 {
-        cx.builder.ins().sextend(types::I64, n_val)
-    } else {
-        n_val
-    };
+    let n_val = super::compile_i64_arg(cx, &args[1])?;
     let fid = cx.rt_fns["rt_str_repeat"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[s_val, n_val]);
@@ -256,16 +234,8 @@ pub(crate) fn compile_substring<M: Module>(
         message: "compile_substring: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (start_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_substring: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
-    let (end_val, _) = compile_expr(cx, &args[2])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_substring: `&args[2]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let start_val = super::compile_i64_arg(cx, &args[1])?;
+    let end_val = super::compile_i64_arg(cx, &args[2])?;
     let fid = cx.rt_fns["rt_substring"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[s_val, start_val, end_val]);
@@ -284,11 +254,7 @@ pub(crate) fn compile_pad_left<M: Module>(
         message: "compile_pad_left: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (width_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_pad_left: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let width_val = super::compile_i64_arg(cx, &args[1])?;
     let (char_val, char_tty) = compile_expr(cx, &args[2])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_pad_left: `&args[2]` produced no value during code generation"
@@ -313,11 +279,7 @@ pub(crate) fn compile_pad_right<M: Module>(
         message: "compile_pad_right: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (width_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
-        code: ErrorCode::E0400,
-        message: "compile_pad_right: `&args[1]` produced no value during code generation"
-            .to_string(),
-    })?;
+    let width_val = super::compile_i64_arg(cx, &args[1])?;
     let (char_val, char_tty) = compile_expr(cx, &args[2])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_pad_right: `&args[2]` produced no value during code generation"
@@ -625,30 +587,21 @@ pub(crate) fn convert_to_str<M: Module>(
 ) -> Result<Value, CodegenError> {
     match tty {
         TurboTy::Str => Ok(val),
-        TurboTy::I8 | TurboTy::I16 => {
-            // Sign-extend to i64 for string conversion
-            let val = cx.builder.ins().sextend(types::I64, val);
-            let fid = cx.rt_fns["rt_i64_to_str"];
-            let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-            let call = cx.builder.ins().call(fref, &[val]);
-            Ok(cx.builder.inst_results(call)[0])
-        }
-        TurboTy::U8 | TurboTy::U16 => {
-            // Zero-extend to i64 for string conversion
-            let val = cx.builder.ins().uextend(types::I64, val);
-            let fid = cx.rt_fns["rt_i64_to_str"];
-            let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
-            let call = cx.builder.ins().call(fref, &[val]);
-            Ok(cx.builder.inst_results(call)[0])
-        }
-        TurboTy::Int => {
-            let ty = cx.builder.func.dfg.value_type(val);
-            let val = if ty.bits() < 64 {
-                cx.builder.ins().sextend(types::I64, val)
+        TurboTy::I8
+        | TurboTy::I16
+        | TurboTy::I32
+        | TurboTy::Int
+        | TurboTy::U8
+        | TurboTy::U16
+        | TurboTy::U32
+        | TurboTy::U64 => {
+            let val = value_to_slot(cx, val, tty);
+            let name = if *tty == TurboTy::U64 {
+                "rt_u64_to_str"
             } else {
-                val
+                "rt_i64_to_str"
             };
-            let fid = cx.rt_fns["rt_i64_to_str"];
+            let fid = cx.rt_fns[name];
             let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
             let call = cx.builder.ins().call(fref, &[val]);
             Ok(cx.builder.inst_results(call)[0])
@@ -759,24 +712,13 @@ fn str_concat<M: Module>(cx: &mut Ctx<'_, M>, a: Value, b: Value) -> Value {
 /// reinterpretation `Expr::Index` / `Expr::FieldAccess` perform on read so the
 /// rendered value matches what the program would observe, then defers to the
 /// recursive `convert_to_str`.
-fn render_slot<M: Module>(
+pub(crate) fn render_slot<M: Module>(
     cx: &mut Ctx<'_, M>,
     raw: Value,
     tty: &TurboTy,
 ) -> Result<Value, CodegenError> {
-    let (val, render_tty) = match tty {
-        TurboTy::Bool => (cx.builder.ins().ireduce(types::I8, raw), TurboTy::Bool),
-        TurboTy::Float => (
-            cx.builder.ins().bitcast(types::F64, MemFlags::new(), raw),
-            TurboTy::Float,
-        ),
-        // Narrow ints are sign/zero-extended into the full i64 slot on store,
-        // so render them as a plain integer (avoids `convert_to_str`'s
-        // sextend, which would reject the already-64-bit value).
-        TurboTy::I8 | TurboTy::I16 | TurboTy::U8 | TurboTy::U16 => (raw, TurboTy::Int),
-        other => (raw, other.clone()),
-    };
-    convert_to_str(cx, val, &render_tty)
+    let val = value_from_slot(cx, raw, tty);
+    convert_to_str(cx, val, tty)
 }
 
 /// Render an array value as `[e0, e1, …]` (empty arrays render as `[]`).
