@@ -1,0 +1,36 @@
+// Fit a catalog label into a 16-byte UTF-8 field without cutting a scalar.
+function previewDirect(label: string): string {
+  let used: i64 = 0 as i64;
+  let prefix = "";
+  for (const ch of label) {
+    used += len(ch);
+    if (used > (16 as i64)) { break; }
+    prefix = prefix + ch;
+  }
+  return prefix;
+}
+
+function previewSplit(label: string): string {
+  const scalars = label.split("");
+  let used: i64 = 0 as i64;
+  let prefix = "";
+  for (let i = 1; i < scalars.length - 1; i++) {
+    const ch = scalars[i];
+    used += len(ch);
+    if (used > (16 as i64)) { break; }
+    prefix = prefix + ch;
+  }
+  return prefix;
+}
+
+function main(): void {
+  const cliArgs = args();
+  const direct = cliArgs[1] === "direct";
+  const labels = read_file(cliArgs[0]).split("\n");
+  const last = labels.length - 1;
+  const count = labels[last] === "" ? last : labels.length;
+  for (let i = 0; i < count; i++) {
+    if (direct) { print(previewDirect(labels[i])); }
+    else { print(previewSplit(labels[i])); }
+  }
+}

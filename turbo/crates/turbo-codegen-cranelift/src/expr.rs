@@ -1682,7 +1682,7 @@ fn compile_expr_inner<M: Module>(
                 retain_if_needed(cx, result_ptr, &_result_tty);
             }
             release_local_scopes_from(cx, 0);
-            release_array_iterations_for_return(cx);
+            release_owned_iterations_for_return(cx);
             release_mutable_param_vars(cx);
             cx.builder.ins().return_(&[result_ptr]);
 
@@ -1721,7 +1721,7 @@ fn compile_expr_inner<M: Module>(
         Expr::Break => {
             if let Some(&(_header, exit)) = cx.loop_stack.last() {
                 release_local_scopes_from(cx, *cx.local_loop_depths.last().unwrap_or(&0));
-                release_array_iteration_for_loop_exit(cx);
+                release_iteration_element_for_loop_exit(cx);
                 cx.builder.ins().jump(exit, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
                 let dead_block = cx.builder.create_block();
@@ -1734,7 +1734,7 @@ fn compile_expr_inner<M: Module>(
         Expr::Continue => {
             if let Some(&(header, _exit)) = cx.loop_stack.last() {
                 release_local_scopes_from(cx, *cx.local_loop_depths.last().unwrap_or(&0));
-                release_array_iteration_for_loop_exit(cx);
+                release_iteration_element_for_loop_exit(cx);
                 cx.builder.ins().jump(header, &[]);
                 // Create an unreachable block so subsequent code has somewhere to go
                 let dead_block = cx.builder.create_block();

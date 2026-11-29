@@ -160,20 +160,20 @@ pub(crate) fn compile_stmt<M: Module>(
                     }
                     retain_generic_return_if_needed(cx, v);
                     release_local_scopes_from(cx, 0);
-                    release_array_iterations_for_return(cx);
+                    release_owned_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     let expected = cx.builder.func.signature.returns[0].value_type;
                     let v = adapt_value(cx, v, &tty, expected);
                     cx.builder.ins().return_(&[v]);
                 } else {
                     release_local_scopes_from(cx, 0);
-                    release_array_iterations_for_return(cx);
+                    release_owned_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[]);
                 }
             } else {
                 release_local_scopes_from(cx, 0);
-                release_array_iterations_for_return(cx);
+                release_owned_iterations_for_return(cx);
                 release_mutable_param_vars(cx);
                 cx.builder.ins().return_(&[]);
             }

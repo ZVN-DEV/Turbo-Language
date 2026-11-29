@@ -1,5 +1,6 @@
 //! Control-flow lowering: if, while, for, match, and optional chaining.
 
+use cranelift::codegen::ir::{StackSlotData, StackSlotKind};
 use cranelift::prelude::*;
 use cranelift_module::Module;
 use std::collections::HashMap;
@@ -14,19 +15,19 @@ use crate::{
 };
 
 #[derive(Clone)]
-pub(crate) struct ArrayIteration {
-    pub(crate) array: Value,
-    pub(crate) array_ty: TurboTy,
-    pub(crate) element: Variable,
-    pub(crate) element_ty: TurboTy,
+pub(crate) struct OwnedIteration {
+    source: Value,
+    source_ty: TurboTy,
+    element: Variable,
+    element_ty: TurboTy,
     loop_depth: usize,
 }
 
-/// Break/continue leave the current iteration, not any enclosing array loop.
-pub(crate) fn release_array_iteration_for_loop_exit<M: Module>(cx: &mut Ctx<'_, M>) {
+/// Break/continue release the element of the innermost loop they exit.
+pub(crate) fn release_iteration_element_for_loop_exit<M: Module>(cx: &mut Ctx<'_, M>) {
     let depth = cx.loop_stack.len();
     let elements: Vec<_> = cx
-        .array_iterations
+        .owned_iterations
         .iter()
         .filter(|iteration| iteration.loop_depth == depth)
         .map(|iteration| (iteration.element, iteration.element_ty.clone()))
@@ -38,11 +39,11 @@ pub(crate) fn release_array_iteration_for_loop_exit<M: Module>(cx: &mut Ctx<'_, 
 }
 
 /// Returns unwind every active iteration, from the innermost owner outward.
-pub(crate) fn release_array_iterations_for_return<M: Module>(cx: &mut Ctx<'_, M>) {
-    for iteration in cx.array_iterations.clone().into_iter().rev() {
+pub(crate) fn release_owned_iterations_for_return<M: Module>(cx: &mut Ctx<'_, M>) {
+    for iteration in cx.owned_iterations.clone().into_iter().rev() {
         let element = cx.builder.use_var(iteration.element);
         release_if_needed(cx, element, &iteration.element_ty);
-        release_if_needed(cx, iteration.array, &iteration.array_ty);
+        release_if_needed(cx, iteration.source, &iteration.source_ty);
     }
 }
 
@@ -103,7 +104,13 @@ pub(crate) fn compile_if<M: Module>(
                 && is_pure_expr(&then_val.node)
                 && is_pure_expr(&else_val.node)
             {
-                if let Some((var, _, target_ty)) = cx.vars.get(then_target) {
+                // Managed assignments must retain the selected value and drop
+                // the previous owner through normal assignment lowering.
+                if let Some((var, _, target_ty)) = cx
+                    .vars
+                    .get(then_target)
+                    .filter(|(_, _, ty)| !is_rc_managed_type(cx, ty))
+                {
                     let var = *var;
                     let target_ty = target_ty.clone();
                     let (then_v, then_ty) =
@@ -575,7 +582,7 @@ pub(crate) fn compile_for_in<M: Module>(
 ) -> Result<MaybeTyped, CodegenError> {
     match &iterable.node {
         Expr::Range { start, end } => compile_for_in_range(cx, var_name, start, end, body),
-        _ => compile_for_in_array(cx, var_name, iterable, body),
+        _ => compile_for_in_sequence(cx, var_name, iterable, body),
     }
 }
 
@@ -676,153 +683,134 @@ pub(crate) fn compile_for_in_range<M: Module>(
     Ok(None)
 }
 
-pub(crate) fn compile_for_in_array<M: Module>(
+fn compile_for_in_sequence<M: Module>(
     cx: &mut Ctx<'_, M>,
     var_name: &str,
     iterable: &Spanned<Expr>,
     body: &Spanned<Expr>,
 ) -> Result<MaybeTyped, CodegenError> {
-    // Compile the array expression
-    let (arr_ptr, arr_tty) = compile_expr(cx, iterable)?.ok_or_else(|| CodegenError {
+    let (source, source_ty) = compile_expr(cx, iterable)?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
-        message: "compile_for_in_array: `iterable` produced no value during code generation"
-            .to_string(),
+        message: "loop iterable produced no value during code generation".into(),
     })?;
 
-    // The iterator is an owned snapshot even when the source binding is later
-    // replaced. A fresh temporary already supplies that reference.
+    // Hold the original source even if the body replaces the binding. A fresh
+    // temporary already supplies that reference.
     if !expr_produces_owned_rc_temp(cx, iterable) {
-        retain_if_needed(cx, arr_ptr, &arr_tty);
+        retain_if_needed(cx, source, &source_ty);
     }
 
-    // Inline array length load (first i64 at arr_ptr)
-    let arr_len = cx
-        .builder
-        .ins()
-        .load(types::I64, MemFlags::trusted(), arr_ptr, 0i32);
+    let header_block = cx.builder.create_block();
+    let body_block = cx.builder.create_block();
+    let exit_block = cx.builder.create_block();
 
-    // Determine element TurboTy from the array type
-    let elem_tty = match arr_tty {
-        TurboTy::Array(ref inner) => *inner.clone(),
+    let (element, element_ty) = match &source_ty {
+        TurboTy::Array(inner) => {
+            let len = cx
+                .builder
+                .ins()
+                .load(types::I64, MemFlags::trusted(), source, 0);
+            let index = cx.fresh_var(types::I64, TurboTy::Int);
+            let zero = cx.builder.ins().iconst(types::I64, 0);
+            cx.builder.def_var(index, zero);
+            cx.builder.ins().jump(header_block, &[]);
+
+            cx.builder.switch_to_block(header_block);
+            let current = cx.builder.use_var(index);
+            let has_element = cx.builder.ins().icmp(IntCC::SignedLessThan, current, len);
+            cx.builder
+                .ins()
+                .brif(has_element, body_block, &[], exit_block, &[]);
+
+            cx.builder.switch_to_block(body_block);
+            cx.builder.seal_block(body_block);
+            let offset = cx.builder.ins().ishl_imm(current, 3);
+            let base = cx.builder.ins().iadd(source, offset);
+            let raw = cx
+                .builder
+                .ins()
+                .load(types::I64, MemFlags::trusted(), base, 8);
+            let element = value_from_slot(cx, raw, inner);
+            // Each binding owns its element independently of the array slot.
+            retain_if_needed(cx, element, inner);
+            let next = cx.builder.ins().iadd_imm(current, 1);
+            cx.builder.def_var(index, next);
+            (element, *inner.clone())
+        }
+        TurboTy::Str => {
+            // The cursor borrows bytes from the owned source. Only the runtime
+            // advances it, so a continue resumes at the next scalar boundary.
+            let ptr_bytes = cx.ptr_type.bytes();
+            let slot = cx.builder.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                ptr_bytes,
+                ptr_bytes.trailing_zeros() as u8,
+            ));
+            cx.builder.ins().stack_store(source, slot, 0);
+            let cursor = cx.builder.ins().stack_addr(cx.ptr_type, slot, 0);
+            let next = cx
+                .module
+                .declare_func_in_func(cx.rt_fns["rt_str_iter_next"], cx.builder.func);
+            cx.builder.ins().jump(header_block, &[]);
+
+            cx.builder.switch_to_block(header_block);
+            let call = cx.builder.ins().call(next, &[cursor]);
+            let element = cx.builder.inst_results(call)[0];
+            let has_element = cx.builder.ins().icmp_imm(IntCC::NotEqual, element, 0);
+            cx.builder
+                .ins()
+                .brif(has_element, body_block, &[], exit_block, &[]);
+
+            cx.builder.switch_to_block(body_block);
+            cx.builder.seal_block(body_block);
+            // The runtime hands the loop an owned or immortal scalar string.
+            (element, TurboTy::Str)
+        }
         _ => {
             return Err(CodegenError {
                 code: ErrorCode::E0400,
-                message: "array iteration requires an ordinary slot array".into(),
-            })
+                message: "iteration requires an ordinary slot array or a string".into(),
+            });
         }
     };
 
-    // Determine Cranelift type for the element
-    let elem_cl_ty = turbo_ty_to_cl_type(&elem_tty, cx.ptr_type);
-
-    // Create index counter variable
-    let idx_var = Variable::new(cx.next_var);
-    cx.next_var += 1;
-    cx.builder.declare_var(idx_var, types::I64);
-    let zero = cx.builder.ins().iconst(types::I64, 0);
-    cx.builder.def_var(idx_var, zero);
-
-    // Create element variable for the loop body
-    let elem_var = Variable::new(cx.next_var);
-    cx.next_var += 1;
-    cx.builder.declare_var(elem_var, elem_cl_ty);
-    let default_val = match &elem_tty {
-        TurboTy::Float => cx.builder.ins().f64const(0.0),
-        _ => cx.builder.ins().iconst(elem_cl_ty, 0),
-    };
-    cx.builder.def_var(elem_var, default_val);
-    // Keep a distinct owned element binding per iteration. This permits COW
-    // updates without consuming the array's reference to its original child.
-    let prev_binding = cx.vars.get(var_name).cloned();
-    cx.vars.insert(
-        var_name.to_string(),
-        (elem_var, elem_cl_ty, elem_tty.clone()),
+    let element_cl_ty = turbo_ty_to_cl_type(&element_ty, cx.ptr_type);
+    let element_var = cx.fresh_var(element_cl_ty, element_ty.clone());
+    cx.builder.def_var(element_var, element);
+    let previous = cx.vars.insert(
+        var_name.to_owned(),
+        (element_var, element_cl_ty, element_ty.clone()),
     );
 
-    // Loop blocks
-    let header_block = cx.builder.create_block();
-    let body_block = cx.builder.create_block();
-    let continue_block = cx.builder.create_block();
-    let exit_block = cx.builder.create_block();
-
-    cx.builder.ins().jump(header_block, &[]);
-
-    // Header: check idx < len
-    // Do NOT seal header yet -- it has predecessors (entry + continue back edge)
-    cx.builder.switch_to_block(header_block);
-    let idx = cx.builder.use_var(idx_var);
-    let cond = cx.builder.ins().icmp(IntCC::SignedLessThan, idx, arr_len);
-    cx.builder
-        .ins()
-        .brif(cond, body_block, &[], exit_block, &[]);
-
-    // Body: load element, execute body
-    cx.builder.switch_to_block(body_block);
-    cx.builder.seal_block(body_block);
-
-    // Inline array element load (bounds already checked by idx < len in header)
-    let idx_val = cx.builder.use_var(idx_var);
-    let data_base = cx.builder.ins().iadd_imm(arr_ptr, 8);
-    let byte_offset = cx.builder.ins().ishl_imm(idx_val, 3);
-    let elem_ptr = cx.builder.ins().iadd(data_base, byte_offset);
-    let raw_elem = cx
-        .builder
-        .ins()
-        .load(types::I64, MemFlags::trusted(), elem_ptr, 0i32);
-
-    // Raw i64 bits; convert to the correct type
-    let typed_elem = value_from_slot(cx, raw_elem, &elem_tty);
-    cx.builder.def_var(elem_var, typed_elem);
-    retain_if_needed(cx, typed_elem, &elem_tty);
-
-    // Compile loop body
-    cx.loop_stack.push((continue_block, exit_block));
+    cx.loop_stack.push((header_block, exit_block));
     cx.local_loop_depths.push(cx.local_scopes.len());
-    cx.array_iterations.push(ArrayIteration {
-        array: arr_ptr,
-        array_ty: arr_tty.clone(),
-        element: elem_var,
-        element_ty: elem_tty.clone(),
+    cx.owned_iterations.push(OwnedIteration {
+        source,
+        source_ty: source_ty.clone(),
+        element: element_var,
+        element_ty: element_ty.clone(),
         loop_depth: cx.loop_stack.len(),
     });
     compile_expr(cx, body)?;
-    cx.array_iterations.pop();
+    cx.owned_iterations.pop();
     cx.loop_stack.pop();
     cx.local_loop_depths.pop();
 
-    // Fall through to continue block
     if !cx.builder.is_unreachable() {
-        let value = cx.builder.use_var(elem_var);
-        release_if_needed(cx, value, &elem_tty);
-        cx.builder.ins().jump(continue_block, &[]);
+        let value = cx.builder.use_var(element_var);
+        release_if_needed(cx, value, &element_ty);
+        cx.builder.ins().jump(header_block, &[]);
     }
 
-    // Continue block: increment index, then jump to header
-    cx.builder.switch_to_block(continue_block);
-    let current_idx = cx.builder.use_var(idx_var);
-    let one = cx.builder.ins().iconst(types::I64, 1);
-    let next_idx = cx.builder.ins().iadd(current_idx, one);
-    cx.builder.def_var(idx_var, next_idx);
-    cx.builder.ins().jump(header_block, &[]);
-
-    // NOW seal header and continue block (all predecessors are known)
-    cx.builder.seal_block(continue_block);
     cx.builder.seal_block(header_block);
-
-    // Exit
     cx.builder.switch_to_block(exit_block);
     cx.builder.seal_block(exit_block);
-    release_if_needed(cx, arr_ptr, &arr_tty);
+    release_if_needed(cx, source, &source_ty);
 
-    // Restore the prior binding for the loop variable name (or remove it). This
-    // takes the loop var out of scope; its reference was released per iteration.
-    match prev_binding {
-        Some(binding) => {
-            cx.vars.insert(var_name.to_string(), binding);
-        }
-        None => {
-            cx.vars.remove(var_name);
-        }
+    if let Some(previous) = previous {
+        cx.vars.insert(var_name.to_owned(), previous);
+    } else {
+        cx.vars.remove(var_name);
     }
 
     Ok(None)

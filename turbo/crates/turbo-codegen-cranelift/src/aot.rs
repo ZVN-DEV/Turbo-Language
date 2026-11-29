@@ -556,15 +556,13 @@ pub fn wasm_compile(
 ) -> Result<(), CodegenError> {
     let mut ast_with_ids = ast_module.clone();
     turbo_ast::assign_closure_ids(&mut ast_with_ids);
-    // Discover external tools
-    let wasm_ld = find_wasm_ld()?;
-    let wasm_clang = find_wasm_clang()?;
-    let wasi_sysroot = find_wasi_sysroot()?;
-
     // Generate C source from the AST. Returns Err if the program uses a
     // construct the WASM backend does not support (fail loud instead of
     // silently emitting a literal 0).
     let c_source = wasm_codegen::generate_c(&ast_with_ids)?;
+    let wasm_ld = find_wasm_ld()?;
+    let wasm_clang = find_wasm_clang()?;
+    let wasi_sysroot = find_wasi_sysroot()?;
 
     // Write C source, runtime, and stub to temp dir
     let preserve_tmp = std::env::var("TURBO_DEBUG").is_ok();

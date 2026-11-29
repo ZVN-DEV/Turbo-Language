@@ -130,6 +130,10 @@ impl PrepareCtx {
     }
 
     fn collect_signatures(&mut self, module: &Module) {
+        for name in crate::UNARY_STRING_TRANSFORMS {
+            self.signatures
+                .insert(name.to_string(), (vec![Ty::Str], Ty::Str));
+        }
         self.signatures.insert(
             "split".to_string(),
             (vec![Ty::Str, Ty::Str], Ty::Array(Box::new(Ty::Str))),
@@ -468,8 +472,10 @@ impl PrepareCtx {
             } => {
                 let iter_ty = self.prepare_expr_with(iterable, None);
                 self.push_scope();
-                if let Some(Ty::Array(inner)) = iter_ty {
-                    self.define(var_name.clone(), *inner);
+                match iter_ty {
+                    Some(Ty::Array(inner)) => self.define(var_name.clone(), *inner),
+                    Some(Ty::Str) => self.define(var_name.clone(), Ty::Str),
+                    _ => {}
                 }
                 self.prepare_expr_with(body, None);
                 self.pop_scope();

@@ -185,6 +185,35 @@ positive_fixture_test!(
     "positive/for-of.expected"
 );
 positive_fixture_test!(
+    edition2027_string_for_of_yields_unicode_scalars,
+    "positive/string-for-of.tb",
+    "positive/string-for-of.expected"
+);
+
+#[test]
+fn edition2027_string_for_of_rejects_wasm() {
+    let source = fixture_root().join("positive/string-for-of.tb");
+    let dir = tempfile::tempdir().unwrap();
+    let wasm = dir.path().join("program.wasm");
+    let out = run_turbo(&[
+        "--edition",
+        "2027",
+        "build",
+        source.to_str().unwrap(),
+        "--target",
+        "wasm",
+        "-o",
+        wasm.to_str().unwrap(),
+    ]);
+    assert_failure_contains(
+        &out,
+        "string iteration on wasm",
+        &["does not support string iteration"],
+    );
+    assert!(!wasm.exists());
+}
+
+positive_fixture_test!(
     edition2027_break_continue_matches_oracle,
     "positive/break-continue.tb",
     "positive/break-continue.expected"

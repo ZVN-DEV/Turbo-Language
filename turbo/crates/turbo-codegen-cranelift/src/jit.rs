@@ -200,6 +200,7 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_str_starts_with", rt_str_starts_with as *const u8);
     jit_builder.symbol("rt_str_ends_with", rt_str_ends_with as *const u8);
     jit_builder.symbol("rt_str_replace", rt_str_replace as *const u8);
+    jit_builder.symbol("rt_str_iter_next", rt_str_iter_next as *const u8);
     jit_builder.symbol("rt_str_char_at", rt_str_char_at as *const u8);
     jit_builder.symbol("rt_str_contains", rt_str_contains as *const u8);
     jit_builder.symbol("rt_str_index_of", rt_str_index_of as *const u8);

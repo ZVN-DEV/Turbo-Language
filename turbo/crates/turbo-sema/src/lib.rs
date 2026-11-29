@@ -33,6 +33,9 @@ mod type_check;
 
 use scope::Scope;
 
+/// Builtins with the signature `(str) -> str` in both checking and contextual inference.
+const UNARY_STRING_TRANSFORMS: [&str; 3] = ["trim", "upper", "lower"];
+
 /// Whether a name is reserved by Turbo's builtin function registry.
 /// Source importers use the same membership check as semantic analysis rather
 /// than maintaining a second, incomplete list of native callable names.
@@ -63,6 +66,8 @@ pub struct SemaWarning {
 pub struct SemaResult {
     pub errors: Vec<SemaError>,
     pub warnings: Vec<SemaWarning>,
+    /// Location of a string iterable, if one needs native Unicode iteration.
+    pub first_string_iterable: Option<Span>,
 }
 
 /// The kind of opaque runtime handle a [`Ty::Handle`] refers to.
@@ -681,6 +686,7 @@ pub(crate) struct Checker {
     pub(crate) edition: Edition,
     pub(crate) errors: Vec<SemaError>,
     pub(crate) warnings: Vec<SemaWarning>,
+    pub(crate) first_string_iterable: Option<Span>,
     pub(crate) functions: HashMap<String, FnSig>,
     /// Names declared in an `extern "C" { ... }` block. An explicit FFI
     /// declaration takes precedence over a same-named native math builtin
@@ -763,6 +769,7 @@ impl Checker {
             edition: Edition::Legacy2026,
             errors: Vec::new(),
             warnings: Vec::new(),
+            first_string_iterable: None,
             functions: HashMap::new(),
             extern_fns: HashSet::new(),
             structs: HashMap::new(),
@@ -840,6 +847,7 @@ fn check_with_main_requirement(module: &Module, require_main: bool) -> SemaResul
     SemaResult {
         errors: checker.errors,
         warnings: checker.warnings,
+        first_string_iterable: checker.first_string_iterable,
     }
 }
 
@@ -2347,6 +2355,15 @@ fn main() { }"#,
     #[test]
     fn test_for_in_array_ok() {
         assert_no_errors("fn main() { for x in [1, 2, 3] { print(x) } }");
+    }
+
+    #[test]
+    fn test_for_in_string_element_is_str() {
+        assert_no_errors(r#"fn main() { for ch in "aé" { let scalar: str = ch } }"#);
+        assert_has_code(
+            r#"fn main() { for ch in "aé" { let byte: i64 = ch } }"#,
+            ErrorCode::E0110,
+        );
     }
 
     // ----- Impl block / method definitions -----------------------------------

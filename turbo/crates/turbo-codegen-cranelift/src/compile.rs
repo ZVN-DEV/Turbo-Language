@@ -552,6 +552,13 @@ pub(crate) fn compile_module<M: Module>(
     declare_rt_fn(
         module,
         &mut rt_fns,
+        "rt_str_iter_next",
+        &[ptr_type],
+        Some(ptr_type),
+    )?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
         "rt_str_char_at",
         &[ptr_type, types::I64],
         Some(ptr_type),
@@ -2028,7 +2035,7 @@ pub(crate) fn compile_module<M: Module>(
                 local_scopes: Vec::new(),
                 moved_buffer_vars: HashSet::new(),
                 local_loop_depths: Vec::new(),
-                array_iterations: Vec::new(),
+                owned_iterations: Vec::new(),
                 is_unsafe: f.is_unsafe,
             };
 
@@ -2204,7 +2211,7 @@ pub(crate) fn compile_module<M: Module>(
                     local_scopes: Vec::new(),
                     moved_buffer_vars: HashSet::new(),
                     local_loop_depths: Vec::new(),
-                    array_iterations: Vec::new(),
+                    owned_iterations: Vec::new(),
                     is_unsafe: method.is_unsafe,
                 };
 
@@ -2350,7 +2357,7 @@ pub(crate) fn compile_module<M: Module>(
                 local_scopes: Vec::new(),
                 moved_buffer_vars: HashSet::new(),
                 local_loop_depths: Vec::new(),
-                array_iterations: Vec::new(),
+                owned_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2470,7 +2477,7 @@ pub(crate) fn compile_module<M: Module>(
                 local_scopes: Vec::new(),
                 moved_buffer_vars: HashSet::new(),
                 local_loop_depths: Vec::new(),
-                array_iterations: Vec::new(),
+                owned_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2656,7 +2663,7 @@ pub(crate) fn compile_module<M: Module>(
                 local_scopes: Vec::new(),
                 moved_buffer_vars: HashSet::new(),
                 local_loop_depths: Vec::new(),
-                array_iterations: Vec::new(),
+                owned_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2799,7 +2806,7 @@ pub(crate) fn compile_module<M: Module>(
                 local_scopes: Vec::new(),
                 moved_buffer_vars: HashSet::new(),
                 local_loop_depths: Vec::new(),
-                array_iterations: Vec::new(),
+                owned_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -3148,7 +3155,7 @@ pub(crate) fn compile_module<M: Module>(
                     local_scopes: Vec::new(),
                     moved_buffer_vars: HashSet::new(),
                     local_loop_depths: Vec::new(),
-                    array_iterations: Vec::new(),
+                    owned_iterations: Vec::new(),
                     is_unsafe: false,
                 };
                 let entry = cx.builder.create_block();

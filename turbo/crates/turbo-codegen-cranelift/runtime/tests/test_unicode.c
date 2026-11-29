@@ -13,6 +13,7 @@ extern const char *rt_str_upper(const char *);
 extern const char *rt_str_lower(const char *);
 extern const char *rt_str_trim(const char *);
 extern const char *rt_str_char_at(const char *, long long);
+extern const char *rt_str_iter_next(const char **);
 extern void *rt_str_split(const char *, const char *);
 extern void rt_retain(void *);
 extern void rt_release(void *);
@@ -34,6 +35,23 @@ static void native_operations(void) {
     check_string(rt_str_char_at("é𐐀é", 0), "é");
     check_string(rt_str_char_at("é𐐀é", 1), "𐐀");
     check_string(rt_str_char_at("é𐐀é", 3), "́");
+    const char *cursor = "aé雪𐐀é";
+    const char *scalars[] = {"a", "é", "雪", "𐐀", "e", "́"};
+    for (size_t i = 0; i < TU_ARRAY_LEN(scalars); i++) {
+        const char *start = cursor;
+        check_string(rt_str_iter_next(&cursor), scalars[i]);
+        assert(cursor == start + strlen(scalars[i]));
+    }
+    assert(*cursor == '\0' && rt_str_iter_next(&cursor) == NULL);
+    cursor = "";
+    assert(rt_str_iter_next(&cursor) == NULL);
+
+    /* An early exit need only decode the prefix it visits. */
+    const char bad_suffix[] = "é\xF0\x9F";
+    cursor = bad_suffix;
+    check_string(rt_str_iter_next(&cursor), "é");
+    assert(cursor == bad_suffix + strlen("é"));
+
     const char *inputs[] = {"é𐐀é", "", "é||𐐀|"};
     const char *separators[] = {"", "", "|"};
     const char *parts[][6] = {{"", "é", "𐐀", "e", "́", ""}, {"", ""}, {"é", "", "𐐀", ""}};
@@ -65,14 +83,19 @@ static void ascii_scalars_survive_arena_reset(void) {
     assert(parts[0] == (long long)(sizeof(ascii) + 1));
     const char *last = (const char *)(uintptr_t)parts[sizeof(ascii)];
     rt_retain((void *)last);
+    const char *cursor = ascii;
     for (size_t i = 0; i < sizeof(ascii) - 1; i++) {
         const char *from_split = (const char *)(uintptr_t)parts[i + 2];
         const char *from_index = rt_str_char_at(ascii, (long long)i);
+        const char *from_iter = rt_str_iter_next(&cursor);
         assert(from_split == from_index);
+        assert(from_iter == from_index);
         assert(from_split[0] == ascii[i] && from_split[1] == '\0');
+        rt_release((void *)from_iter);
         rt_release((void *)from_index);
         rt_release((void *)from_split);
     }
+    assert(rt_str_iter_next(&cursor) == NULL);
     check_string((const char *)(uintptr_t)parts[1], "");
     check_string((const char *)(uintptr_t)parts[sizeof(ascii) + 1], "");
     rt_release(parts);
@@ -118,6 +141,7 @@ static void invalid_and_overflow(void) {
     for (size_t k = 0; k < TU_ARRAY_LEN(invalid); k++) {
         size_t count, length, start, end;
         assert(tu_validate(invalid[k], sizes[k], &count) == TU_INVALID);
+        assert(tu_cstr_scalar_width(invalid[k], &length) == TU_INVALID);
         assert(tu_case(invalid[k], sizes[k], 1, NULL, 0, &length) == TU_INVALID);
         assert(tu_case(invalid[k], sizes[k], 0, NULL, 0, &length) == TU_INVALID);
         assert(tu_trim(invalid[k], sizes[k], &start, &end) == TU_INVALID);
@@ -140,7 +164,7 @@ static void invalid_and_overflow(void) {
 }
 
 static void native_rejects_malformed(void) {
-    for (int op = 0; op < 6; op++) {
+    for (int op = 0; op < 7; op++) {
         pid_t pid = fork();
         assert(pid >= 0);
         if (pid == 0) {
@@ -151,6 +175,12 @@ static void native_rejects_malformed(void) {
             if (op == 3) (void)rt_str_split(bad, "");
             if (op == 4) (void)rt_str_split("ok", bad);
             if (op == 5) (void)rt_str_char_at(bad, 0);
+            if (op == 6) {
+                const char bad_suffix[] = "é\xF0\x9F";
+                const char *cursor = bad_suffix;
+                check_string(rt_str_iter_next(&cursor), "é");
+                (void)rt_str_iter_next(&cursor);
+            }
             _exit(99);
         }
         int status;

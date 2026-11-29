@@ -1286,6 +1286,7 @@ extern "C" {
         end: *mut usize,
     ) -> std::ffi::c_int;
     fn turbo_unicode_validate(s: *const u8, n: usize, count: *mut usize) -> std::ffi::c_int;
+    fn turbo_unicode_cstr_scalar_width(s: *const u8, width: *mut usize) -> std::ffi::c_int;
 }
 
 fn unicode_check(status: std::ffi::c_int) {
@@ -1314,6 +1315,34 @@ fn string_fragment(part: &str) -> *const u8 {
         // A one-byte UTF-8 string is always ASCII.
         [ascii] => unsafe { turbo_ascii_string(*ascii) },
         _ => copy_string_bytes(part.as_bytes()),
+    }
+}
+
+/// Advance a borrowed cursor by one scalar. The caller keeps the source
+/// alive and owns each returned string. A null pointer marks the end.
+pub(crate) extern "C" fn rt_str_iter_next(cursor: *mut *const u8) -> *const u8 {
+    let s = unsafe { *cursor };
+    if s.is_null() {
+        return std::ptr::null();
+    }
+
+    let byte = unsafe { *s };
+    if byte == 0 {
+        return std::ptr::null();
+    }
+    if byte.is_ascii() {
+        unsafe {
+            *cursor = s.add(1);
+            return turbo_ascii_string(byte);
+        }
+    }
+
+    let mut width = 0;
+    unicode_check(unsafe { turbo_unicode_cstr_scalar_width(s, &mut width) });
+    // The decoder stops at a NUL and validated every byte of the scalar.
+    unsafe {
+        *cursor = s.add(width);
+        copy_string_bytes(std::slice::from_raw_parts(s, width))
     }
 }
 
@@ -1388,6 +1417,35 @@ mod unicode_tests {
     use super::*;
 
     #[test]
+    fn jit_string_cursor_advances_by_scalar() {
+        let mut cursor = c"aé雪𐐀é".as_ptr().cast();
+        for expected in [c"a", c"é", c"雪", c"𐐀", c"e", c"́"] {
+            let start = cursor;
+            let scalar = rt_str_iter_next(&mut cursor);
+            assert!(!scalar.is_null());
+            assert_eq!(unsafe { std::ffi::CStr::from_ptr(scalar.cast()) }, expected);
+            assert_eq!(cursor, start.wrapping_add(expected.to_bytes().len()));
+            rt_release(scalar.cast_mut());
+        }
+        let end = cursor;
+        assert!(rt_str_iter_next(&mut cursor).is_null());
+        assert_eq!(cursor, end);
+        let mut empty = c"".as_ptr().cast();
+        assert!(rt_str_iter_next(&mut empty).is_null());
+    }
+
+    #[test]
+    fn jit_string_cursor_leaves_unvisited_suffix_unvalidated() {
+        let input = b"\xc3\xa9\xf0\x9f\0";
+        let mut cursor = input.as_ptr();
+        let first = rt_str_iter_next(&mut cursor);
+        assert!(!first.is_null());
+        assert_eq!(unsafe { std::ffi::CStr::from_ptr(first.cast()) }, c"é");
+        assert_eq!(cursor, input.as_ptr().wrapping_add(2));
+        rt_release(first.cast_mut());
+    }
+
+    #[test]
     fn jit_rejects_malformed_utf8_explicitly() {
         const CHILD: &str = "TURBO_TEST_UNICODE_INVALID_CHILD";
         if let Ok(operation) = std::env::var(CHILD) {
@@ -1405,6 +1463,14 @@ mod unicode_tests {
                 "char_at" => {
                     rt_str_char_at(bad.as_ptr(), 0);
                 }
+                "iter_next" => {
+                    let bad_suffix = b"\xc3\xa9\xf0\x9f\0";
+                    let mut cursor = bad_suffix.as_ptr();
+                    let first = rt_str_iter_next(&mut cursor);
+                    assert!(!first.is_null());
+                    rt_release(first.cast_mut());
+                    rt_str_iter_next(&mut cursor);
+                }
                 "split_input" => {
                     rt_str_split(bad.as_ptr(), c"".as_ptr().cast());
                 }
@@ -1420,6 +1486,7 @@ mod unicode_tests {
             "lower",
             "trim",
             "char_at",
+            "iter_next",
             "split_input",
             "split_separator",
         ] {

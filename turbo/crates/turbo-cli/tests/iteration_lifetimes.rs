@@ -103,7 +103,7 @@ fn packed_buffers_are_not_read_as_slot_array_iterables() {
             .unwrap();
         assert_eq!(out.status.code(), Some(1), "{out:?}");
         assert!(
-            String::from_utf8_lossy(&out.stderr).contains("array or range"),
+            String::from_utf8_lossy(&out.stderr).contains("array, range, or string"),
             "{out:?}"
         );
     }
@@ -138,6 +138,21 @@ function main(): void {
 }
 "#,
         b"ok\n",
+    );
+}
+
+#[test]
+fn conditional_assignment_keeps_a_selected_scalar_after_iteration() {
+    native(
+        r#"function main(): void {
+  let saved = "old" + "!";
+  for (const scalar of "犬猫鳥") {
+    if (scalar === "犬") { saved = scalar; } else { saved = saved; }
+  }
+  print(saved);
+}
+"#,
+        "犬\n".as_bytes(),
     );
 }
 

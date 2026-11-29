@@ -365,11 +365,16 @@ impl Checker {
             }
             return Some(Ty::Array(Box::new(Ty::Str)));
         }
-        if name == "trim" {
+        if crate::UNARY_STRING_TRANSFORMS.contains(&name) {
             if args.len() != 1 {
+                let code = if name == "trim" {
+                    ErrorCode::E0513
+                } else {
+                    ErrorCode::E0100
+                };
                 self.error(
-                    ErrorCode::E0513,
-                    format!("trim() takes exactly 1 argument, got {}", args.len()),
+                    code,
+                    format!("{name}() takes exactly 1 argument, got {}", args.len()),
                     callee.span.clone(),
                 );
                 return Some(Ty::Error);
@@ -378,45 +383,7 @@ impl Checker {
             if !s_ty.is_error() && s_ty != Ty::Str {
                 self.error(
                     ErrorCode::E0100,
-                    format!("trim() expects str, found `{s_ty}`"),
-                    args[0].span.clone(),
-                );
-            }
-            return Some(Ty::Str);
-        }
-        if name == "upper" {
-            if args.len() != 1 {
-                self.error(
-                    ErrorCode::E0100,
-                    format!("upper() takes exactly 1 argument, got {}", args.len()),
-                    callee.span.clone(),
-                );
-                return Some(Ty::Error);
-            }
-            let s_ty = self.check_expr(&args[0]);
-            if !s_ty.is_error() && s_ty != Ty::Str {
-                self.error(
-                    ErrorCode::E0100,
-                    format!("upper() expects str, found `{s_ty}`"),
-                    args[0].span.clone(),
-                );
-            }
-            return Some(Ty::Str);
-        }
-        if name == "lower" {
-            if args.len() != 1 {
-                self.error(
-                    ErrorCode::E0100,
-                    format!("lower() takes exactly 1 argument, got {}", args.len()),
-                    callee.span.clone(),
-                );
-                return Some(Ty::Error);
-            }
-            let s_ty = self.check_expr(&args[0]);
-            if !s_ty.is_error() && s_ty != Ty::Str {
-                self.error(
-                    ErrorCode::E0100,
-                    format!("lower() expects str, found `{s_ty}`"),
+                    format!("{name}() expects str, found `{s_ty}`"),
                     args[0].span.clone(),
                 );
             }

@@ -49,15 +49,17 @@ def run(command, cwd=None):
     return result.stdout
 
 
-def application(checkout, binary):
+def application(checkout, binary, source):
     compiler = checkout / "turbo/target/release/turbolang"
-    build = [str(compiler), "--edition", "2027", "build", str(APP), "-o", str(binary)]
+    build = [str(compiler), "--edition", "2027", "build", str(source), "-o", str(binary)]
     version = run([compiler, "--version"]).decode().strip()
     if "allocation-profile" in version:
         raise RuntimeError(f"expected a standard release compiler at {compiler}")
     run(build, cwd=checkout)
     return {
         "compiler_version": version,
+        "application": source.name,
+        "application_sha256": sha256(source.read_bytes()),
         "compiler_sha256": sha256(compiler.read_bytes()),
         "native_sha256": sha256(binary.read_bytes()),
         "checkout_head": run(["git", "rev-parse", "HEAD"], cwd=checkout).decode().strip(),
@@ -78,7 +80,7 @@ def generate(path, rows):
             labels.write(label + "\n")
 
 
-def oracle(path):
+def oracle(path, preview=False):
     report = []
     counts = {"ascii_rows": 0, "non_ascii_rows": 0, "scalars": 0,
               "empty": 0, "ok": 0, "too_long": 0}
@@ -87,7 +89,11 @@ def oracle(path):
             label = line.removesuffix("\n")
             size = len(label)
             status = "empty" if not label else "ok" if size <= 48 else "too_long"
-            report.append(f"{status}\t{size}\t{label[:1]}\t{label[-1:]}\n")
+            if preview:
+                # Only a partial final UTF-8 scalar can fail to decode.
+                report.append(label.encode("utf-8")[:16].decode("utf-8", errors="ignore") + "\n")
+            else:
+                report.append(f"{status}\t{size}\t{label[:1]}\t{label[-1:]}\n")
             counts["ascii_rows" if label.isascii() else "non_ascii_rows"] += 1
             counts["scalars"] += size
             counts[status] += 1
@@ -119,12 +125,19 @@ def measure(args):
         temporary = Path(directory)
         input_path = temporary / "catalog.txt"
         generate(input_path, args.rows)
-        expected, counts = oracle(input_path)
+        expected, counts = oracle(input_path, preview=args.case == "preview")
         compilers = {}
         for label in ("baseline", "candidate"):
             binary = temporary / label
-            compilers[label] = application(getattr(args, label).resolve(), binary)
+            source = APP
+            if args.case == "preview":
+                source = HERE / "label_preview.tb"
+            elif args.case == "iteration" and label == "candidate":
+                source = HERE / "label_audit_iter.tb"
+            compilers[label] = application(getattr(args, label).resolve(), binary, source)
             command = [str(binary), str(input_path)]
+            if args.case == "preview":
+                command.append("direct" if label == "candidate" else "split")
             check_stdout(run(command), expected, label)
             compilers[label]["run"] = command
 
@@ -148,7 +161,8 @@ def measure(args):
         return {
             "started_at_utc": started_at,
             "command": [sys.executable, *sys.argv],
-            "scope": "AOT process startup, input read, label audit and captured TSV output",
+            "case": args.case,
+            "scope": "AOT process startup, catalog input, label processing and captured output",
             "warmups": 1,
             "pairs": args.pairs,
             "host": platform.platform(),
@@ -158,7 +172,6 @@ def measure(args):
             "python_version": platform.python_version(),
             "cc_version": run(["cc", "--version"]).decode().splitlines()[0],
             "cpu_affinity": sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None,
-            "application_sha256": sha256(APP.read_bytes()),
             "harness_sha256": sha256(Path(__file__).read_bytes()),
             "input": {"rows": args.rows, "bytes": input_path.stat().st_size,
                       "sha256": sha256(input_path.read_bytes()), **counts},
@@ -174,6 +187,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True, help="checkout with release compiler")
     parser.add_argument("--candidate", type=Path, required=True, help="checkout with release compiler")
+    parser.add_argument("--case", choices=("compiler", "iteration", "preview"), default="compiler",
+                        help="compare compiler revisions, full scalar audits, or 16-byte previews")
     parser.add_argument("--output", type=Path, required=True, help="new JSON evidence path")
     parser.add_argument("--rows", type=int, default=200000)
     parser.add_argument("--pairs", type=int, default=7)

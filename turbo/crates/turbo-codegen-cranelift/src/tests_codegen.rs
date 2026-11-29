@@ -204,7 +204,7 @@ fn test_codegen_rejects_pathologically_deep_ast() {
                 local_scopes: Vec::new(),
                 moved_buffer_vars: HashSet::new(),
                 local_loop_depths: Vec::new(),
-                array_iterations: Vec::new(),
+                owned_iterations: Vec::new(),
                 is_unsafe: false,
             };
 

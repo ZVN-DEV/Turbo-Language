@@ -1241,6 +1241,24 @@ static const char *rt_str_fragment(const char *s, size_t len) {
     return rt_str_copy_len(s, len);
 }
 
+/* Advance a borrowed cursor by one scalar. The caller keeps the source
+ * alive and owns each returned string. NULL marks the end of iteration. */
+const char *rt_str_iter_next(const char **cursor) {
+    const char *s = *cursor;
+    if (!s || !*s) return NULL;
+
+    unsigned char byte = (unsigned char)*s;
+    if (byte < 0x80) {
+        *cursor = s + 1;
+        return tu_ascii_string(byte);
+    }
+
+    size_t width;
+    rt_unicode_check(tu_cstr_scalar_width((const unsigned char *)s, &width));
+    *cursor = s + width;
+    return rt_str_copy_len(s, width);
+}
+
 void* rt_str_split(const char *s, const char *sep) {
     if (!s) s = "";
     if (!sep) sep = "";

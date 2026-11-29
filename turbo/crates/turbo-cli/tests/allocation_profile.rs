@@ -236,3 +236,30 @@ fn main() {
         12,
     );
 }
+
+#[test]
+fn scalar_loops_allocate_only_for_visited_non_ascii_and_release_on_exit() {
+    check_native_string_allocations(
+        r#"
+fn first(text: str) -> str {
+    for scalar in text {
+        return scalar
+    }
+    return ""
+}
+
+fn main() {
+    print(first(repeat("A🍋", 500)))
+    print(first(repeat("é🍋", 500)))
+    for scalar in "a🍋bc" {
+        if scalar == "a" { continue }
+        print(scalar)
+        break
+    }
+}
+"#,
+        "A\né\n🍋\n",
+        // Two owned inputs and the two visited non-ASCII scalars.
+        4,
+    );
+}

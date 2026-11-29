@@ -1,0 +1,29 @@
+// Audit the same labels using native Unicode scalar iteration.
+function audit(label: string): string {
+  let count = 0;
+  let first = "";
+  let last = "";
+  for (const scalar of label) {
+    if (count === 0) {
+      first = scalar;
+    }
+    last = scalar;
+    count++;
+  }
+  const status = count === 0 ? "empty" : count > 48 ? "too_long" : "ok";
+  return status + "\t" + to_str(count as i64) + "\t" + first + "\t" + last;
+}
+
+function main(): void {
+  const cliArgs: string[] = args();
+  if (cliArgs.length !== 1) {
+    panic("usage: label-audit LABELS.txt");
+  }
+
+  const labels: string[] = read_file(cliArgs[0]).split("\n");
+  const last = labels.length - 1;
+  const count = labels[last] === "" ? last : labels.length;
+  for (let i = 0; i < count; i++) {
+    print(audit(labels[i]));
+  }
+}

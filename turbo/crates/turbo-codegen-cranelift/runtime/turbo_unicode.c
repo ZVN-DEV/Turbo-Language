@@ -13,3 +13,6 @@ int turbo_unicode_trim(const unsigned char *s, size_t n, size_t *start, size_t *
 int turbo_unicode_validate(const unsigned char *s, size_t n, size_t *count) {
     return tu_validate(s, n, count);
 }
+int turbo_unicode_cstr_scalar_width(const unsigned char *s, size_t *width) {
+    return tu_cstr_scalar_width(s, width);
+}

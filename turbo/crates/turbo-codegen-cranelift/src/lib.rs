@@ -346,8 +346,8 @@ pub(crate) struct Ctx<'a, M: Module> {
     /// References handed to another local binding; never release these owners again.
     pub(crate) moved_buffer_vars: HashSet<usize>,
     pub(crate) local_loop_depths: Vec<usize>,
-    /// Each active array loop owns its captured iterable and current element.
-    pub(crate) array_iterations: Vec<ArrayIteration>,
+    /// Active array and string loops own their source and current element.
+    pub(crate) owned_iterations: Vec<OwnedIteration>,
     /// Whether the current function is @unsafe (skips bounds checks on array access)
     pub(crate) is_unsafe: bool,
 }

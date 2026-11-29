@@ -41,11 +41,14 @@ static inline const char *tu_ascii_string(unsigned char ascii) {
     return strings[ascii].bytes;
 }
 
-/* Decode exactly one scalar, bounded by n. Reject overlongs, surrogates,
- * truncation, NUL, lone continuations, and code points above U+10FFFF. */
-static int tu_next(const unsigned char *s, size_t n, size_t *offset, uint32_t *cp) {
+/* Decode exactly one scalar. Reject overlongs, surrogates, truncation,
+ * NUL, lone continuations, and code points above U+10FFFF.
+ * With a NUL-terminated input the continuation checks stop at the terminator
+ * before any later byte can be read. */
+static inline int tu_decode_next(const unsigned char *s, size_t n, size_t *offset,
+                                 uint32_t *cp, int bounded) {
     size_t i = *offset;
-    if (i >= n) return TU_INVALID;
+    if (bounded && i >= n) return TU_INVALID;
     uint32_t c = s[i++];
     if (c > 0 && c < 0x80) { *cp = c; *offset = i; return TU_OK; }
     size_t extra;
@@ -54,7 +57,7 @@ static int tu_next(const unsigned char *s, size_t n, size_t *offset, uint32_t *c
     else if (c >= 0xE0 && c <= 0xEF) { extra = 2; min = 0x800; c &= 0x0F; }
     else if (c >= 0xF0 && c <= 0xF4) { extra = 3; min = 0x10000; c &= 7; }
     else return TU_INVALID;
-    if (extra > n - i) return TU_INVALID;
+    if (bounded && extra > n - i) return TU_INVALID;
     for (size_t k = 0; k < extra; k++) {
         unsigned char b = s[i++];
         if ((b & 0xC0) != 0x80) return TU_INVALID;
@@ -62,6 +65,16 @@ static int tu_next(const unsigned char *s, size_t n, size_t *offset, uint32_t *c
     }
     if (c < min || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return TU_INVALID;
     *cp = c; *offset = i; return TU_OK;
+}
+
+static int tu_next(const unsigned char *s, size_t n, size_t *offset, uint32_t *cp) {
+    return tu_decode_next(s, n, offset, cp, 1);
+}
+
+static inline int tu_cstr_scalar_width(const unsigned char *s, size_t *width) {
+    uint32_t cp;
+    *width = 0;
+    return tu_decode_next(s, 0, width, &cp, 0);
 }
 
 static int tu_property(uint32_t cp, const tu_range *ranges, size_t len) {

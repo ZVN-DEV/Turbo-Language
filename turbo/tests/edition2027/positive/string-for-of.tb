@@ -1,0 +1,37 @@
+function mixed(): string {
+  print("source");
+  return "Aé中" + "é🦀";
+}
+
+function firstNonSpace(text: string): string {
+  for (const scalar of text) {
+    if (scalar === " ") { continue; }
+    return scalar;
+  }
+  return "empty";
+}
+
+function main(): void {
+  const scalars: string[] = [];
+  for (const scalar of mixed()) {
+    scalars.push(scalar);
+  }
+  for (const saved of scalars) {
+    print("[" + saved + "]");
+  }
+  print(firstNonSpace(""));
+  print(firstNonSpace(" " + "🙂끝"));
+  for (const scalar of " ß ".trim().upper()) {
+    const echoed = [scalar].map((x) => x);
+    print(echoed[0]);
+  }
+
+  let text = "猫" + "犬鳥";
+  for (let scalar of text) {
+    text = "replacement";
+    if (scalar === "鳥") { break; }
+    scalar = scalar + "!";
+    print(scalar);
+  }
+  print(text);
+}

@@ -89,6 +89,8 @@ struct CEmitter {
     /// not panic, but `generate_c` returns the first error instead of the C
     /// so an unsupported program fails to compile rather than miscompiling.
     errors: Vec<CodegenError>,
+    /// Non-range loops use the slot-array ABI and need their iterable type checked.
+    has_collection_loop: bool,
     /// Monotonic counter for naming lifted closure functions (`__closure_N`).
     closure_counter: usize,
     /// Variable name -> closure signature, for every local bound to a closure
@@ -124,6 +126,7 @@ impl CEmitter {
             named_fn_sigs: HashMap::new(),
             defer_stack: Vec::new(),
             errors: Vec::new(),
+            has_collection_loop: false,
             closure_counter: 0,
             closure_sigs: HashMap::new(),
             closure_value_vars: HashSet::new(),
@@ -817,6 +820,7 @@ impl CEmitter {
                 body,
                 ..
             } => {
+                self.has_collection_loop |= !matches!(iterable.node, Expr::Range { .. });
                 let iter = self.emit_expr(&iterable.node);
                 let body_c = self.emit_expr(&body.node);
                 let len_tmp = self.fresh_tmp();
@@ -2681,6 +2685,7 @@ impl CEmitter {
                             writeln!(buf, "{}for (long long {var_name} = {s}; {var_name} < {e}; {var_name}++) {{",
                                 self.indent_str()).unwrap();
                         } else {
+                            self.has_collection_loop = true;
                             let iter = self.emit_expr(&iterable.node);
                             writeln!(buf, "{}{{", self.indent_str()).unwrap();
                             writeln!(buf, "{}    void *{arr_tmp} = {iter};", self.indent_str())
@@ -3272,6 +3277,19 @@ pub fn generate_c(module: &turbo_ast::Module) -> Result<String, CodegenError> {
     }
     let mut emitter = CEmitter::new();
     let c = emitter.emit_module(module);
+    // C type inference loses element types in nested loops over string arrays.
+    // Check the Turbo iterable type before accepting C that uses rt_array_get.
+    if emitter.has_collection_loop {
+        if let Some(span) = turbo_sema::check_library(module).first_string_iterable {
+            return Err(CodegenError {
+                code: ErrorCode::E0403,
+                message: format!(
+                    "WASM backend does not support string iteration (bytes {}..{})",
+                    span.start, span.end
+                ),
+            });
+        }
+    }
     if let Some(err) = emitter.errors.into_iter().next() {
         return Err(err);
     }
@@ -3281,6 +3299,21 @@ pub fn generate_c(module: &turbo_ast::Module) -> Result<String, CodegenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wasm_rejects_string_iteration_even_through_an_array_binding() {
+        for source in [
+            r#"fn main() { for ch in "abc" { print(ch) } }"#,
+            r#"fn main() { for word in ["abc"] { for ch in word { print(ch) } } }"#,
+        ] {
+            let err = try_compile_to_c(source).unwrap_err();
+            assert_eq!(err.code, ErrorCode::E0403);
+            assert!(err.message.contains("string iteration"), "{err:?}");
+        }
+        compile_to_c(
+            r#"fn main() { for word in ["one"] { print(1) } for i in 0..2 { print(i) } }"#,
+        );
+    }
 
     #[test]
     fn receiver_push_is_explicitly_native_only() {
