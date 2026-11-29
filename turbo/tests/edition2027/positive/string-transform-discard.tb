@@ -1,0 +1,6 @@
+function main(): void {
+  const name = "ava";
+  name.upper();
+  print(name);
+  print(name.upper());
+}

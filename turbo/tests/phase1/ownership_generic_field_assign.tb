@@ -1,0 +1,15 @@
+struct Box<T> {
+    value: T,
+}
+
+fn main() {
+    let mut ints = Box { value: 1 }
+    ints.value = 2
+    print(ints.value)
+
+    let mut strings = Box { value: "a" }
+    let strings_alias = strings
+    strings.value = "b"
+    print(strings.value)
+    print(strings_alias.value)
+}

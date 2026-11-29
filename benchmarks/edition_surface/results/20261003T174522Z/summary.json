@@ -1,0 +1,12 @@
+{
+  "labels": [
+    "float_legacy_baseline",
+    "integer_2027_candidate",
+    "integer_legacy_baseline",
+    "managed_records_2027_baseline",
+    "managed_records_2027_candidate",
+    "number_2027_candidate"
+  ],
+  "out_dir": "/Users/macbookpro-kirby/Desktop/Coding/ZVN/TurboLang/benchmarks/edition_surface/results/20261003T174522Z",
+  "sample_count": 54
+}

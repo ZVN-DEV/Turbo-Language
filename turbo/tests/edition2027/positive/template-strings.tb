@@ -1,0 +1,4 @@
+function main(): void {
+  const name = "Ava";
+  print(`Hello, ${name}!`);
+}

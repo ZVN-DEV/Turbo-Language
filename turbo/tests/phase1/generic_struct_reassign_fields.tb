@@ -1,0 +1,15 @@
+struct Box<T> {
+    item: T,
+}
+
+fn main() {
+    let mut box = Box { item: "old" + "" }
+    print(box.item)
+
+    box = Box { item: "fresh" + "" }
+    print(box.item)
+
+    let alias = Box { item: "copy" + "" }
+    box = alias
+    print(box.item)
+}

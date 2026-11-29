@@ -7,6 +7,9 @@ const path = require("path");
 const repoRoot = path.resolve(__dirname, "..");
 const extensionRoot = path.join(repoRoot, "editors", "vscode", "turbo-lang");
 const packagePath = path.join(extensionRoot, "package.json");
+const grammarPath = path.join(extensionRoot, "syntaxes", "turbo.tmLanguage.json");
+const snippetsPath = path.join(extensionRoot, "snippets", "turbo.json");
+const languageConfigurationPath = path.join(extensionRoot, "language-configuration.json");
 
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
@@ -59,6 +62,102 @@ function validateManifest() {
   existingContributionPath(pkg.main, "extension main");
 }
 
+function flattenGrammarMatches(node, out = []) {
+  if (!node || typeof node !== "object") {
+    return out;
+  }
+  if (typeof node.match === "string") {
+    out.push(node.match);
+  }
+  if (typeof node.begin === "string") {
+    out.push(node.begin);
+  }
+  if (typeof node.end === "string") {
+    out.push(node.end);
+  }
+  for (const value of Object.values(node)) {
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        flattenGrammarMatches(item, out);
+      }
+    } else if (value && typeof value === "object") {
+      flattenGrammarMatches(value, out);
+    }
+  }
+  return out;
+}
+
+function assertPatternIncludes(patterns, needle, label) {
+  assert(patterns.some((pattern) => pattern.includes(needle)), `${label} pattern is missing ${needle}`);
+}
+
+function validateGrammarAssets() {
+  const grammar = readJson(grammarPath);
+  const patterns = flattenGrammarMatches(grammar);
+
+  for (const keyword of ["function", "export", "of"]) {
+    assertPatternIncludes(patterns, keyword, "keyword");
+  }
+  for (const typeName of ["number", "string", "boolean", "void"]) {
+    assertPatternIncludes(patterns, typeName, "type");
+  }
+  assertPatternIncludes(patterns, "null", "constant");
+  assertPatternIncludes(patterns, "`", "template string");
+  assertPatternIncludes(patterns, "\\$\\{", "template interpolation");
+  for (const operator of ["===", "!==", "\\+\\+", "--"]) {
+    assertPatternIncludes(patterns, operator, "operator");
+  }
+}
+
+function validateSnippets() {
+  const snippets = readJson(snippetsPath);
+  const entries = Object.entries(snippets);
+  const labels = entries.map(([label]) => label);
+  const prefixes = entries.map(([, snippet]) => snippet.prefix);
+
+  for (const legacyLabel of ["Main function (2026)", "Function (2026)", "Let binding"]) {
+    assert(labels.includes(legacyLabel), `snippet label is missing ${legacyLabel}`);
+  }
+  assert(
+    snippets["Let binding"].description.includes("2026 legacy"),
+    "legacy let snippet must not claim 2027 immutability"
+  );
+
+  const required2027 = [
+    ["Main function (2027)", "tsmain"],
+    ["Function (2027)", "tsfn"],
+    ["Const binding (2027)", "tsconst"],
+    ["Let binding (2027)", "tslet"],
+    ["If statement (2027)", "tsif"],
+    ["While loop (2027)", "tswhile"],
+    ["Classic for loop (2027)", "tsfor"],
+    ["For-of loop (2027)", "tsforof"],
+    ["Record alias (2027)", "tsrecord"],
+    ["Import names (2027)", "tsimport"],
+    ["Export declaration (2027)", "tsexport"],
+  ];
+  for (const [label, prefix] of required2027) {
+    assert(snippets[label], `missing ${label} snippet`);
+    assert(snippets[label].prefix === prefix, `${label} must use prefix ${prefix}`);
+    assert(snippets[label].description.includes("2027"), `${label} description must mention 2027`);
+  }
+
+  const duplicatePrefixes = prefixes.filter((prefix, index) => prefixes.indexOf(prefix) !== index);
+  assert(duplicatePrefixes.length === 0, `snippet prefixes must be unique: ${duplicatePrefixes.join(", ")}`);
+}
+
+function validateLanguageConfiguration() {
+  const config = readJson(languageConfigurationPath);
+  assert(
+    config.autoClosingPairs?.some((pair) => pair.open === "`" && pair.close === "`"),
+    "language configuration must auto-close backticks"
+  );
+  assert(
+    config.surroundingPairs?.some((pair) => pair[0] === "`" && pair[1] === "`"),
+    "language configuration must surround with backticks"
+  );
+}
+
 function validateExtensionModule() {
   const originalLoad = Module._load;
   Module._load = function mockExtensionDependencies(request, parent, isMain) {
@@ -102,5 +201,8 @@ function validateExtensionModule() {
 }
 
 validateManifest();
+validateGrammarAssets();
+validateSnippets();
+validateLanguageConfiguration();
 validateExtensionModule();
 console.log("VS Code extension smoke passed");

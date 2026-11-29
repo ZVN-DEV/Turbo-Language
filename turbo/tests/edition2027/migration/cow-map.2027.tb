@@ -1,0 +1,5 @@
+function main(): void {
+  let values: i64[] = [1 as i64, 2 as i64];
+  values = values.map((x: i64) => x * 2);
+  print(values[0]);
+}

@@ -1,0 +1,21 @@
+{
+  "repository": "ZVN-DEV/bokjoy",
+  "revision": "d3b7557c71c13d44fb6cf50ec643c143834ee5cc",
+  "sources": {
+    "examples/orders-etl/tasks/parse.mjs": {
+      "sha256": "dd702c0fb2afdf97503ee15ab2d49ebf4b8bbe5a0b6da649ff9bcccc3f781271",
+      "snapshot": "parse.mjs",
+      "transformation": "none; byte-identical"
+    },
+    "examples/orders-etl/tasks/seed.mjs": {
+      "sha256": "e51ba74bfca1fd02617544b842b5640a827ca3b31c2d1a9ab2c8bc72b24441e7",
+      "snapshot": "generate.mjs",
+      "transformation": "extract STORES/FIRST_DAY/DAY_MS/random/pad/rawOrders unchanged; omit database setup, expectation, and hashing; add standalone NDJSON CLI"
+    },
+    "examples/orders-etl/tasks/db.mjs": {
+      "sha256": "8fa0f7031d877254d92a2ea095f36afd93064812dc8e82d1a8b9f93aa6bef43d",
+      "transformation": "copy only RATES into oracle.mjs DEFAULT_RATES"
+    }
+  },
+  "fixture_origin": "Synthetic deterministic cases and seeded September 2026 rows; no customer or production database records."
+}

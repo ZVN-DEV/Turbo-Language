@@ -214,14 +214,22 @@ pub enum ErrorCode {
     /// Call through a value that is not a function (or arity/type mismatch
     /// when calling through a first-class function value)
     E0530,
+    /// A lexical view is used in an unsupported or escaping position
+    E0531,
+    /// A buffer owner is modified or transferred while a lexical view is live
+    E0532,
+    /// Unsupported buffer transfer or use of a transferred binding
+    E0533,
 
     // ── Runtime & operational errors (E0600-E0699) ──────────────────
     /// Division (or modulo) by zero at runtime
     E0601,
-    /// Index out of bounds at runtime (array or string)
+    /// Index out of bounds at runtime (array, string or buffer)
     E0602,
     /// Integer arithmetic overflowed at runtime
     E0603,
+    /// Buffer length or capacity is not a valid native allocation size
+    E0604,
     /// Import could not be resolved
     E0610,
     /// Source file not found or could not be read
@@ -329,10 +337,14 @@ impl ErrorCode {
             ErrorCode::E0516 => "E0516",
             ErrorCode::E0525 => "E0525",
             ErrorCode::E0530 => "E0530",
+            ErrorCode::E0531 => "E0531",
+            ErrorCode::E0532 => "E0532",
+            ErrorCode::E0533 => "E0533",
             // Runtime & operational
             ErrorCode::E0601 => "E0601",
             ErrorCode::E0602 => "E0602",
             ErrorCode::E0603 => "E0603",
+            ErrorCode::E0604 => "E0604",
             ErrorCode::E0610 => "E0610",
             ErrorCode::E0611 => "E0611",
         }
@@ -438,10 +450,14 @@ impl ErrorCode {
             ErrorCode::E0516 => "compiler recursion limit exceeded",
             ErrorCode::E0525 => "hashmap key type must be int or str",
             ErrorCode::E0530 => "value is not callable",
+            ErrorCode::E0531 => "invalid lexical View use or escape",
+            ErrorCode::E0532 => "buffer owner is borrowed by a lexical View",
+            ErrorCode::E0533 => "invalid Buffer ownership transfer or transferred binding use",
             // Runtime & operational
             ErrorCode::E0601 => "division by zero",
             ErrorCode::E0602 => "index out of bounds",
             ErrorCode::E0603 => "integer overflow at runtime",
+            ErrorCode::E0604 => "invalid Buffer length or capacity",
             ErrorCode::E0610 => "import could not be resolved",
             ErrorCode::E0611 => "source file not found or could not be read",
         }
@@ -547,9 +563,13 @@ impl ErrorCode {
             ErrorCode::E0516,
             ErrorCode::E0525,
             ErrorCode::E0530,
+            ErrorCode::E0531,
+            ErrorCode::E0532,
+            ErrorCode::E0533,
             ErrorCode::E0601,
             ErrorCode::E0602,
             ErrorCode::E0603,
+            ErrorCode::E0604,
             ErrorCode::E0610,
             ErrorCode::E0611,
         ]

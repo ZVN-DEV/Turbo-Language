@@ -1,0 +1,5 @@
+function main(): void {
+  const values = [1, 2, 3];
+  const pick = (index: number) => values[index];
+  print(pick(1));
+}

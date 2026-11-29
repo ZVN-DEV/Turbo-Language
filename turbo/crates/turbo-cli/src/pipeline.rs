@@ -1,17 +1,16 @@
 //! The core compile/execute commands: `run`, `check`, `test`, `bench`, and
 //! `build`, plus their shared file-collection and size-guard helpers.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use turbo_ast::Item;
+use turbo_frontend::{Edition, FrontendError, SourceLoad, SourceOptions};
 
 use crate::diagnostics::{
     io_reason, lex_error_message, report_error, report_file_error, report_import_error,
     report_warning,
 };
 use crate::explain::{parse_help, sema_help};
-use crate::imports::resolve_imports;
-use crate::project::read_project_name;
+use crate::project::read_project_name_for_path;
 
 /// Maximum source file size: 50 MB. Files larger than this are rejected
 /// to prevent denial-of-service via memory exhaustion.
@@ -36,75 +35,114 @@ pub(crate) fn check_file_size(path: &std::path::Path) {
     }
 }
 
-pub(crate) fn run_file(path: &std::path::Path, verbose: bool) {
-    check_file_size(path);
+fn load_or_exit(path: &Path, edition: Option<Edition>, library: bool) -> SourceLoad {
+    match turbo_frontend::load_source_file(
+        path,
+        SourceOptions {
+            edition_override: edition,
+            resolve_imports: true,
+            library,
+        },
+    ) {
+        Ok(load) => load,
+        Err(err) => report_frontend_error(path, err),
+    }
+}
 
-    let source = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => report_file_error(path, &e),
-    };
-
-    let filename = path
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "<unknown>".to_string());
-
-    // Lex
-    let lex_start = std::time::Instant::now();
-    let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
-    let lex_time = lex_start.elapsed();
-
-    if !lex_errors.is_empty() {
-        for span in &lex_errors {
-            let snippet = &source[span.clone()];
-            let (msg, help) = lex_error_message(snippet);
-            report_error(&source, &filename, &msg, span, Some(help), None);
+fn report_frontend_error(path: &Path, err: FrontendError) -> ! {
+    match err {
+        FrontendError::Io { kind, .. } => {
+            let err = std::io::Error::from(kind);
+            report_file_error(path, &err);
         }
-        std::process::exit(1);
+        FrontendError::Lex { spans } => {
+            let source = std::fs::read_to_string(path).unwrap_or_default();
+            let filename = path
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "<unknown>".to_string());
+            for span in &spans {
+                let snippet = source.get(span.clone()).unwrap_or("?");
+                let (msg, help) = lex_error_message(snippet);
+                report_error(&source, &filename, &msg, span, Some(help), None);
+            }
+            std::process::exit(1);
+        }
+        FrontendError::Parse { errors } => {
+            let source = std::fs::read_to_string(path).unwrap_or_default();
+            let filename = path
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "<unknown>".to_string());
+            for err in &errors {
+                report_error(
+                    &source,
+                    &filename,
+                    &err.message,
+                    &err.span,
+                    parse_help(&err.message).as_deref(),
+                    Some(err.code),
+                );
+            }
+            std::process::exit(1);
+        }
+        FrontendError::Import { message } => report_import_error(&message),
+        FrontendError::Config { .. } => {
+            eprintln!("\x1b[1;31merror\x1b[0m: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+fn report_sema(load: &SourceLoad) -> bool {
+    for w in &load.sema.warnings {
+        report_warning(
+            &load.source,
+            &load.filename,
+            &w.message,
+            &w.span,
+            Some(w.code),
+        );
     }
 
-    if verbose {
-        eprintln!("--- Tokens ({} total, {:.2?}) ---", tokens.len(), lex_time);
-        for tok in &tokens {
-            eprintln!("  {:?} @ {:?}", tok.value, tok.span);
-        }
-        eprintln!();
-    }
-
-    // Parse
-    let parse_start = std::time::Instant::now();
-    let (mut module, parse_errors) = turbo_parser::parse(tokens);
-    let parse_time = parse_start.elapsed();
-
-    if !parse_errors.is_empty() {
-        for err in &parse_errors {
+    if !load.sema.errors.is_empty() {
+        for err in &load.sema.errors {
+            let help = sema_help(&err.message);
             report_error(
-                &source,
-                &filename,
+                &load.source,
+                &load.filename,
                 &err.message,
                 &err.span,
-                parse_help(&err.message).as_deref(),
+                help.as_deref(),
                 Some(err.code),
             );
         }
-        std::process::exit(1);
+        return false;
     }
+    true
+}
 
-    // Resolve imports
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let canonical_self = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loading = HashSet::new();
-    loading.insert(canonical_self);
-    if let Err(e) = resolve_imports(&mut module, base_dir, &mut loading) {
-        report_import_error(&e);
+fn with_edition_arg(
+    cmd: &mut std::process::Command,
+    edition: Option<Edition>,
+) -> &mut std::process::Command {
+    if let Some(edition) = edition {
+        cmd.arg("--edition").arg(edition.as_str());
     }
+    cmd
+}
+
+pub(crate) fn run_file(path: &std::path::Path, verbose: bool, edition: Option<Edition>) {
+    check_file_size(path);
+    let load = load_or_exit(path, edition, false);
+    let module = &load.checked_module;
 
     if module.items.is_empty() {
         report_error(
-            &source,
-            &filename,
+            &load.source,
+            &load.filename,
             "no functions defined",
-            &(0..source.len().min(1)),
+            &(0..load.source.len().min(1)),
             Some("add a `fn main() { ... }` function to get started"),
             None,
         );
@@ -115,7 +153,7 @@ pub(crate) fn run_file(path: &std::path::Path, verbose: bool) {
         eprintln!(
             "--- AST ({} items, {:.2?}) ---",
             module.items.len(),
-            parse_time
+            load.parse_time
         );
         for item in &module.items {
             eprintln!("  {:#?}", item.node);
@@ -123,54 +161,33 @@ pub(crate) fn run_file(path: &std::path::Path, verbose: bool) {
         eprintln!();
     }
 
-    // Semantic analysis
-    let sema_start = std::time::Instant::now();
-    let sema_result = turbo_sema::check(&module);
-    let sema_time = sema_start.elapsed();
-
     if verbose {
         eprintln!(
             "--- Sema ({} errors, {} warnings, {:.2?}) ---",
-            sema_result.errors.len(),
-            sema_result.warnings.len(),
-            sema_time
+            load.sema.errors.len(),
+            load.sema.warnings.len(),
+            load.sema_time
         );
     }
 
-    // Display warnings (non-fatal)
-    for w in &sema_result.warnings {
-        report_warning(&source, &filename, &w.message, &w.span, Some(w.code));
-    }
-
-    if !sema_result.errors.is_empty() {
-        for err in &sema_result.errors {
-            let help = sema_help(&err.message);
-            report_error(
-                &source,
-                &filename,
-                &err.message,
-                &err.span,
-                help.as_deref(),
-                Some(err.code),
-            );
-        }
+    if !report_sema(&load) {
         std::process::exit(1);
     }
 
     // Compile & run
     let codegen_start = std::time::Instant::now();
-    match turbo_codegen_cranelift::jit_run(&module) {
+    match turbo_codegen_cranelift::jit_run(module) {
         Ok(()) => {
             if verbose {
                 let codegen_time = codegen_start.elapsed();
                 eprintln!("\n--- Timing ---");
-                eprintln!("  Lex:     {:.2?}", lex_time);
-                eprintln!("  Parse:   {:.2?}", parse_time);
-                eprintln!("  Sema:    {:.2?}", sema_time);
+                eprintln!("  Lex:     {:.2?}", load.lex_time);
+                eprintln!("  Parse:   {:.2?}", load.parse_time);
+                eprintln!("  Sema:    {:.2?}", load.sema_time);
                 eprintln!("  Codegen: {:.2?}", codegen_time);
                 eprintln!(
                     "  Total:   {:.2?}",
-                    lex_time + parse_time + sema_time + codegen_time
+                    load.lex_time + load.parse_time + load.sema_time + codegen_time
                 );
             }
         }
@@ -181,83 +198,17 @@ pub(crate) fn run_file(path: &std::path::Path, verbose: bool) {
     }
 }
 
-pub(crate) fn check_file(path: &std::path::Path) {
+pub(crate) fn check_file(path: &std::path::Path, edition: Option<Edition>) {
     check_file_size(path);
-
-    let source = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => report_file_error(path, &e),
-    };
-
-    let filename = path
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "<unknown>".to_string());
-
-    // Lex
-    let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
-
-    if !lex_errors.is_empty() {
-        for span in &lex_errors {
-            let snippet = &source[span.clone()];
-            let (msg, help) = lex_error_message(snippet);
-            report_error(&source, &filename, &msg, span, Some(help), None);
-        }
+    let load = load_or_exit(path, edition, false);
+    if !report_sema(&load) {
         std::process::exit(1);
     }
 
-    // Parse
-    let (mut module, parse_errors) = turbo_parser::parse(tokens);
-
-    if !parse_errors.is_empty() {
-        for err in &parse_errors {
-            report_error(
-                &source,
-                &filename,
-                &err.message,
-                &err.span,
-                parse_help(&err.message).as_deref(),
-                Some(err.code),
-            );
-        }
-        std::process::exit(1);
-    }
-
-    // Resolve imports
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let canonical_self = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loading = HashSet::new();
-    loading.insert(canonical_self);
-    if let Err(e) = resolve_imports(&mut module, base_dir, &mut loading) {
-        report_import_error(&e);
-    }
-
-    // Semantic analysis
-    let sema_result = turbo_sema::check(&module);
-
-    for w in &sema_result.warnings {
-        report_warning(&source, &filename, &w.message, &w.span, Some(w.code));
-    }
-
-    if !sema_result.errors.is_empty() {
-        for err in &sema_result.errors {
-            let help = sema_help(&err.message);
-            report_error(
-                &source,
-                &filename,
-                &err.message,
-                &err.span,
-                help.as_deref(),
-                Some(err.code),
-            );
-        }
-        std::process::exit(1);
-    }
-
-    eprintln!("\x1b[32m\u{2713}\x1b[0m No errors in `{}`", filename);
+    eprintln!("\x1b[32m\u{2713}\x1b[0m No errors in `{}`", load.filename);
 }
 
-pub(crate) fn test_file(file: Option<PathBuf>) {
+pub(crate) fn test_file(file: Option<PathBuf>, edition: Option<Edition>) {
     // Collect test files: either a specific file, or all *_test.tb / test_*.tb in tests/
     let files: Vec<PathBuf> = if let Some(f) = file {
         if f.is_dir() {
@@ -308,51 +259,8 @@ pub(crate) fn test_file(file: Option<PathBuf>) {
     // each file's tests run in declaration order, so the result listing below
     // is stable across runs.
     for path in &files {
-        let source = match std::fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(e) => report_file_error(path, &e),
-        };
-
-        let filename = path
-            .file_name()
-            .map(|f| f.to_string_lossy().to_string())
-            .unwrap_or_else(|| "<unknown>".to_string());
-
-        // Lex
-        let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
-        if !lex_errors.is_empty() {
-            for span in &lex_errors {
-                let snippet = &source[span.clone()];
-                let (msg, help) = lex_error_message(snippet);
-                report_error(&source, &filename, &msg, span, Some(help), None);
-            }
-            std::process::exit(1);
-        }
-
-        // Parse
-        let (mut module, parse_errors) = turbo_parser::parse(tokens);
-        if !parse_errors.is_empty() {
-            for err in &parse_errors {
-                report_error(
-                    &source,
-                    &filename,
-                    &err.message,
-                    &err.span,
-                    parse_help(&err.message).as_deref(),
-                    Some(err.code),
-                );
-            }
-            std::process::exit(1);
-        }
-
-        // Resolve imports
-        let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-        let canonical_self = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let mut loading = HashSet::new();
-        loading.insert(canonical_self);
-        if let Err(e) = resolve_imports(&mut module, base_dir, &mut loading) {
-            report_import_error(&e);
-        }
+        let load = load_or_exit(path, edition, true);
+        let module = &load.checked_module;
 
         // Collect @test function names
         let test_names: Vec<String> = module
@@ -375,35 +283,19 @@ pub(crate) fn test_file(file: Option<PathBuf>) {
             continue; // No tests in this file
         }
 
-        // Semantic analysis in test mode (main not required)
-        let sema_result = turbo_sema::check_test(&module);
-        for w in &sema_result.warnings {
-            report_warning(&source, &filename, &w.message, &w.span, Some(w.code));
-        }
-        if !sema_result.errors.is_empty() {
-            for err in &sema_result.errors {
-                let help = sema_help(&err.message);
-                report_error(
-                    &source,
-                    &filename,
-                    &err.message,
-                    &err.span,
-                    help.as_deref(),
-                    Some(err.code),
-                );
-            }
+        if !report_sema(&load) {
             std::process::exit(1);
         }
 
         // Run each test in its own subprocess
         let canonical_path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         for name in &test_names {
-            let output = std::process::Command::new(&turbo_exe)
-                .arg("test-run-fn")
+            let mut cmd = std::process::Command::new(&turbo_exe);
+            cmd.arg("test-run-fn")
                 .arg(&canonical_path)
                 .arg("--func")
-                .arg(name)
-                .output();
+                .arg(name);
+            let output = with_edition_arg(&mut cmd, edition).output();
 
             match output {
                 Ok(result) => {
@@ -444,7 +336,12 @@ pub(crate) fn test_file(file: Option<PathBuf>) {
 /// Run benchmark files and report timing.
 /// If a file is given, benchmark that file. Otherwise, look for bench_*.tb
 /// files in a `benchmarks/` directory.
-pub(crate) fn bench_file(file: Option<PathBuf>, iterations: u32, quiet: bool) {
+pub(crate) fn bench_file(
+    file: Option<PathBuf>,
+    iterations: u32,
+    quiet: bool,
+    edition: Option<Edition>,
+) {
     let files: Vec<PathBuf> = if let Some(f) = file {
         if f.is_dir() {
             collect_bench_files(&f)
@@ -499,7 +396,8 @@ pub(crate) fn bench_file(file: Option<PathBuf>, iterations: u32, quiet: bool) {
             .file_stem()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "<unknown>".to_string());
-        let label = bench_label(&source).unwrap_or_else(|| file_stem.clone());
+        let source_edition = turbo_frontend::source_edition(path, edition).unwrap_or_default();
+        let label = bench_label(&source, source_edition).unwrap_or_else(|| file_stem.clone());
 
         total += 1;
         eprintln!("\x1b[1;36m--- {label} ---\x1b[0m");
@@ -527,16 +425,14 @@ pub(crate) fn bench_file(file: Option<PathBuf>, iterations: u32, quiet: bool) {
         // loop, so the recorded median reflects steady-state execution rather
         // than a cold-start outlier. (Kept symmetric with the AOT warm-up below,
         // where it matters far more — see that note.)
-        let _ = std::process::Command::new(&turbo_exe)
-            .arg("run")
-            .arg(path)
-            .output();
+        let mut warmup = std::process::Command::new(&turbo_exe);
+        warmup.arg("run").arg(path);
+        let _ = with_edition_arg(&mut warmup, edition).output();
         for _ in 0..iterations {
             let start = std::time::Instant::now();
-            let output = std::process::Command::new(&turbo_exe)
-                .arg("run")
-                .arg(path)
-                .output();
+            let mut cmd = std::process::Command::new(&turbo_exe);
+            cmd.arg("run").arg(path);
+            let output = with_edition_arg(&mut cmd, edition).output();
             let elapsed = start.elapsed();
             match output {
                 Ok(result) if result.status.success() => {
@@ -594,12 +490,9 @@ pub(crate) fn bench_file(file: Option<PathBuf>, iterations: u32, quiet: bool) {
         // output comparison is a SEPARATE, non-fatal annotation ("AOT parity"),
         // never the headline pass/fail.
         let tmp_bin = std::env::temp_dir().join(format!("turbo_bench_{file_stem}"));
-        let build_result = std::process::Command::new(&turbo_exe)
-            .arg("build")
-            .arg(path)
-            .arg("-o")
-            .arg(&tmp_bin)
-            .output();
+        let mut build_cmd = std::process::Command::new(&turbo_exe);
+        build_cmd.arg("build").arg(path).arg("-o").arg(&tmp_bin);
+        let build_result = with_edition_arg(&mut build_cmd, edition).output();
 
         match build_result {
             Ok(result) if result.status.success() => {
@@ -687,9 +580,9 @@ pub(crate) fn bench_file(file: Option<PathBuf>, iterations: u32, quiet: bool) {
 
 /// Find the name of the first `@bench` function in a source file, if any.
 /// Used to label benchmark output by function name instead of file name.
-pub(crate) fn bench_label(source: &str) -> Option<String> {
+pub(crate) fn bench_label(source: &str, edition: Edition) -> Option<String> {
     let (tokens, _lex_errors) = turbo_lexer::tokenize(source);
-    let (module, _parse_errors) = turbo_parser::parse(tokens);
+    let (module, _parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
     module.items.iter().find_map(|item| match &item.node {
         Item::Function(f) if f.is_bench => Some(f.name.clone()),
         _ => None,
@@ -716,69 +609,15 @@ pub(crate) fn collect_bench_files(dir: &Path) -> Vec<PathBuf> {
 
 /// Internal: compile a file and run a single named function via JIT.
 /// Used by `turbolang test` to run each @test in its own subprocess.
-pub(crate) fn test_run_fn(path: &std::path::Path, fn_name: &str) {
+pub(crate) fn test_run_fn(path: &std::path::Path, fn_name: &str, edition: Option<Edition>) {
     check_file_size(path);
-
-    let source = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => report_file_error(path, &e),
-    };
-
-    let filename = path
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "<unknown>".to_string());
-
-    // Lex
-    let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
-    if !lex_errors.is_empty() {
-        for span in &lex_errors {
-            let snippet = &source[span.clone()];
-            let (msg, help) = lex_error_message(snippet);
-            report_error(&source, &filename, &msg, span, Some(help), None);
-        }
-        std::process::exit(1);
-    }
-
-    // Parse
-    let (mut module, parse_errors) = turbo_parser::parse(tokens);
-    if !parse_errors.is_empty() {
-        for err in &parse_errors {
-            report_error(
-                &source,
-                &filename,
-                &err.message,
-                &err.span,
-                parse_help(&err.message).as_deref(),
-                Some(err.code),
-            );
-        }
-        std::process::exit(1);
-    }
-
-    // Resolve imports
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let canonical_self = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loading = HashSet::new();
-    loading.insert(canonical_self);
-    if let Err(e) = resolve_imports(&mut module, base_dir, &mut loading) {
-        report_import_error(&e);
-    }
-
-    // Semantic analysis in test mode
-    let sema_result = turbo_sema::check_test(&module);
-    for w in &sema_result.warnings {
-        eprintln!("warning: {}", w.message);
-    }
-    if !sema_result.errors.is_empty() {
-        for err in &sema_result.errors {
-            eprintln!("error: {}", err.message);
-        }
+    let load = load_or_exit(path, edition, true);
+    if !report_sema(&load) {
         std::process::exit(1);
     }
 
     // Compile and run
-    match turbo_codegen_cranelift::jit_run_function(&module, fn_name) {
+    match turbo_codegen_cranelift::jit_run_function(&load.checked_module, fn_name) {
         Ok(()) => {}
         Err(e) => {
             eprintln!("\x1b[1;31merror\x1b[0m: {e}");
@@ -829,24 +668,15 @@ pub(crate) fn build_file(
     verbose: bool,
     target: Option<&str>,
     link_libs: &[String],
+    edition: Option<Edition>,
 ) {
     check_file_size(path);
-
-    let source = match std::fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(e) => report_file_error(path, &e),
-    };
-
-    let filename = path
-        .file_name()
-        .map(|f| f.to_string_lossy().to_string())
-        .unwrap_or_else(|| "<unknown>".to_string());
 
     let is_wasm = matches!(target, Some("wasm" | "wasm32-wasi" | "wasm32"));
 
     // Default output: project name from turbo.toml if available, else filename without .tb
     let default_output = if output.is_none() {
-        let base = read_project_name().unwrap_or_else(|| {
+        let base = read_project_name_for_path(path).unwrap_or_else(|| {
             path.file_stem()
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("a.out"))
@@ -866,58 +696,15 @@ pub(crate) fn build_file(
     };
     let output_path = output.unwrap_or(&default_output);
 
-    // Lex
-    let lex_start = std::time::Instant::now();
-    let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
-    let lex_time = lex_start.elapsed();
-
-    if !lex_errors.is_empty() {
-        for span in &lex_errors {
-            let snippet = &source[span.clone()];
-            let (msg, help) = lex_error_message(snippet);
-            report_error(&source, &filename, &msg, span, Some(help), None);
-        }
-        std::process::exit(1);
-    }
-
-    if verbose {
-        eprintln!("--- Tokens ({} total, {:.2?}) ---", tokens.len(), lex_time);
-    }
-
-    // Parse
-    let parse_start = std::time::Instant::now();
-    let (mut module, parse_errors) = turbo_parser::parse(tokens);
-    let parse_time = parse_start.elapsed();
-
-    if !parse_errors.is_empty() {
-        for err in &parse_errors {
-            report_error(
-                &source,
-                &filename,
-                &err.message,
-                &err.span,
-                parse_help(&err.message).as_deref(),
-                Some(err.code),
-            );
-        }
-        std::process::exit(1);
-    }
-
-    // Resolve imports
-    let base_dir = path.parent().unwrap_or_else(|| Path::new("."));
-    let canonical_self = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let mut loading = HashSet::new();
-    loading.insert(canonical_self);
-    if let Err(e) = resolve_imports(&mut module, base_dir, &mut loading) {
-        report_import_error(&e);
-    }
+    let load = load_or_exit(path, edition, false);
+    let module = &load.checked_module;
 
     if module.items.is_empty() {
         report_error(
-            &source,
-            &filename,
+            &load.source,
+            &load.filename,
             "no functions defined",
-            &(0..source.len().min(1)),
+            &(0..load.source.len().min(1)),
             Some("add a `fn main() { ... }` function to get started"),
             None,
         );
@@ -928,31 +715,11 @@ pub(crate) fn build_file(
         eprintln!(
             "--- AST ({} items, {:.2?}) ---",
             module.items.len(),
-            parse_time
+            load.parse_time
         );
     }
 
-    // Semantic analysis
-    let sema_start = std::time::Instant::now();
-    let sema_result = turbo_sema::check(&module);
-    let sema_time = sema_start.elapsed();
-
-    for w in &sema_result.warnings {
-        report_warning(&source, &filename, &w.message, &w.span, Some(w.code));
-    }
-
-    if !sema_result.errors.is_empty() {
-        for err in &sema_result.errors {
-            let help = sema_help(&err.message);
-            report_error(
-                &source,
-                &filename,
-                &err.message,
-                &err.span,
-                help.as_deref(),
-                Some(err.code),
-            );
-        }
+    if !report_sema(&load) {
         std::process::exit(1);
     }
 
@@ -960,13 +727,13 @@ pub(crate) fn build_file(
     let codegen_start = std::time::Instant::now();
     let (codegen_result, backend_name): (Result<(), String>, &str) = if is_wasm {
         let use_wasi = !matches!(target, Some("wasm32"));
-        let r = turbo_codegen_cranelift::wasm_compile(&module, output_path, use_wasi)
+        let r = turbo_codegen_cranelift::wasm_compile(module, output_path, use_wasi)
             .map_err(|e| e.to_string());
         (r, "Cranelift/WASM")
     } else {
         let cross_target = resolve_target_triple(target);
         let r = turbo_codegen_cranelift::aot_compile(
-            &module,
+            module,
             output_path,
             true,
             cross_target,
@@ -994,13 +761,13 @@ pub(crate) fn build_file(
             }
             if verbose {
                 eprintln!("\n--- Timing ---");
-                eprintln!("  Lex:     {:.2?}", lex_time);
-                eprintln!("  Parse:   {:.2?}", parse_time);
-                eprintln!("  Sema:    {:.2?}", sema_time);
+                eprintln!("  Lex:     {:.2?}", load.lex_time);
+                eprintln!("  Parse:   {:.2?}", load.parse_time);
+                eprintln!("  Sema:    {:.2?}", load.sema_time);
                 eprintln!("  Codegen: {:.2?}", codegen_time);
                 eprintln!(
                     "  Total:   {:.2?}",
-                    lex_time + parse_time + sema_time + codegen_time
+                    load.lex_time + load.parse_time + load.sema_time + codegen_time
                 );
             }
         }

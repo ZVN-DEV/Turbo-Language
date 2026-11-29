@@ -46,7 +46,7 @@ pub(crate) fn compile_print<M: Module>(
             | TurboTy::U32
             | TurboTy::U64 => {
                 let v = value_to_slot(cx, v, &tty);
-                let print = if tty == TurboTy::U64 {
+                let print = if matches!(tty, TurboTy::U32 | TurboTy::U64) {
                     "rt_print_u64"
                 } else {
                     "rt_print_i64"
@@ -92,6 +92,16 @@ pub(crate) fn compile_print<M: Module>(
             TurboTy::Future(_) => {
                 let ptr = cx.create_string("[future]")?;
                 cx.rt_call("rt_print_str", &[ptr]);
+            }
+            TurboTy::Buffer => {
+                let ptr = cx.create_string("[Buffer<u8>]")?;
+                cx.rt_call("rt_print_str", &[ptr]);
+            }
+            TurboTy::View | TurboTy::MutView => {
+                return Err(CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "View cannot be printed or converted".into(),
+                })
             }
             TurboTy::HashMap(_, _) => {
                 let ptr = cx.create_string("[hashmap]")?;
@@ -448,6 +458,32 @@ pub(crate) fn compile_to_str_builtin<M: Module>(
     Ok(Some((str_val, TurboTy::Str)))
 }
 
+pub(crate) fn compile_ts_number_text_builtin<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    args: &[Spanned<Expr>],
+) -> Result<MaybeTyped, CodegenError> {
+    let (val, tty) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
+        code: ErrorCode::E0400,
+        message:
+            "compile_ts_number_text_builtin: `&args[0]` produced no value during code generation"
+                .to_string(),
+    })?;
+    let f64_val = match tty {
+        TurboTy::Float => val,
+        _ => {
+            return Err(CodegenError {
+                code: ErrorCode::E0400,
+                message: "__ts_number_text() expects a float/number argument".to_string(),
+            });
+        }
+    };
+    let fid = cx.rt_fns["rt_ts_number_text"];
+    let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
+    let call = cx.builder.ins().call(fref, &[f64_val]);
+    let str_val = cx.builder.inst_results(call)[0];
+    Ok(Some((str_val, TurboTy::Str)))
+}
+
 // ── Stdlib builtins ─────────────────────────────────────────────────
 
 /// random() -> f64
@@ -535,6 +571,13 @@ pub(crate) fn compile_type_of<M: Module>(
             TurboTy::Optional(_) => "optional",
             TurboTy::Future(_) => "future",
             TurboTy::HashMap(_, _) => "hashmap",
+            TurboTy::Buffer => "buffer",
+            TurboTy::View | TurboTy::MutView => {
+                return Err(CodegenError {
+                    code: ErrorCode::E0403,
+                    message: "View cannot cross builtin call boundaries".into(),
+                })
+            }
         };
         release_expr_temp_if_needed(cx, value, tty, &args[0]);
         name.to_string()

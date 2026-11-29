@@ -1,0 +1,10 @@
+function label(score: number): string {
+  if (score < 60) {
+    return "retry";
+  }
+  return "pass";
+}
+
+function main(): void {
+  print(label(80));
+}

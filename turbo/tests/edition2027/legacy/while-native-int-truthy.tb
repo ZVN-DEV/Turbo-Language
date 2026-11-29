@@ -1,0 +1,7 @@
+fn main() {
+    let mut value: u32 = 3
+    while value {
+        print(value)
+        value -= 1
+    }
+}

@@ -1,5 +1,5 @@
-//! Build script: compile the vendored SQLite amalgamation and link it into
-//! whatever binary embeds this crate (notably `turbolang`).
+//! Build script: compile vendored SQLite and the pinned native Unicode engine
+//! into whatever binary embeds this crate (notably `turbolang`).
 //!
 //! # Why this exists
 //!
@@ -118,6 +118,24 @@ fn main() {
     }
 
     let mut archive_objects = vec![obj_path.clone()];
+    // Native string semantics share this tiny allocation-neutral C engine;
+    // never inherit whichever Unicode tables the current rustc happens to use.
+    for file in ["turbo_unicode.c", "turbo_unicode.h", "turbo_unicode_data.h"] {
+        println!("cargo:rerun-if-changed=runtime/{file}");
+    }
+    let unicode_obj = Path::new(&out_dir).join("turbo_unicode.o");
+    let status = Command::new(&cc)
+        .args(&cflags)
+        .args(&target_flags)
+        .arg("-std=c11")
+        .arg("-c")
+        .arg(Path::new(&manifest_dir).join("runtime/turbo_unicode.c"))
+        .arg("-o")
+        .arg(&unicode_obj)
+        .status()
+        .expect("compile Unicode engine");
+    assert!(status.success(), "Unicode engine C compilation failed");
+    archive_objects.push(unicode_obj);
     if std::env::var_os("CARGO_FEATURE_ALLOCATION_PROFILE").is_some() {
         let runtime = Path::new(&manifest_dir).join("runtime");
         let profile_c = runtime.join("turbo_alloc_profile.c");

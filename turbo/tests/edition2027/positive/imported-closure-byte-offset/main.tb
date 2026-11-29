@@ -1,0 +1,7 @@
+import { run_a } from "./lib_a.tb";
+import { run_b } from "./lib_b.tb";
+
+function main(): void {
+  print(run_a(2));
+  print(run_b(2));
+}

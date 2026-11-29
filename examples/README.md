@@ -15,6 +15,7 @@ turbolang run examples/web-dashboard/main.tb
 
 | Example | Description | Key Features |
 |---------|-------------|--------------|
+| [bokjoy-orders](./bokjoy-orders/) | TypeScript-like real-workload dogfood: order normalization | 2027 edition, standalone batch worker, frozen JavaScript oracle, full-row parity and diagnostic measurements |
 | [web-dashboard](./web-dashboard/) | **Flagship demo: Interactive Web Dashboard** | HTML UI, multiple API endpoints, real-time benchmarks |
 | [todo-cli](./todo-cli/) | Task Manager | Structs, file I/O, string ops, for-in, if/else |
 | [data-pipeline](./data-pipeline/) | Log Analysis Engine | File I/O, hashmaps, string parsing, closures |

@@ -132,7 +132,7 @@ pub(crate) fn init_project(name: &str) {
     create_project_file(
         dir.join("turbo.toml"),
         format!(
-            "[package]\nname = \"{pkg_name}\"\nversion = \"0.1.0\"\nedition = \"2026\"\n\n[dependencies]\n"
+            "[package]\nname = \"{pkg_name}\"\nversion = \"0.1.0\"\nedition = \"2027\"\n\n[dependencies]\n"
         ),
     )
     .unwrap_or_else(|e| {
@@ -147,49 +147,12 @@ pub(crate) fn init_project(name: &str) {
     create_project_file(
         dir.join("src/main.tb"),
         format!(
-            r#"/// A counter that tracks a value
-struct Counter {{
-    count: i64,
+            r#"function greeting(name: string): string {{
+  return "Hello from " + name + "!";
 }}
 
-impl Counter {{
-    fn increment(self) -> Counter {{
-        Counter {{ count: self.count + 1 }}
-    }}
-
-    fn value(self) -> i64 {{
-        self.count
-    }}
-}}
-
-/// Shapes with area calculation
-type Shape {{
-    Circle(f64),
-    Rectangle(f64, f64),
-}}
-
-fn area(shape: Shape) -> f64 {{
-    match shape {{
-        Circle(r) => 3.14159 * r * r
-        Rectangle(w, h) => w * h
-    }}
-}}
-
-fn main() {{
-    print("Hello from {pkg_name}!")
-
-    // Struct with methods
-    let mut c = Counter {{ count: 0 }}
-    c = c.increment()
-    c = c.increment()
-    c = c.increment()
-    print("Counter: " + to_str(c.value()))
-
-    // Enum + pattern matching
-    let circle = Shape.Circle(5.0)
-    let rect = Shape.Rectangle(4.0, 6.0)
-    print("Circle area: " + to_str(area(circle)))
-    print("Rectangle area: " + to_str(area(rect)))
+function main(): void {{
+  print(greeting("{pkg_name}"));
 }}
 "#
         ),
@@ -205,46 +168,22 @@ fn main() {{
     // tests/main_test.tb
     create_project_file(
         dir.join("tests/main_test.tb"),
-        r#"struct Counter {
-    count: i64,
+        r#"function add(a: number, b: number): number {
+  return a + b;
 }
 
-impl Counter {
-    fn increment(self) -> Counter {
-        Counter { count: self.count + 1 }
-    }
-
-    fn value(self) -> i64 {
-        self.count
-    }
+@test function test_add() {
+  assert(add(2, 3) == 5, "add returns the sum");
 }
 
-type Shape {
-    Circle(f64),
-    Rectangle(f64, f64),
+@test function test_strings() {
+  const name: string = "Turbo";
+  assert("Hello, " + name == "Hello, Turbo", "strings concatenate");
 }
 
-fn area(shape: Shape) -> f64 {
-    match shape {
-        Circle(r) => 3.14159 * r * r
-        Rectangle(w, h) => w * h
-    }
-}
-
-@test fn test_counter() {
-    let c = Counter { count: 0 }
-    assert(c.value() == 0, "new counter starts at 0")
-    let c2 = c.increment()
-    assert(c2.value() == 1, "increment adds 1")
-}
-
-@test fn test_area() {
-    let rect = Shape.Rectangle(3.0, 4.0)
-    assert(area(rect) == 12.0, "rectangle area is w * h")
-}
-
-@test fn test_math() {
-    assert(1 + 1 == 2, "basic math works")
+@test function test_numbers() {
+  const count: number = 3;
+  assert(count * 2 == 6, "numbers multiply");
 }
 "#,
     )
@@ -276,9 +215,14 @@ fn area(shape: Shape) -> f64 {
     }
 }
 
-/// Read the project name from `turbo.toml` in the current directory, if it exists.
-pub(crate) fn read_project_name() -> Option<PathBuf> {
-    let toml = std::fs::read_to_string("turbo.toml").ok()?;
+/// Read the project name from the `turbo.toml` governing a source path.
+pub(crate) fn read_project_name_for_path(path: &std::path::Path) -> Option<PathBuf> {
+    let root = turbo_frontend::find_project_root(path)?;
+    read_project_name_from_manifest(&root.join("turbo.toml"))
+}
+
+fn read_project_name_from_manifest(path: &std::path::Path) -> Option<PathBuf> {
+    let toml = std::fs::read_to_string(path).ok()?;
     for line in toml.lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("name") {

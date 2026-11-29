@@ -1,7 +1,13 @@
 # Turbo Standard Library Reference
 
-> All functions that take a value as their first argument support both free-function and method syntax via UFCS (Uniform Function Call Syntax):
-> `trim(s)` and `s.trim()` are equivalent.
+Unless labelled **2027**, examples on this page use the legacy 2026 surface.
+Select the edition through `turbo.toml` or `--edition`; see
+[Getting Started](GETTING-STARTED.md) for the experimental 2027 source build.
+
+Most value-first functions also support method syntax through UFCS:
+`trim(s)` and `s.trim()` return the same value. Edition 2027 array `push` is an
+important exception: the method mutates its receiver and returns its length,
+while free `push(array, value)` is functional and returns an array.
 
 ---
 
@@ -16,6 +22,12 @@ print(true)
 ```
 
 Prints a value to stdout followed by a newline. Accepts any type.
+
+In edition 2027, ordinary numeric literals and `number` calculations use binary64.
+Integral floating values print with a `.0` suffix, including inside template
+strings: `print(2)` prints `2.0`, while `print(2 as i64)` prints `2`. This is Turbo's
+native numeric rendering, not JavaScript's `Number.toString` contract. Legacy
+integer programs retain their existing rendering.
 
 ### read_line
 
@@ -51,7 +63,7 @@ The plain `read_file` / `write_file` builtins above **panic** (abort the process
 
 For that, use the `try_` variants, which return a `Result`:
 
-- `try_read_file(path: str) -> str ! str` — `ok(contents)` on success, `err(message)` on any failure.
+- `try_read_file(path: str) -> str ! str` — `ok(contents)` on success, `err(message)` on any failure. Text must be valid NUL-free UTF-8; unsupported text is an error, not a silently truncated or empty success. Native short/erroring reads are errors as well.
 - `try_write_file(path: str, content: str) -> bool ! str` — `ok(true)` on success, `err(message)` on any failure.
 
 Pattern match to handle both cases:
@@ -410,7 +422,37 @@ Right-pads a string to the given width using the first character of the pad stri
 
 ---
 
+## Compact byte buffers (experimental, edition 2027 native)
+
+`buffer(length)` creates a zero-filled `Buffer<u8>`, separate from ordinary
+arrays. It supports checked byte indexing, `.length`, `.capacity`, and direct
+binding `.reserve(minCapacity)` / `.push(value)` mutation. Aliases use ARC/COW
+value semantics, not JavaScript shared-reference mutation or exclusive borrows.
+See [memory control](MEMORY-CONTROL.md) for examples and the capability boundary.
+
+`bytes.view()` and `bytes.view(start, end)` create local read-only `View<u8>`
+windows with `.length`, indexed reads and named subviews. Their stack metadata
+adds no heap allocation or RC work. The root binding is frozen for the lexical
+loan; views cannot cross function, container, capture or suspension boundaries.
+Use indexed loops rather than `for...of` for byte windows.
+
+`bytes.viewMut()` / `.viewMut(start, end)` create one exclusive `MutView<u8>`
+with checked byte stores and no mutable alias/subview/escape support. Acquisition
+establishes private backing once; active exclusivity also freezes owner reads.
+`const next = bytes.transfer()` hands off one same-scope local managed reference
+without retain/copy/release, leaving the source binding unavailable. Other owning
+aliases remain ordinary COW values. General conditional moves, reinitialization
+and consuming function parameters are not supported by that local-only slice.
+
 ## Array Operations
+
+Native array `for...of` (legacy `for...in`) loops evaluate and capture their
+input once. The captured array stays alive until the loop exits, including
+early returns. Rebinding or COW-mutating the source binding does not change
+that captured sequence. Managed element bindings own independent references;
+where element mutation is allowed, COW keeps it isolated from the array slot.
+Use explicit array indexing to replace an entry. Packed buffers are not
+ordinary slot-array iterables; use indexed loops for compact byte storage.
 
 ### len (array)
 
@@ -419,7 +461,9 @@ let n = [1, 2, 3].len()    // 3
 let n = len([10, 20])      // 2
 ```
 
-Returns the number of elements in an array.
+Returns the number of elements in an array. In edition 2027, `array.length` is
+also available and returns `number`; use an explicit native cast when an API
+requires an integer type.
 
 ### push
 
@@ -430,6 +474,47 @@ arr = push(arr, 5)         // [1, 2, 3, 4, 5]
 ```
 
 Appends an element to the end of an array. Returns a new array (copy-on-write semantics). Reassign the result to the original variable.
+
+**2027 method form:**
+
+```turbo
+function main(): void {
+  const values = [1, 2];
+  const alias = values;
+  const length = values.push(3);
+  print(length);       // 3.0
+  print(values[2]);    // 3.0
+  print(alias.length); // 2.0
+}
+```
+
+Do not write `values = values.push(3)` in 2027: the returned value is a length,
+not an array. `const` prevents rebinding, not data mutation. Aliases remain
+isolated by Turbo's copy-on-write semantics, unlike JavaScript shared arrays.
+The free-function `push(values, 3)` still returns a new array without rebinding
+`values`; this distinction lets legacy functional code retain explicit intent.
+
+Assignable field and indexed receivers also return a length in 2027:
+
+```turbo
+type Box = { values: number[]; };
+
+function main(): void {
+  const box: Box = { values: [1, 2] };
+  const alias = box;
+  const length = box.values.push(3);
+  print(length);             // 3.0
+  print(box.values.length);  // 3.0
+  print(alias.values.length); // 2.0
+}
+```
+
+The receiver and indices are captured once before the argument. If argument
+evaluation replaces the root or an intermediate value, that replacement is not
+overwritten; the result is the captured array's new length. Non-assignable
+receivers and mutations through captured closure values are rejected. Nested
+writeback can allocate ancestor copies; this is not a no-allocation contract.
+The separate WASM backend currently rejects nested method-push results.
 
 ### sort
 
@@ -460,6 +545,10 @@ let names = ["a", "b"].map(|s: str| -> str { s.upper() })
 ```
 
 Transforms each element of an array by applying a function, returning a new array of the results.
+
+In edition 2027, `const doubled = values.map((value) => value * 2)` is the
+TypeScript-familiar form. Discarding a `map` result never mutates the input.
+Legacy statement-position COW rewriting is edition-specific, not a 2027 rule.
 
 ### filter
 

@@ -52,6 +52,8 @@ pub enum Token {
     // --- Keywords ---
     #[token("fn")]
     Fn,
+    #[token("function")]
+    Function,
     #[token("let")]
     Let,
     #[token("mut")]
@@ -68,6 +70,10 @@ pub enum Token {
     For,
     #[token("in")]
     In,
+    #[token("of")]
+    Of,
+    #[token("export")]
+    Export,
     #[token("return")]
     Return,
     #[token("true")]
@@ -114,6 +120,8 @@ pub enum Token {
     Extern,
     #[token("as")]
     As,
+    #[token("null")]
+    Null,
 
     // --- Literals ---
     #[regex(r"[0-9][0-9_]*\.[0-9][0-9_]*", |lex| Some(lex.slice().replace('_', "")))]
@@ -124,6 +132,7 @@ pub enum Token {
 
     #[token(r#"""""#, lex_triple_quote_string)]
     #[token("\"", lex_string)]
+    #[token("`", lex_template_string)]
     #[token("r\"", lex_raw_string)]
     String(std::string::String),
 
@@ -134,8 +143,12 @@ pub enum Token {
     // --- Operators (multi-char first for priority) ---
     #[token("==")]
     EqEq,
+    #[token("===", priority = 4)]
+    StrictEq,
     #[token("!=")]
     NotEq,
+    #[token("!==", priority = 4)]
+    StrictNotEq,
     #[token("<=")]
     LessEq,
     #[token(">=")]
@@ -164,6 +177,10 @@ pub enum Token {
     StarEq,
     #[token("/=")]
     SlashEq,
+    #[token("++", priority = 4)]
+    PlusPlus,
+    #[token("--", priority = 4)]
+    MinusMinus,
 
     // --- Single pipe (for closures) ---
     #[token("|")]
@@ -357,6 +374,70 @@ fn lex_raw_string(lex: &mut logos::Lexer<Token>) -> Option<std::string::String> 
     Some(result)
 }
 
+/// Lex a TypeScript-style template string delimited by backticks.
+///
+/// The parser's interpolation splitter understands `${...}` markers, so this
+/// lexer keeps the marker spelling intact and only consumes through the
+/// matching backtick while respecting nested quoted strings inside templates.
+fn lex_template_string(lex: &mut logos::Lexer<Token>) -> Option<std::string::String> {
+    let remainder = lex.remainder();
+    let mut brace_depth: u32 = 0;
+    let mut in_inner_string: Option<char> = None;
+    let mut escape_next = false;
+    let mut skip_open_after_dollar = false;
+    let mut end_offset: Option<usize> = None;
+
+    for (i, c) in remainder.char_indices() {
+        if skip_open_after_dollar && c == '{' {
+            skip_open_after_dollar = false;
+            continue;
+        }
+        skip_open_after_dollar = false;
+        if escape_next {
+            escape_next = false;
+            continue;
+        }
+        if c == '\\' {
+            escape_next = true;
+            continue;
+        }
+
+        if let Some(quote) = in_inner_string {
+            if c == quote {
+                in_inner_string = None;
+            }
+            continue;
+        }
+
+        if brace_depth == 0 {
+            if c == '`' {
+                end_offset = Some(i);
+                break;
+            }
+            if c == '$' && remainder[i + c.len_utf8()..].starts_with('{') {
+                brace_depth += 1;
+                skip_open_after_dollar = true;
+            }
+        } else {
+            match c {
+                '"' | '\'' | '`' => in_inner_string = Some(c),
+                '{' => brace_depth += 1,
+                '}' => brace_depth = brace_depth.saturating_sub(1),
+                _ => {}
+            }
+        }
+    }
+
+    if let Some(end) = end_offset {
+        let content = &remainder[..end];
+        lex.bump(end + 1);
+        Some(content.to_string())
+    } else {
+        lex.bump(remainder.len());
+        Some(remainder.to_string())
+    }
+}
+
 /// Lex a double-quoted string, handling `{...}` interpolation blocks that may
 /// contain nested quotes (e.g. `"{hashmap_get(m, "key")}"`).
 ///
@@ -463,6 +544,7 @@ impl fmt::Display for Token {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Token::Fn => write!(f, "fn"),
+            Token::Function => write!(f, "function"),
             Token::Let => write!(f, "let"),
             Token::Mut => write!(f, "mut"),
             Token::Const => write!(f, "const"),
@@ -471,6 +553,8 @@ impl fmt::Display for Token {
             Token::While => write!(f, "while"),
             Token::For => write!(f, "for"),
             Token::In => write!(f, "in"),
+            Token::Of => write!(f, "of"),
+            Token::Export => write!(f, "export"),
             Token::Return => write!(f, "return"),
             Token::True => write!(f, "true"),
             Token::False => write!(f, "false"),
@@ -494,12 +578,15 @@ impl fmt::Display for Token {
             Token::Continue => write!(f, "continue"),
             Token::Extern => write!(f, "extern"),
             Token::As => write!(f, "as"),
+            Token::Null => write!(f, "null"),
             Token::Float(v) => write!(f, "{v}"),
             Token::Int(v) => write!(f, "{v}"),
             Token::String(s) => write!(f, "\"{s}\""),
             Token::Ident(s) => write!(f, "{s}"),
             Token::EqEq => write!(f, "=="),
+            Token::StrictEq => write!(f, "==="),
             Token::NotEq => write!(f, "!="),
+            Token::StrictNotEq => write!(f, "!=="),
             Token::LessEq => write!(f, "<="),
             Token::GreaterEq => write!(f, ">="),
             Token::And => write!(f, "&&"),
@@ -514,6 +601,8 @@ impl fmt::Display for Token {
             Token::MinusEq => write!(f, "-="),
             Token::StarEq => write!(f, "*="),
             Token::SlashEq => write!(f, "/="),
+            Token::PlusPlus => write!(f, "++"),
+            Token::MinusMinus => write!(f, "--"),
             Token::Bar => write!(f, "|"),
             Token::Plus => write!(f, "+"),
             Token::Minus => write!(f, "-"),
@@ -608,6 +697,23 @@ mod tests {
     }
 
     #[test]
+    fn test_typescript_surface_tokens() {
+        let source =
+            "export function f() { for (let i = 0; i !== 3; i++) { `v=${i}` } for (const x of xs) {} }";
+        let (tokens, errors) = tokenize(source);
+        assert!(errors.is_empty(), "Unexpected lex errors: {:?}", errors);
+        let kinds: Vec<_> = tokens.iter().map(|t| &t.value).collect();
+        assert!(kinds.iter().any(|t| matches!(t, Token::Export)));
+        assert!(kinds.iter().any(|t| matches!(t, Token::Function)));
+        assert!(kinds.iter().any(|t| matches!(t, Token::Of)));
+        assert!(kinds.iter().any(|t| matches!(t, Token::StrictNotEq)));
+        assert!(kinds.iter().any(|t| matches!(t, Token::PlusPlus)));
+        assert!(kinds
+            .iter()
+            .any(|t| matches!(t, Token::String(s) if s == "v=${i}")));
+    }
+
+    #[test]
     fn test_let_binding() {
         let source = "let mut x = 42";
         let (tokens, errors) = tokenize(source);
@@ -680,6 +786,7 @@ mod tests {
     fn test_all_keywords_tokenize() {
         let keywords = vec![
             ("fn", Token::Fn),
+            ("function", Token::Function),
             ("let", Token::Let),
             ("mut", Token::Mut),
             ("const", Token::Const),
@@ -688,6 +795,8 @@ mod tests {
             ("while", Token::While),
             ("for", Token::For),
             ("in", Token::In),
+            ("of", Token::Of),
+            ("export", Token::Export),
             ("return", Token::Return),
             ("true", Token::True),
             ("false", Token::False),
@@ -711,6 +820,7 @@ mod tests {
             ("continue", Token::Continue),
             ("extern", Token::Extern),
             ("as", Token::As),
+            ("null", Token::Null),
         ];
         for (source, expected) in keywords {
             let (tokens, errors) = tokenize(source);

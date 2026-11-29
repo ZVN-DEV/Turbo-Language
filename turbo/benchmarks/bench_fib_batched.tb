@@ -1,0 +1,32 @@
+// v8: actual recursive work in one process, not repeated process-launch padding.
+// Each recursive input depends on the previous result; only the digest is printed.
+fn fib(n: i64) -> i64 {
+    if n <= 1 { n } else { fib(n - 1) + fib(n - 2) }
+}
+
+fn parameter(name: str, fallback: i64) -> i64 {
+    let configured = env_get(name)
+    if configured == "" { fallback } else {
+        match str_to_int(configured) {
+            ok(value) => value
+            err(e) => 0
+        }
+    }
+}
+
+fn main() {
+    let size = parameter("TURBO_BENCH_SIZE", 40)
+    let rounds = parameter("TURBO_BENCH_STEPS", 16)
+    assert(size >= 2 && size <= 40)
+    assert(rounds >= 1 && rounds <= 64)
+    let mut checksum: i64 = 0
+    let mut step = 0
+    while step < rounds {
+        let n = size - 2 + (checksum + step) % 3
+        checksum = (checksum * 65599 + fib(n)) % 1000000007
+        step += 1
+    }
+    print(checksum)
+    print(rounds)
+    print(size)
+}

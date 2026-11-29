@@ -15,7 +15,40 @@ busywork. It was seeded from the 2026-06-28 product review + 0.9.2 hardening spr
 
 ## P1 — correctness & credibility
 
+The 2026-10-31 request authorizes building the four reviewed native-language
+gaps, not unrelated desktop/game/kernel/cloud work. Circular now exposes the
+TurboLang project and is the execution source of truth: the plan **Turbo native
+gaps delivery — 2026-10-31** tracks ENG-7670 (lvalue push), ENG-7668 (native
+Unicode), ENG-7669 (performance evidence), ENG-7671 (layout/typed lowering),
+ENG-7672 (progressive memory control), and ENG-7673 (target qualification).
+The older no-Circular and paused-goal notes below describe historical checkpoints.
+Existing acceptance specifications and this repository's delivery receipts remain
+product evidence; do not interpret the new request as completion of any gate.
+
 ### Astra corrective slices (authorized 2026-09-25)
+
+Historical user-directed surface exploration (2026-09-30): the throwaway branch
+`codex/prototype-typescript-surface` contains one [25-example catalogue](prototypes/typescript-surface/catalog.mjs)
+and [interactive viewer](prototypes/typescript-surface/prototype.mjs). Its legacy
+snippets were probed against independent JIT/AOT expectations; the user then
+approved implementing the 25-case edition contract below. Two original floating
+arrow/callback counterexamples remain as historical evidence; both are fixed.
+The aggregate G1–G8 goal remains paused.
+
+- [x] **TS-1 — Approved 25-case TypeScript-familiar edition. DONE** in `5257038`
+  on `codex/typescript-edition` (authorized 2026-09-30). Implemented one versioned 2027
+  contract across grammar, semantic/native lowering, CLI/LSP/import resolution,
+  formatting, edition-labelled editor assets and AST-aware migration; preserved
+  unversioned/2026 behavior and explicit native precision. Fresh workspace,
+  101 edition contracts (normal/profile),370 integration cases,39 JIT/AOT parity
+  cases, normal/profile all-target Clippy,fmt, C ASan/UBSan, allocation balance,
+  evaluator43,release consistency,panic budget and editor smoke passed. Independent
+  architecture/code reviews are clear after regression-driven fixes.
+  [Matched native evidence](../benchmarks/edition_surface/README.md) retains the
+  initial Number slowdown and final recovery: both measured kernels are near
+  baseline on one host, not a general speed/Rust-parity claim. The edition is
+  experimental and unreleased; COW aliases still differ from JS references.
+  No broader platform goal is resumed.
 
 The user authorized implementing the September 20 review findings. This is
 bounded corrective work, not resumption of the paused G1–G8 goal. Preserve the
@@ -24,6 +57,153 @@ memory/layout control. Lightweight TypeScript migration and large speed/memory
 gains require semantic compatibility and reproducible comparisons; they are not
 current guarantees. Circular has no matching Turbo project, so this existing
 backlog remains the tracking surface.
+
+- [x] **UQ-1 — Approved usability and native-quality checkpoint. DONE**
+  on `codex/usability-qualification` (authorized 2026-09-30, base `a9e0a80`).
+  Close the fresh-agent record-literal/shorthand/formatter gaps; repair bounded
+  closure capture and nested COW invariants; simplify behavior-locked changed
+  paths; add a separate conservative TypeScript subset converter; execute real
+  installed CLI/LSP platform flows and broaden matched program/performance
+  evidence. Preserve legacy semantics, explicit COW/reference differences and
+  honest platform qualification. Every delivered slice needs failing-before
+  regressions, fresh gates and independent review. This is the six-point plan
+  approved in this chat, not an implicit resumption of the older G1–G8 aggregate.
+  Delivered bounded compiler/converter/runtime work in `51bebec`; user approved
+  freezing scope and committing the verified batch on 2026-10-03. Contextual
+  records, safe formatting refusals, immutable retained callback snapshots and
+  nested COW writeback now have regressions. Record preparation was extracted
+  into an existing-boundary private module. Converter alias uncertainty fails
+  closed rather than pretending JavaScript references match Turbo values.
+  Final workspace: 903 tests in each normal/profile build; integration 407/0
+  with 10 helper skips; parity 39/0; WASM 12/0; both all-target Clippy modes,
+  fmt, C sanitizers and static checks pass. Independent code review APPROVE,
+  architecture CLEAR. Staged Mac CLI/LSP qualification passes 18 required checks;
+  the bounded WASI oracle and 912,384-value numeric-text audit pass. Retained
+  [native measurements](../benchmarks/edition_surface/README.md) include a
+  roughly 4.5% higher managed-workload sample median, not a general speed claim.
+  Source-build features remain unreleased. Field-push results, server teardown,
+  Linux/Windows execution qualification and broad WASM ownership remain outside
+  this checkpoint; AOT request-arena callbacks cannot escape via spawn/routes.
+
+- [x] **UQ-2 — Field-receiver push results without bypassing COW. DONE**
+  Tracked as Circular ENG-7670; implementation `461a719`, coordinated runtime
+  capacity/atomic repairs, and indexed ownership correction `2649643` are
+  integrated locally. Both independent reviewers approve the corrected bounded
+  contract (code APPROVE, architecture CLEAR).
+  Make `const length = box.items.push(value)` return the new length with receiver
+  and RHS evaluated once, captured mutation rejected, and detached/rebound root
+  semantics preserved. The new native lowering supports value-position use;
+  the separate WASM backend still rejects it. Add alias, RHS-rebind and
+  allocation-balance regressions before changing the lowering.
+  Repeated unique index pushes exposed a missing incoming child reference during
+  parent-array COW; two failing-before regressions now cover that handoff plus
+  deeper/mixed managed paths. Final combined gates pass: 932 workspace tests in
+  each normal/profile mode, 407 integration with 10 helper skips, 39 native
+  parity, 12 WASM, both all-target Clippy modes and fmt. C runtime sanitizers,
+  the pinned Unicode audit, 20 script tests and 52 evaluator tests pass (one
+  evaluator native holdout is opt-in). The repaired indexed reproduction also
+  passes with the linked C runtime under ASan/UBSan; generated Cranelift code is
+  not itself sanitizer-instrumented. The installed Mac toolchain passes all 44
+  required checks, including repeated indexed push; the Windows-only contract is
+  explicitly not run. Nested ancestor copies remain a cost, not a zero-copy claim.
+  One unreproduced parallel Mac JIT SIGBUS remains tracked in ENG-7677; subsequent
+  parent/current parallel and serial runs passed without a masking workaround.
+  This is an experimental local checkpoint, not production or Rust-speed promotion.
+
+- [x] **MC-1 — Compact byte-buffer foundation. DONE** in `3007d14` on
+  `codex/owned-buffer-foundation` (user-directed continuation, 2026-11-01).
+  This is the first acceptance slice of Circular ENG-7672, not closure of its
+  broader memory-control gates. Experimental native edition 2027 now supports
+  `Buffer<u8>`, zero-filled `buffer(length)`, checked byte indexing/stores,
+  direct-binding `reserve` and `push`, and concrete named parameters/returns.
+  Ordinary arrays and legacy behavior are unchanged. Separate compact layout
+  descriptors, shared ARC/COW headers and both native runtimes preserve alias
+  snapshots; buffers are not affine, borrowed or zero-RC. Scoped release covers
+  normal exits, returns, shadowing and loop exits. Unsupported element types,
+  erased storage, captures/transfers, casts/await and divergent pinned arguments
+  fail closed; WASM refuses even unused buffer signatures and dead constructors.
+  Independent review exposed pin and alias escape counterexamples; regressions
+  now cover their rejection, including generic enum payload erasure.
+  Fresh verification: 948 workspace tests in each normal/profile mode,
+  407 integration/10 helper skips, 39 native parity, 12 WASM, both strict
+  all-target Clippy modes, fmt, C sanitizers, 52 evaluator and 20 script tests,
+  and all 44 required staged Mac checks. The 32 MiB regression verifies compact
+  payload and no write copy for a unique buffer; it is not a Rust comparison.
+  The documented example passes formatter/idempotence/check/JIT/AOT flows.
+  [Memory-control documentation](../docs/MEMORY-CONTROL.md) records the boundary.
+  Numeric widths, views/transfer, regions, transitive noalloc/no-RC, other native
+  hosts and the tracked parallel JIT SIGBUS remain unqualified. Postfix-Try
+  cleanup has no public edition-2027 syntax regression; no such syntax is claimed.
+
+- [x] **MC-2 — Captured native array iteration lifetimes. DONE** in `9560c59`
+  on `codex/iteration-lifetime-fixes` (2026-11-01 continuation of ENG-7672).
+  Array loops now own their evaluated iterable and each managed iteration value,
+  preserve captured values across source rebinding/COW mutation, and unwind the
+  crossed owners on break/continue/return. Shared typed slot decoding preserves
+  narrow scalar representations. Cast ownership is transparent; synchronous
+  await produces an owned result consistently with joined futures. Packed
+  buffers are rejected as ordinary slot-array iterables rather than read at
+  the wrong stride. Seven native JIT/AOT allocation regressions cover temporary
+  arrays, managed returns/mutation, nested exits, narrow types and wrapped/
+  awaited iterables. Fresh gates: 955 workspace tests in each normal/profile
+  mode, both strict Clippy modes, fmt, 407 integration/10 helper skips, 39 native
+  parity and 12 WASM. Existing generic-erasure ownership and the separate JIT
+  SIGBUS are not promoted by this bounded repair. Read-view work remains a
+  separate acceptance slice; the memory-control parent is still open.
+
+- [x] **MC-3 — Local lexical read-only byte views. DONE** in `5102c8f`, with
+  legacy nominal-name correction `bf14f4b`, on `codex/lexical-read-views-delivery`.
+  Native edition 2027 now supports `const scan: View<u8> = bytes.view()` and
+  checked half-open ranges, aliases, subviews, indexed reads and `.length`.
+  Immutable stack metadata adds no heap/RC work: exact native profile regressions
+  require one Buffer allocation/free, zero retains and one final owner release.
+  Binding-identity lexical loans survive shadowing and freeze owner writes,
+  resize, rebinding and whole-owner transfer until scope exit. Views cannot
+  escape through signatures, calls, containers, generics, captures, casts,
+  suspension, deferred work or unsafe contexts. Raw native ABI and whole-AST
+  WASM guards fail closed. Parser/preparation/formatter/LSP/error docs move
+  together; legacy records named View/Buffer retain their nominal meaning.
+  Independent plans and source review are recorded in Circular ENG-7672.
+  Final source `bf14f4b` passes 970 workspace tests in each normal/profile mode,
+  407 integration/10 helper skips, 39 native parity, 12 WASM, both strict Clippy
+  modes, fmt/static/panic-budget checks, C sanitizers, 52 evaluator/20 script
+  tests and all 44 required staged Mac checks. The documented example passes
+  formatter/idempotence/check/JIT/release AOT execution. Broader numeric buffers,
+  borrowed function ABI, exclusive views/transfer, regions and transitive
+  noalloc/no-RC remain open; this does not qualify Rust speed, whole-heap memory,
+  other native hosts or the separate unreproduced JIT SIGBUS. ENG-7672 remains open.
+
+- [x] **MC-4 — Exclusive local mutable byte windows. DONE** in `a5b1cc9`, with
+  backend diagnostic correction `f4d3118` (2026-11-01 continuation of ENG-7672).
+  Native 2027 `MutView<u8>`/`.viewMut()` reserves an owner while checking bounds,
+  then establishes private backing once before checked direct byte reads/writes.
+  Unique heap backing is reused; shared/arena backing is copied conservatively
+  with length/capacity/snapshots preserved. Active exclusive loans freeze owner
+  reads too. Mutable aliases, subviews/reborrows and escapes remain rejected.
+  Exact unique/aliased native profiles and C heap/arena ASAN+UBSAN checks pass;
+  source-variable capture and store RHS ordering have independent regressions.
+  New writable capabilities are semantically revalidated at raw backend entry,
+  including forged-prepared/no-main callers. The final combined gates below
+  verify this ancestor; mutable function borrowing/general reborrowing is not claimed.
+
+- [x] **MC-5 — Explicit local Buffer ownership handoff. DONE** in `2c2ddf7`
+  on `codex/exclusive-transfer-delivery`. Kirby selected `.transfer()`; ordinary
+  assignment stays managed COW. Direct same-scope local declaration handoffs
+  adopt one managed reference without retain/copy/release, make the source
+  unavailable by binding ID, and transfer its native drop obligation. Fresh
+  shadows, local loop exits and existing callable namespaces are preserved.
+  Existing aliases remain COW values, not detached or uniquely owned. Parameters,
+  arbitrary expressions/calls/returns, outer-source branch/loop moves, reinit,
+  defer and other unqualified contexts report E0533 rather than imply CFG/ABI
+  support. Exact chain/alias/plain-assignment/early-exit profiles pass.
+  Final source `2c2ddf7`: 998 workspace tests in each normal/profile mode,
+  both strict Clippy modes, fmt/error/release/panic-budget checks, C sanitizers,
+  407 integration/10 helper skips, 39 native parity, 12 WASM, 52 evaluator and
+  20 script tests, and all 44 required staged Mac checks. The combined example
+  passes formatter/idempotence/check/JIT/release AOT. Full memory controls,
+  other native hosts, Rust-speed/whole-heap qualification, and the separate
+  unreproduced ARM64 JIT SIGBUS remain open. The theoretical project-fit
+  assessment changed no other project code; it is not performance evidence.
 
 - [x] **AS-1 — Safe, usable project creation. DONE** in `1924ee0` / PR #80.
   Add failing CLI regressions before changes: existing scaffold outputs and
@@ -40,7 +220,7 @@ backlog remains the tracking surface.
   and final-file truncation, not hostile parent-directory replacement or a fully
   transactional rollback of later I/O failures. Arbitrary quote/backslash project
   names remain an existing limitation.
-- [x] **AS-2 — Destructuring type and ownership correctness. DONE (this change).** Preserve field
+- [x] **AS-2 — Destructuring type and ownership correctness. DONE** in `0beaa7c` / PR #81. Preserve field
   types, retain managed bindings, and release owned temporary inputs. Regressions
   cover float/narrow fields, alias isolation, scope escape and JIT/AOT allocation
   balance before extracting shared field-projection helpers.
@@ -55,13 +235,35 @@ backlog remains the tracking surface.
   Independent code APPROVE and architecture CLEAR after the reordered-field
   correction. CI now includes this allocation suite. Broader generic parameter
   layouts, closure capture and unsigned arithmetic remain separate work.
-- [x] **AS-3 — Native unsigned numeric semantics. DONE** in `0573fc2`.
-  Native JIT and AOT preserve integer width and signedness at scalar, call,
-  container and optional boundaries. Fixed-output regressions cover high-bit
-  arithmetic, comparisons, decimal rendering, and signed controls. Linux
-  workspace, 366 integration cases, 37 parity cases, strict Clippy and fmt
-  passed. Both unsigned fixtures also passed under JIT and AOT on ARM64 macOS.
-  WASM and decimal literals above the signed 64-bit parser limit are separate.
+- [x] **AS-2 follow-up — Generic binding field metadata. DONE** on
+  `codex/astra-generic-bindings`, commit `7e05ea0`.
+  Post-landing review reproduced pointer output after generic struct aliasing
+  and a stale-type crash after shadowing or assignment within a block. Concrete
+  field metadata now follows direct literals/identifier bindings and restores
+  scope by variable identity; unrelated call arguments cannot supply metadata.
+  Four expected-output regressions pass independently in JIT/AOT, plus workspace,
+  368 integration/10 helper skips, 38 parity, strict Clippy and fmt. Independent
+  code APPROVE and architecture CLEAR. Generic parameter/return layouts,
+  dynamic heterogeneous conditional assignments and existing generic managed-child
+  leaks remain unqualified; this closes binding projections, not all generic ownership.
+- [x] **AS-3 — Unsigned numeric semantics. DONE (native)** in `39f8883` on
+  `codex/astra-unsigned`. Correct extension, division,
+  remainder and comparisons across scalar/container/call/optional boundaries;
+  compare against independent expected values, not merely backend agreement.
+  Distinct unsigned tags preserve high bits; one typed slot encoder handles
+  source extension before casts, stores and calls. Generic narrow returns decode
+  to their canonical widths, `u32` ordinary/compound arithmetic wraps uniformly,
+  and C `u32` retains its 32-bit ABI with zero-extended native return values.
+  Permanent JIT/AOT expected-output tests cover all unsigned widths, containers,
+  destructuring, named/generic/function-value/closure calls, Optional/Result,
+  casts, unsigned formatting, signed controls and POSIX C high-bit round trips.
+  Combined checkpoint: workspace, 369 integration/10 helper skips, 39 parity,
+  normal/profile strict all-target Clippy, six allocation suites, fmt, C ASan/
+  observer UBSan, 43 evaluator tests and unchanged panic budget pass. Independent
+  code APPROVE and architecture CLEAR. WASM numeric semantics, Windows C ABI
+  qualification and broader generic ownership remain separate work.
+  Linux branch `0573fc2` adds independent fixed-output coverage for native
+  integer boundaries and decimal rendering.
 - [ ] **AS-4 — Closure capture lifetimes and nested COW assignment.** Separate
   fixes by invariant; test escaping managed captures and full parent-path update
   semantics. Do not conceal them in a broad ownership refactor.
@@ -88,7 +290,7 @@ Release-closeout checkpoint: JSON serializer concat intermediates and owned temp
   - Observer/v2 fixture slice committed in `2c8d9f1`:32MiB logical byte-buffer scan/update/checksum and2,097,152-operation integer/string hashmap churn, with pinned sources and independent oracles. Default-sized AOT/Rust smoke and small JIT/AOT/Rust checks pass;28 evaluator tests pass. Full normal workspace tests,351 integration/10 helper skips,37 native parity, Clippy/fmt and C ASan/UBSan pass. Code review APPROVE; architecture WATCH remains specifically for incomplete whole-heap/source/host qualification, not an identified code blocker.
   - Particle/v3 slice:10,000 seeded managed particles with32,768 exact dyadic fixed steps; safe Rust inline-AoS counterpart and independent closed-form integer oracle. Default AOT/Rust output checks pass; real-fixture JIT/AOT/Rust regression covers five parameter combinations through65,536 steps plus invalid input.31 evaluator tests, full workspace,351 integration/10 helper skips,37 native parity, Clippy/fmt pass. Independent code review APPROVE and slice architecture CLEAR; broader whole-heap/source/host WATCH is unchanged. Retained [512-step allocation diagnostic](../benchmarks/results/g2-particle-allocation-20260906/):5,130,018 shared-header allocations/frees in both modes, not a whole-heap or performance qualification. Five of11 fixtures are runnable; JSON/string/tree/SQLite/HTTP/worker and broader measurement coverage remain. G2.1 is not complete.
   - Particle slice committed in `5e1c1ba`. String/v4 slice adds1,048,576 visits over a pinned UTF-8 log-token corpus with explicit ASCII-margin/literal-replacement semantics and independent weighted-record oracle. Real-fixture JIT/AOT/Rust tests cover the golden corpus, alternate combining/ZWJ/mixed-script corpus and invalid steps;34 evaluator tests, full workspace,351 integration/10 helper skips,37 parity, Clippy/fmt pass. Default-sized native output smoke passes; independent code APPROVE and slice architecture CLEAR. Six of11 fixtures now run; JSON/tree/SQLite/HTTP/worker, full memory coverage and broader qualification remain.
-  - **Unresolved G1 native Unicode parity defects exposed during E2:** JIT/AOT differ for `upper("Straße")`, `lower("É")`, NBSP trimming and empty-separator UTF-8 splitting. Actual probe outputs and reproduction steps are retained in [EVALUATOR.md](../benchmarks/EVALUATOR.md#known-unicode-parity-work-not-covered-by-the-token-fixture). These must be corrected under the native semantic-parity work; the bounded token fixture does not certify or close them. No runtime behavior was changed by the string benchmark slice.
+  - **Historical G1 native Unicode parity defects exposed during E2:** JIT/AOT differed for `upper("Straße")`, `lower("É")`, NBSP trimming and empty-separator UTF-8 splitting. Original probe outputs remain in [EVALUATOR.md](../benchmarks/EVALUATOR.md#historical-unicode-parity-gaps-not-covered-by-the-token-fixture). Circular ENG-7668 now supplies a pinned native Unicode engine, fixed-output/context regressions and independent scalar audit; combined verification is recorded by the current delivery. The earlier bounded token benchmark itself did not certify or close these defects. Separate WASM and broader Unicode capabilities remain distinct contracts.
   - String slice committed in `ce06242`. **Tree prerequisite corrective slice:** a two-node recursive struct aborted the compiler from unbounded inline cleanup generation, and recursive/forward enum payloads vanished during type resolution. Added two-phase nominal resolution, arity-preserving diagnostics and private recursive cleanup helpers without changing headers/field layout. Allocation regressions exposed and fixed unbalanced readonly-call references, `??` temporary ownership and payload-free enum-constructor ownership; late-argument reassignment is protected across named/method/UFCS/indirect calls, including mutable hashmap function-value adapters. Nested generic inference preserves the existing generic-array-index program and rejects inconsistent bindings/bound failures. Six200-round native ownership fixtures pass valid identical JIT/AOT profiles with zero live tracked allocations; separate function-value tests cover argument safety, not closure/environment reclamation. Fresh gates: workspace,358 integration/10 helper skips,37 parity, normal/profile Clippy, fmt, C ASan/UBSan,34 evaluator tests and all6 existing benchmark output oracles pass. Independent architecture CLEAR and final code review APPROVE after fixing review findings. Tree timing fixture is still pending, so the runnable count stays6/11; G2.1 and the aggregate remain open.
   - Tree prerequisites committed in `fb118a0`. **Tree/v5 fixture:** sixteen seeded depth19 recursive enum trees,1,048,575 nodes each, with construction/postorder hashing/drop included. Rust uses safe boxed nodes; the independent oracle uses flat breadth-first construction and bottom-up reduction. JIT/AOT/Rust fixtures pass five small parameter combinations and invalid bounds. Profile tests require zero live allocations and identical counters, with the same peak for one versus four same-depth rounds; evaluator profiles enforce the zero-live contract and retain rejected raw records. The [full-size diagnostic](../benchmarks/results/g2-tree-diagnostic-20260906/) records16,777,204 tracked allocations/frees in each mode, zero live and peak1,048,575; its one-pair timing is explicitly not qualification.37 evaluator tests, workspace,358 integration/10 helper skips,37 parity, normal/profile Clippy and fmt pass. Independent architecture CLEAR and final code review APPROVE. Seven of11 fixtures now run; JSON/SQLite/HTTP/worker and broader G2/G3 qualification remain open.
   - Tree/v5 committed in `4d1054c`. **JSON extraction prerequisite:** AOT `json_get(json_stringify(...))` failed escaped-text round trips that JIT passed. Replaced the loose C lookup scanner with bounded complete-object validation, decoded UTF-8/Unicode-escape keys/values, last-duplicate selection and complete raw spans for nested values. Invalid escapes, malformed tails, invalid UTF-8, non-finite numbers and over-depth containers reject consistently in the covered corpus; long finite numeric tokens and underflow are accepted. Validation-only string scans allocate no decoded buffers; local numeric locales avoid global locale mutation. Shared decoder also fixes root-string escapes. C ASan and CLI serde-oracle/mutation/zero-live-ARC tests pass, plus workspace,358 integration/10 helper skips,37 parity, normal/profile Clippy/fmt and37 evaluator tests. Independent code APPROVE and architecture CLEAR. Canonical non-string formatting, raw-NUL ABI behavior, parse-once typed JSON values and the timed JSON fixture remain open; benchmark count is unchanged at7/11.

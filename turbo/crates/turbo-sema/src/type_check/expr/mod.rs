@@ -35,8 +35,29 @@ use crate::{
 };
 
 impl Checker {
-    pub(crate) fn check_expr_inner(&mut self, expr: &Spanned<Expr>) -> Ty {
+    pub(crate) fn reject_captured_mutation(&mut self, name: &str, span: turbo_ast::Span) -> bool {
+        let Some(binding_scope) = self.var_scope_index(name) else {
+            return false;
+        };
+        if self.capture_contexts.iter().rev().any(|context| {
+            context.names.contains(name) && binding_scope < context.outer_scope_depth
+        }) {
+            self.error(
+                ErrorCode::E0501,
+                format!(
+                    "cannot assign to captured variable `{name}`; closure captures are immutable snapshots"
+                ),
+                span,
+            );
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn check_expr_inner(&mut self, expr: &Spanned<Expr>, allow_transfer: bool) -> Ty {
         match &expr.node {
+            Expr::IntLit(_) if self.edition == Edition::TypeScript2027 => Ty::F64,
             Expr::IntLit(_) => Ty::I64,
             Expr::FloatLit(_) => Ty::F64,
             Expr::BoolLit(_) => Ty::Bool,
@@ -46,7 +67,7 @@ impl Checker {
             Expr::BinaryOp { .. } => self.check_binary_op(expr),
             Expr::UnaryOp { .. } => self.check_unary_op(expr),
             Expr::Cast { .. } => self.check_cast(expr),
-            Expr::Call { .. } => self.check_call(expr),
+            Expr::Call { .. } => self.check_call(expr, allow_transfer),
             Expr::If { .. } => self.check_if(expr),
             Expr::IfLet { .. } => self.check_if_let(expr),
             Expr::Block { .. } => self.check_block(expr),
@@ -60,6 +81,9 @@ impl Checker {
             Expr::Try(_) => self.check_try(expr),
             Expr::Range { .. } => self.check_range(expr),
             Expr::ForIn { .. } => self.check_for_in(expr),
+            Expr::ForClassic { .. } => self.check_for_classic(expr),
+            Expr::Update { .. } => self.check_update(expr),
+            Expr::ArrayPush { .. } => self.check_array_push(expr),
             Expr::ArrayLit(_) => self.check_array_lit(expr),
             Expr::Index { .. } => self.check_index(expr),
             Expr::StructLit { .. } => self.check_struct_lit(expr),
@@ -88,7 +112,24 @@ impl Checker {
             unreachable!()
         };
         if let Some(info) = self.lookup_var(name) {
-            info.ty.clone()
+            if self.reject_moved_binding(name, &expr.span) {
+                return Ty::Error;
+            }
+            let ty = info.ty.clone();
+            if crate::contains_buffer(&ty)
+                && self.var_scope_index(name).is_some_and(|binding| {
+                    self.capture_contexts.iter().any(|context| {
+                        context.names.contains(name) && binding < context.outer_scope_depth
+                    })
+                })
+            {
+                self.error(
+                    ErrorCode::E0501,
+                    "Buffer capture is not supported in this native foundation".into(),
+                    expr.span.clone(),
+                );
+            }
+            ty
         } else if let Some(fn_ty) = self.named_fn_value_ty(name) {
             // A bare function name used as a value (not called): it becomes a
             // first-class function value with the function's signature. Only
@@ -122,6 +163,151 @@ impl Checker {
             };
             self.error(ErrorCode::E0300, msg, expr.span.clone());
             Ty::Error
+        }
+    }
+
+    pub(crate) fn check_for_classic(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } = &expr.node
+        else {
+            self.error(
+                ErrorCode::E0300,
+                "internal semantic dispatch error: expected classic for expression".to_string(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+
+        self.push_scope();
+        if let Some(init) = init {
+            self.check_stmt(init);
+        }
+        let cond_ty = self.check_expr(condition);
+        if !cond_ty.is_error() && cond_ty != Ty::Bool {
+            self.error(
+                ErrorCode::E0120,
+                format!("for-loop condition must be bool, found `{cond_ty}`"),
+                condition.span.clone(),
+            );
+        }
+        self.loop_depth += 1;
+        self.check_expr(body);
+        if let Some(step) = step {
+            self.check_expr(step);
+        }
+        self.loop_depth -= 1;
+        self.pop_scope();
+        Ty::Unit
+    }
+
+    pub(crate) fn check_update(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let Expr::Update { target, .. } = &expr.node else {
+            self.error(
+                ErrorCode::E0300,
+                "internal semantic dispatch error: expected update expression".to_string(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        self.reject_moved_binding(target, &expr.span);
+        self.reject_captured_mutation(target, expr.span.clone());
+        let Some(info) = self.lookup_var(target) else {
+            self.error(
+                ErrorCode::E0300,
+                format!("undefined variable `{target}`"),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        if !info.mutable {
+            self.error(
+                ErrorCode::E0501,
+                format!("cannot assign to immutable variable `{target}`"),
+                expr.span.clone(),
+            );
+        }
+        if !info.ty.is_numeric() && !info.ty.is_error() {
+            self.error(
+                ErrorCode::E0300,
+                format!(
+                    "update target `{target}` must be numeric, found `{}`",
+                    info.ty
+                ),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        }
+        info.ty
+    }
+
+    pub(crate) fn check_array_push(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let Expr::ArrayPush { target, value } = &expr.node else {
+            self.error(
+                ErrorCode::E0300,
+                "internal semantic dispatch error: expected array push expression".to_string(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        let Some(info) = self.lookup_var(target) else {
+            self.error(
+                ErrorCode::E0300,
+                format!("undefined variable `{target}`"),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        };
+        let Ty::Array(elem_ty) = &info.ty else {
+            if !info.ty.is_error() {
+                self.error(
+                    ErrorCode::E0133,
+                    format!(
+                        "push target `{target}` must be an array, found `{}`",
+                        info.ty
+                    ),
+                    expr.span.clone(),
+                );
+            }
+            return Ty::Error;
+        };
+        self.check_push_mutation_root(target, &expr.span);
+        self.check_push_value(value, elem_ty);
+        self.increment_array_len(target);
+        Ty::F64
+    }
+
+    fn check_push_mutation_root(&mut self, target: &str, span: &Span) {
+        self.reject_moved_binding(target, span);
+        self.reject_captured_mutation(target, span.clone());
+        if self
+            .lookup_var(target)
+            .is_some_and(|info| !info.value_mutable)
+        {
+            self.error(
+                ErrorCode::E0501,
+                format!("cannot mutate readonly array `{target}`"),
+                span.clone(),
+            );
+        }
+    }
+
+    fn check_push_value(&mut self, value: &Spanned<Expr>, elem_ty: &Ty) {
+        let value_ty = self.check_expr_expecting(value, elem_ty);
+        if !value_ty.is_error()
+            && !elem_ty.contains_error()
+            && value_ty != *elem_ty
+            && !types_compatible(elem_ty, &value_ty)
+            && !literal_coerces_to(&value.node, elem_ty)
+        {
+            self.error(
+                ErrorCode::E0110,
+                format!("array element type `{elem_ty}` doesn't match pushed value `{value_ty}`"),
+                value.span.clone(),
+            );
         }
     }
 
@@ -192,6 +378,10 @@ impl Checker {
         };
         let lhs = self.check_expr(left);
         let rhs = self.check_expr(right);
+        if crate::contains_buffer(&lhs) || crate::contains_buffer(&rhs) {
+            self.error(ErrorCode::E0100, "Buffer comparisons and arithmetic are not supported; compare indexed bytes instead".into(), expr.span.clone());
+            return Ty::Error;
+        }
 
         if lhs.is_error() || rhs.is_error() {
             return Ty::Error;
@@ -259,6 +449,10 @@ impl Checker {
             | BinOp::Greater
             | BinOp::GreaterEq => {
                 if lhs != rhs {
+                    if literal_coerces_to(&right.node, &lhs) || literal_coerces_to(&left.node, &rhs)
+                    {
+                        return Ty::Bool;
+                    }
                     self.error(
                         ErrorCode::E0103,
                         format!("cannot compare `{lhs}` with `{rhs}`"),
@@ -366,6 +560,14 @@ impl Checker {
             // target type so downstream checks see something concrete.
             return target;
         }
+        if crate::contains_buffer(&from) || crate::contains_buffer(&target) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer casts, including identity casts, are not supported".into(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        }
         // Allowed casts: any numeric ↔ numeric conversion, plus a
         // no-op identity cast. Everything else (e.g. `str as i32`) is
         // rejected with the general type-mismatch code E0100 — there is
@@ -382,7 +584,7 @@ impl Checker {
         }
     }
 
-    pub(crate) fn check_call(&mut self, expr: &Spanned<Expr>) -> Ty {
+    pub(crate) fn check_call(&mut self, expr: &Spanned<Expr>, allow_transfer: bool) -> Ty {
         let Expr::Call { callee, args } = &expr.node else {
             unreachable!()
         };
@@ -480,6 +682,17 @@ impl Checker {
                     // the parameter (e.g. `f([])` where `f(xs: [str])`)
                     // instead of failing with E0115 (BL-26).
                     let arg_ty = self.check_expr_expecting(arg, param_ty);
+                    if crate::contains_buffer(&arg_ty)
+                        && (crate::contains_type_param(param_ty)
+                            || sig.is_unsafe
+                            || self.extern_fns.contains(name))
+                    {
+                        self.error(
+                            ErrorCode::E0100,
+                            "Buffer cannot cross an erased generic or unsafe ABI boundary".into(),
+                            arg.span.clone(),
+                        );
+                    }
                     arg_types.push(arg_ty.clone());
 
                     self.infer_type_params_from_arg(
@@ -491,6 +704,13 @@ impl Checker {
                 }
 
                 // Now check argument types against substituted parameter types
+                if arg_types.iter().any(crate::contains_buffer)
+                    && args
+                        .iter()
+                        .any(crate::buffer_safety::contains_nonlocal_exit)
+                {
+                    self.error(ErrorCode::E0100, "calls with Buffer arguments cannot return, propagate errors, break, or continue inside an argument".into(), expr.span.clone());
+                }
                 for (i, arg) in args.iter().enumerate() {
                     let arg_ty = &arg_types[i];
                     let (ref param_name, ref param_ty) = &sig.params[i];
@@ -569,6 +789,14 @@ impl Checker {
                                 // Type-check arguments against variant field types
                                 for (i, arg) in args.iter().skip(1).enumerate() {
                                     let arg_ty = self.check_expr(arg);
+                                    if crate::contains_buffer(&arg_ty) {
+                                        self.error(
+                                            ErrorCode::E0100,
+                                            "Buffer storage in enum payloads is not supported"
+                                                .into(),
+                                            arg.span.clone(),
+                                        );
+                                    }
                                     // Skip type check for generic (TypeParam) fields
                                     if i < field_tys.len()
                                         && !matches!(&field_tys[i], Ty::TypeParam(_))
@@ -687,7 +915,148 @@ impl Checker {
             }
         } else if let Expr::FieldAccess { object, field } = &callee.node {
             // Method call: object.method(args) — fallback for non-UFCS path
-            let obj_ty = self.check_expr(object);
+            let obj_ty = self.check_view_receiver(object);
+            if matches!(obj_ty, Ty::View | Ty::MutView) && field == "transfer" {
+                self.error(
+                    ErrorCode::E0533,
+                    "transfer() requires an owning Buffer binding, not a borrowed view".into(),
+                    expr.span.clone(),
+                );
+                return Ty::Error;
+            }
+            if obj_ty == Ty::Buffer && field == "transfer" {
+                return self.check_buffer_transfer(object, args, allow_transfer, &expr.span);
+            }
+            if matches!(obj_ty, Ty::Buffer | Ty::View | Ty::MutView)
+                && matches!(field.as_str(), "view" | "viewMut")
+            {
+                if obj_ty == Ty::MutView || (field == "viewMut" && obj_ty != Ty::Buffer) {
+                    self.error(
+                        ErrorCode::E0531,
+                        "MutView aliases, subviews, conversions and reborrows are not supported"
+                            .into(),
+                        expr.span.clone(),
+                    );
+                }
+                if field == "viewMut" {
+                    if let Expr::Ident(name) = &object.node {
+                        self.check_push_mutation_root(name, &object.span);
+                    }
+                }
+                if !matches!(object.node, Expr::Ident(_)) {
+                    self.error(
+                        ErrorCode::E0531,
+                        "View requires a direct named Buffer or View receiver".into(),
+                        object.span.clone(),
+                    );
+                }
+                if !args.is_empty() && args.len() != 2 {
+                    self.error(
+                        ErrorCode::E0531,
+                        "view() requires zero or two bounds".into(),
+                        expr.span.clone(),
+                    );
+                }
+                for arg in args {
+                    if crate::buffer_safety::contains_nonlocal_exit(arg) {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View bounds cannot contain nonlocal exits".into(),
+                            arg.span.clone(),
+                        );
+                    }
+                    let ty = self.check_expr(arg);
+                    if !ty.is_integer() && !ty.is_float() && !ty.is_error() {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View bounds require an integer or number".into(),
+                            arg.span.clone(),
+                        );
+                    }
+                }
+                return if field == "viewMut" {
+                    Ty::MutView
+                } else {
+                    Ty::View
+                };
+            }
+            if obj_ty == Ty::Buffer && (field == "push" || field == "reserve") {
+                if let Expr::Ident(target) = &object.node {
+                    self.reject_borrowed_owner(target, &expr.span);
+                    self.check_push_mutation_root(target, &expr.span);
+                } else {
+                    self.error(ErrorCode::E0501, "Buffer mutation requires a direct binding receiver; nested receivers are not supported".into(), object.span.clone());
+                }
+                if args.len() != 1 {
+                    self.error(
+                        ErrorCode::E0100,
+                        format!("Buffer.{field}() requires exactly 1 argument"),
+                        expr.span.clone(),
+                    );
+                }
+                for arg in args {
+                    if crate::buffer_safety::contains_nonlocal_exit(arg) {
+                        self.error(ErrorCode::E0100, "Buffer mutation arguments cannot return, propagate errors, break, or continue".into(), arg.span.clone());
+                    }
+                    let ty = self.check_expr(arg);
+                    if field == "push" && ty != Ty::U8 && !ty.is_error() {
+                        self.error(
+                            ErrorCode::E0100,
+                            "Buffer.push() expects u8".into(),
+                            arg.span.clone(),
+                        );
+                    } else if field == "reserve"
+                        && !ty.is_integer()
+                        && !ty.is_float()
+                        && !ty.is_error()
+                    {
+                        self.error(
+                            ErrorCode::E0100,
+                            "Buffer.reserve() expects an integer or number capacity".into(),
+                            arg.span.clone(),
+                        );
+                    }
+                }
+                return if field == "reserve" {
+                    Ty::Unit
+                } else {
+                    Ty::F64
+                };
+            }
+            if self.edition == Edition::TypeScript2027 && field == "push" {
+                if let Ty::Array(elem_ty) = &obj_ty {
+                    // Only concrete identifier/field/index paths have a writeback slot.
+                    fn root(expr: &Spanned<Expr>) -> Option<&str> {
+                        match &expr.node {
+                            Expr::Ident(name) => Some(name),
+                            Expr::FieldAccess { object, .. } | Expr::Index { object, .. } => {
+                                root(object)
+                            }
+                            _ => None,
+                        }
+                    }
+                    if let Some(target) = root(object) {
+                        self.check_push_mutation_root(target, &expr.span);
+                    } else {
+                        self.error(
+                            ErrorCode::E0501,
+                            "cannot push to a non-assignable expression".to_string(),
+                            object.span.clone(),
+                        );
+                    }
+                    if args.len() != 1 {
+                        self.error(
+                            ErrorCode::E0100,
+                            format!("push() requires exactly 1 argument, got {}", args.len()),
+                            expr.span.clone(),
+                        );
+                    }
+                    for arg in args {
+                        self.check_push_value(arg, elem_ty);
+                    }
+                    return Ty::F64;
+                }
+            }
             if let Ty::Struct(ref type_name) = obj_ty {
                 if let Some(method_sig) = self
                     .methods
@@ -865,6 +1234,7 @@ impl Checker {
                     VarInfo {
                         ty: inner_ty,
                         mutable: false,
+                        value_mutable: false,
                         span: 0..0,
                         from_let: false,
                     },
@@ -903,6 +1273,7 @@ impl Checker {
                     VarInfo {
                         ty: ok_ty,
                         mutable: false,
+                        value_mutable: false,
                         span: 0..0,
                         from_let: false,
                     },
@@ -931,6 +1302,7 @@ impl Checker {
                     VarInfo {
                         ty: err_ty,
                         mutable: false,
+                        value_mutable: false,
                         span: 0..0,
                         from_let: false,
                     },
@@ -969,6 +1341,9 @@ impl Checker {
         // checked while walking `stmts` see `None` and can't mis-borrow the
         // outer function's return type (BL-26).
         let tail_hint = self.fn_body_tail_hint.take();
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.has_defer = stmts.iter().any(|s| matches!(s.node, Stmt::Defer(_)));
+        }
 
         for stmt in stmts {
             self.check_stmt(stmt);
@@ -992,8 +1367,18 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
+        self.reject_borrowed_owner(target, &expr.span);
+        self.reject_moved_binding(target, &expr.span);
 
-        if let Some(info) = self.lookup_var(target) {
+        let target_exists = if let Some(info) = self.lookup_var(target) {
+            if matches!(info.ty, Ty::View | Ty::MutView) {
+                self.error(
+                    ErrorCode::E0531,
+                    "View bindings cannot be reassigned".into(),
+                    expr.span.clone(),
+                );
+            }
+            self.reject_captured_mutation(target, expr.span.clone());
             if !info.mutable {
                 self.error(
                     ErrorCode::E0501,
@@ -1015,12 +1400,21 @@ impl Checker {
                     value.span.clone(),
                 );
             }
+            true
         } else {
             self.error(
                 ErrorCode::E0300,
                 format!("undefined variable `{target}`"),
                 expr.span.clone(),
             );
+            false
+        };
+        if target_exists {
+            let array_len = match &value.node {
+                Expr::ArrayLit(elems) => Some(elems.len()),
+                _ => None,
+            };
+            self.set_array_len(target, array_len);
         }
 
         Ty::Unit
@@ -1031,6 +1425,7 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
+        self.reject_moved_binding(target, &expr.span);
 
         let op_str = match op {
             BinOp::Add => "+",
@@ -1049,6 +1444,7 @@ impl Checker {
         };
 
         if let Some(info) = self.lookup_var(target) {
+            self.reject_captured_mutation(target, expr.span.clone());
             if !info.mutable {
                 self.error(
                     ErrorCode::E0501,
@@ -1060,6 +1456,7 @@ impl Checker {
                 && !info.ty.contains_error()
                 && !types_compatible(&info.ty, &val_ty)
                 && val_ty != info.ty
+                && !literal_coerces_to(&value.node, &info.ty)
             {
                 self.error(ErrorCode::E0130,
                             format!(
@@ -1097,18 +1494,37 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
+        if crate::contains_buffer(&val_ty) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer storage in struct fields is not supported".into(),
+                value.span.clone(),
+            );
+        }
         let obj_ty = self.check_expr(object);
 
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
+            self.reject_captured_mutation(&root_name, expr.span.clone());
             if let Some(info) = self.lookup_var(&root_name) {
-                if !info.mutable {
+                let can_mutate_value = if self.edition == Edition::TypeScript2027 {
+                    info.value_mutable
+                } else {
+                    info.mutable
+                };
+                if !can_mutate_value {
                     self.error(ErrorCode::E0502,
                                 format!("cannot assign to field `{field}` of immutable variable `{root_name}` (declare with `let mut` to make mutable)"),
                                 expr.span.clone(),
                             );
                 }
             }
+        } else if !obj_ty.is_error() {
+            self.error(
+                ErrorCode::E0502,
+                format!("cannot assign to field `{field}` of a non-assignable expression"),
+                object.span.clone(),
+            );
         }
 
         // Check field exists and type matches
@@ -1158,32 +1574,81 @@ impl Checker {
             unreachable!()
         };
         let val_ty = self.check_expr(value);
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_view_receiver(object);
         let idx_ty = self.check_expr(index);
+        if let Expr::Ident(name) = &object.node {
+            self.reject_borrowed_owner(name, &expr.span);
+        }
+        if matches!(obj_ty, Ty::Buffer | Ty::MutView)
+            && (crate::buffer_safety::contains_nonlocal_exit(index)
+                || crate::buffer_safety::contains_nonlocal_exit(value))
+        {
+            self.error(
+                if obj_ty == Ty::MutView {
+                    ErrorCode::E0531
+                } else {
+                    ErrorCode::E0100
+                },
+                "Buffer assignment index/RHS cannot return, propagate errors, break, or continue"
+                    .into(),
+                expr.span.clone(),
+            );
+        }
 
         // Check mutability of the root variable
         if let Some(root_name) = Self::root_var_name(object) {
+            self.reject_captured_mutation(&root_name, expr.span.clone());
             if let Some(info) = self.lookup_var(&root_name) {
-                if !info.mutable {
+                let can_mutate_value = if self.edition == Edition::TypeScript2027 {
+                    info.value_mutable
+                } else {
+                    info.mutable
+                };
+                if !can_mutate_value {
                     self.error(ErrorCode::E0503,
                                 format!("cannot assign to index of immutable variable `{root_name}` (declare with `let mut` to make mutable)"),
                                 expr.span.clone(),
                             );
                 }
             }
+        } else if !obj_ty.is_error() {
+            self.error(
+                ErrorCode::E0503,
+                "cannot assign to index of a non-assignable expression".to_string(),
+                object.span.clone(),
+            );
         }
 
         // Check index is integer
-        if !idx_ty.is_error() && !idx_ty.is_integer() {
+        if !idx_ty.is_error() && !idx_ty.is_integer() && !idx_ty.is_float() {
             self.error(
                 ErrorCode::E0123,
-                format!("array index must be an integer, found `{idx_ty}`"),
+                format!("array index must be an integer or number, found `{idx_ty}`"),
                 index.span.clone(),
             );
         }
 
         // Check object is array and value type matches element type
         match &obj_ty {
+            Ty::View => {
+                self.error(
+                    ErrorCode::E0531,
+                    "View only supports indexed reads; use an exclusive MutView for writes".into(),
+                    object.span.clone(),
+                );
+            }
+            Ty::Buffer | Ty::MutView => {
+                if !matches!(&object.node, Expr::Ident(_)) {
+                    self.error(ErrorCode::E0501, "Buffer mutation requires a direct binding receiver; nested receivers are not supported".into(), object.span.clone());
+                }
+                if val_ty != Ty::U8 && !val_ty.is_error() {
+                    self.error(
+                        ErrorCode::E0113,
+                        "Buffer index assignment expects u8".into(),
+                        value.span.clone(),
+                    );
+                }
+            }
             Ty::Array(inner) => {
                 if !val_ty.is_error() && !inner.is_error() && val_ty != **inner {
                     self.error(

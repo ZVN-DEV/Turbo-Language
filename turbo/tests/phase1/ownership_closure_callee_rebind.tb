@@ -1,0 +1,13 @@
+fn make_label(prefix: str) -> fn(int) -> str {
+    |x: int| -> str { "{prefix}{x}" }
+}
+
+fn main() {
+    let mut f = make_label("old")
+    let result = f({
+        f = make_label("new")
+        7
+    })
+    print(result)
+    print(f(8))
+}

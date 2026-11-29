@@ -1,0 +1,5 @@
+function main(): void {
+  const score = 80;
+  const label = score >= 60 ? "pass" : "retry";
+  print(label);
+}

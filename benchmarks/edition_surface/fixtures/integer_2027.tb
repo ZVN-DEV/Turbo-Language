@@ -1,0 +1,13 @@
+function mix(value: u32, round: u32): u32 {
+  return value * (1664525 as u32) + (1013904223 as u32) + (round % (97 as u32));
+}
+
+function main(): void {
+  let acc: u32 = 2166136261 as u32;
+  let i: u32 = 0 as u32;
+  while (i < 25000000 as u32) {
+    acc = mix(acc, i);
+    i += 1 as u32;
+  }
+  print(acc);
+}

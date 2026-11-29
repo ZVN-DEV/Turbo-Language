@@ -1,0 +1,7 @@
+function main(): void {
+  const values = [1, 2];
+  values.map((x: number) => x * 2);
+  values.filter((x: number) => x > 1);
+  print(values[0]);
+  print(values.length);
+}

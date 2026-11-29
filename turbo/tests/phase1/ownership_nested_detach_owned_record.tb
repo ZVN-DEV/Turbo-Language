@@ -1,0 +1,17 @@
+struct Leaf { value: i64 }
+
+fn make_leaf() -> Leaf {
+    return Leaf { value: 2 }
+}
+
+fn main() {
+    let mut boxes = [Leaf { value: 1 }, Leaf { value: 3 }]
+    let replacement = [Leaf { value: 9 }, Leaf { value: 10 }]
+
+    boxes[0] = {
+        boxes = replacement
+        make_leaf()
+    }
+
+    print(boxes[0].value)
+}

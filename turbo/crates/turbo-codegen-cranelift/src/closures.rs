@@ -106,10 +106,28 @@ pub(crate) fn collect_free_vars(expr: &Expr, bound: &mut Vec<String>, free: &mut
             var_name,
             iterable,
             body,
+            ..
         } => {
             collect_free_vars(&iterable.node, bound, free);
             let orig_len = bound.len();
             bound.push(var_name.clone());
+            collect_free_vars(&body.node, bound, free);
+            bound.truncate(orig_len);
+        }
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            let orig_len = bound.len();
+            if let Some(init) = init {
+                collect_free_vars_stmt(&init.node, bound, free);
+            }
+            collect_free_vars(&condition.node, bound, free);
+            if let Some(step) = step {
+                collect_free_vars(&step.node, bound, free);
+            }
             collect_free_vars(&body.node, bound, free);
             bound.truncate(orig_len);
         }
@@ -120,6 +138,17 @@ pub(crate) fn collect_free_vars(expr: &Expr, bound: &mut Vec<String>, free: &mut
             collect_free_vars(&value.node, bound, free);
         }
         Expr::CompoundAssign { target, value, .. } => {
+            if !bound.contains(target) && !free.contains(target) {
+                free.push(target.clone());
+            }
+            collect_free_vars(&value.node, bound, free);
+        }
+        Expr::Update { target, .. } => {
+            if !bound.contains(target) && !free.contains(target) {
+                free.push(target.clone());
+            }
+        }
+        Expr::ArrayPush { target, value } => {
             if !bound.contains(target) && !free.contains(target) {
                 free.push(target.clone());
             }
@@ -225,6 +254,24 @@ pub(crate) fn collect_free_vars(expr: &Expr, bound: &mut Vec<String>, free: &mut
     }
 }
 
+fn collect_free_vars_stmt(stmt: &Stmt, bound: &mut Vec<String>, free: &mut Vec<String>) {
+    match stmt {
+        Stmt::Let { name, value, .. } => {
+            collect_free_vars(&value.node, bound, free);
+            bound.push(name.clone());
+        }
+        Stmt::LetDestructure { fields, value, .. } => {
+            collect_free_vars(&value.node, bound, free);
+            for field_name in fields {
+                bound.push(field_name.clone());
+            }
+        }
+        Stmt::Expr(e) | Stmt::Defer(e) => collect_free_vars(&e.node, bound, free),
+        Stmt::Return(Some(e)) => collect_free_vars(&e.node, bound, free),
+        Stmt::Return(None) => {}
+    }
+}
+
 /// Determine which variables a closure captures from its enclosing scope.
 pub(crate) fn find_captures(
     closure_params: &[Param],
@@ -248,8 +295,8 @@ pub(crate) struct CaptureInfo {
 
 /// A pre-extracted closure with its metadata
 pub(crate) struct ExtractedClosure<'a> {
-    /// Byte offset of the `|` token in source -- used as a unique key
-    pub(crate) span_start: usize,
+    /// Stable closure node id assigned on the final linked AST.
+    pub(crate) node_id: usize,
     /// Synthetic function name (e.g. `__closure_0`)
     pub(crate) name: String,
     /// Closure parameters
@@ -270,6 +317,7 @@ fn extract_closures_from_expr<'a>(
 ) {
     match &expr.node {
         Expr::Closure {
+            node_id,
             params,
             return_type,
             body,
@@ -280,7 +328,7 @@ fn extract_closures_from_expr<'a>(
             let mut free_vars = Vec::new();
             collect_free_vars(&body.node, &mut bound, &mut free_vars);
             out.push(ExtractedClosure {
-                span_start: expr.span.start,
+                node_id: *node_id,
                 name,
                 params,
                 return_type,
@@ -635,29 +683,15 @@ pub(crate) fn extract_all_spawn_sites(ast_module: &turbo_ast::Module) -> Vec<Spa
 
 // ── Inlining helpers ────────────────────────────────────────────────
 
-/// Returns true if an expression subtree contains any return statement.
-/// Functions with returns can't be safely inlined (would need merge blocks).
+/// Returns true if an expression subtree contains return/defer control flow.
+/// Functions with unsupported control flow can't be safely inlined (would need
+/// merge blocks and defer scheduling at the call site).
 pub(crate) fn has_return(expr: &Expr) -> bool {
     match expr {
         Expr::Block { stmts, tail_expr } => {
             for stmt in stmts {
-                match &stmt.node {
-                    Stmt::Return(_) => return true,
-                    Stmt::Let { value, .. } | Stmt::LetDestructure { value, .. } => {
-                        if has_return(&value.node) {
-                            return true;
-                        }
-                    }
-                    Stmt::Expr(e) => {
-                        if has_return(&e.node) {
-                            return true;
-                        }
-                    }
-                    Stmt::Defer(e) => {
-                        if has_return(&e.node) {
-                            return true;
-                        }
-                    }
+                if stmt_has_return(stmt) {
+                    return true;
                 }
             }
             tail_expr.as_ref().is_some_and(|t| has_return(&t.node))
@@ -683,12 +717,26 @@ pub(crate) fn has_return(expr: &Expr) -> bool {
         }
         Expr::While { condition, body } => has_return(&condition.node) || has_return(&body.node),
         Expr::ForIn { iterable, body, .. } => has_return(&iterable.node) || has_return(&body.node),
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            init.as_ref().is_some_and(|stmt| stmt_has_return(stmt))
+                || has_return(&condition.node)
+                || step.as_ref().is_some_and(|expr| has_return(&expr.node))
+                || has_return(&body.node)
+        }
         Expr::BinaryOp { left, right, .. } => has_return(&left.node) || has_return(&right.node),
         Expr::UnaryOp { expr, .. } => has_return(&expr.node),
+        Expr::Cast { expr, .. } => has_return(&expr.node),
         Expr::Call { callee, args } => {
             has_return(&callee.node) || args.iter().any(|a| has_return(&a.node))
         }
         Expr::Assign { value, .. } | Expr::CompoundAssign { value, .. } => has_return(&value.node),
+        Expr::Update { .. } => false,
+        Expr::ArrayPush { value, .. } => has_return(&value.node),
         Expr::Await(inner) | Expr::Spawn(inner) | Expr::Try(inner) => has_return(&inner.node),
         Expr::FieldAssign { object, value, .. } => {
             has_return(&object.node) || has_return(&value.node)
@@ -698,13 +746,30 @@ pub(crate) fn has_return(expr: &Expr) -> bool {
             index,
             value,
         } => has_return(&object.node) || has_return(&index.node) || has_return(&value.node),
+        Expr::Range { start, end } => has_return(&start.node) || has_return(&end.node),
+        Expr::ArrayLit(items) => items.iter().any(|item| has_return(&item.node)),
         Expr::Index { object, index } => has_return(&object.node) || has_return(&index.node),
+        Expr::StructLit { fields, .. } => fields.iter().any(|(_, value)| has_return(&value.node)),
+        Expr::FieldAccess { object, .. } => has_return(&object.node),
         Expr::Closure { body, .. } => has_return(&body.node),
         Expr::Match { subject, arms } => {
-            has_return(&subject.node) || arms.iter().any(|a| has_return(&a.body.node))
+            has_return(&subject.node)
+                || arms.iter().any(|a| {
+                    a.guard.as_ref().is_some_and(|g| has_return(&g.node))
+                        || has_return(&a.body.node)
+                })
         }
         Expr::OkExpr(e) | Expr::ErrExpr(e) | Expr::SomeExpr(e) => has_return(&e.node),
-        Expr::NoneExpr => false,
+        Expr::IntLit(_)
+        | Expr::FloatLit(_)
+        | Expr::StringLit(_)
+        | Expr::BoolLit(_)
+        | Expr::Unit
+        | Expr::Ident(_)
+        | Expr::EnumVariant { .. }
+        | Expr::NoneExpr
+        | Expr::Break
+        | Expr::Continue => false,
         Expr::OptionalChain { object, .. } => has_return(&object.node),
         Expr::NullCoalesce { value, default } => {
             has_return(&value.node) || has_return(&default.node)
@@ -719,6 +784,13 @@ pub(crate) fn has_return(expr: &Expr) -> bool {
         Expr::MapLit(entries) => entries
             .iter()
             .any(|(k, v)| has_return(&k.node) || has_return(&v.node)),
-        _ => false,
+    }
+}
+
+fn stmt_has_return(stmt: &Spanned<Stmt>) -> bool {
+    match &stmt.node {
+        Stmt::Return(_) | Stmt::Defer(_) => true,
+        Stmt::Let { value, .. } | Stmt::LetDestructure { value, .. } => has_return(&value.node),
+        Stmt::Expr(expr) => has_return(&expr.node),
     }
 }

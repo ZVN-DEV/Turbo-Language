@@ -1,23 +1,23 @@
 {
-  "Main function": {
+  "Main function (2026)": {
     "prefix": "main",
     "body": ["fn main() {", "\t$0", "}"],
-    "description": "Program entry point"
+    "description": "2026 legacy program entry point"
   },
-  "Async main": {
+  "Async main (2026)": {
     "prefix": "amain",
     "body": ["async fn main() {", "\t$0", "}"],
-    "description": "Async program entry point"
+    "description": "2026 legacy async program entry point"
   },
-  "Function": {
+  "Function (2026)": {
     "prefix": "fn",
     "body": ["fn ${1:name}(${2:args}) -> ${3:int} {", "\t$0", "}"],
-    "description": "Function definition"
+    "description": "2026 legacy function definition"
   },
-  "Async function": {
+  "Async function (2026)": {
     "prefix": "afn",
     "body": ["async fn ${1:name}(${2:args}) -> ${3:int} {", "\t$0", "}"],
-    "description": "Async function definition"
+    "description": "2026 legacy async function definition"
   },
   "Struct": {
     "prefix": "struct",
@@ -82,7 +82,7 @@
   "Let binding": {
     "prefix": "let",
     "body": ["let ${1:name} = ${2:value}"],
-    "description": "Immutable binding"
+    "description": "2026 legacy binding"
   },
   "Mutable binding": {
     "prefix": "letm",
@@ -129,5 +129,65 @@
     "prefix": "spawn",
     "body": ["let ${1:handle} = spawn ${2:task}()", "let ${3:result} = await ${1:handle}"],
     "description": "Spawn an async task and await it"
+  },
+  "Main function (2027)": {
+    "prefix": "tsmain",
+    "body": ["function main(): void {", "\t$0", "}"],
+    "description": "2027 TypeScript-like program entry point"
+  },
+  "Function (2027)": {
+    "prefix": "tsfn",
+    "body": ["function ${1:name}(${2:arg}: ${3:number}): ${4:void} {", "\t$0", "}"],
+    "description": "2027 TypeScript-like function definition"
+  },
+  "Exported function (2027)": {
+    "prefix": "tsexportfn",
+    "body": ["export function ${1:name}(${2:arg}: ${3:number}): ${4:number} {", "\treturn ${5:value};", "}"],
+    "description": "2027 exported function definition"
+  },
+  "Const binding (2027)": {
+    "prefix": "tsconst",
+    "body": ["const ${1:name}: ${2:number} = ${3:value};"],
+    "description": "2027 const binding"
+  },
+  "Let binding (2027)": {
+    "prefix": "tslet",
+    "body": ["let ${1:name}: ${2:number} = ${3:value};"],
+    "description": "2027 reassignable binding"
+  },
+  "If statement (2027)": {
+    "prefix": "tsif",
+    "body": ["if (${1:condition}) {", "\t$0", "}"],
+    "description": "2027 if statement"
+  },
+  "While loop (2027)": {
+    "prefix": "tswhile",
+    "body": ["while (${1:condition}) {", "\t$0", "}"],
+    "description": "2027 while loop"
+  },
+  "Classic for loop (2027)": {
+    "prefix": "tsfor",
+    "body": ["for (let ${1:i} = ${2:0}; ${1:i} < ${3:n}; ${1:i}++) {", "\t$0", "}"],
+    "description": "2027 classic for loop"
+  },
+  "For-of loop (2027)": {
+    "prefix": "tsforof",
+    "body": ["for (const ${1:item} of ${2:items}) {", "\t$0", "}"],
+    "description": "2027 for-of loop"
+  },
+  "Record alias (2027)": {
+    "prefix": "tsrecord",
+    "body": ["type ${1:Name} = {", "\t${2:field}: ${3:string};", "};"],
+    "description": "2027 structural record alias"
+  },
+  "Import names (2027)": {
+    "prefix": "tsimport",
+    "body": ["import { ${1:name} } from \"${2:./module.tb}\";"],
+    "description": "2027 named import"
+  },
+  "Export declaration (2027)": {
+    "prefix": "tsexport",
+    "body": ["export function ${1:name}(): ${2:void} {", "\t$0", "}"],
+    "description": "2027 export declaration"
   }
 }

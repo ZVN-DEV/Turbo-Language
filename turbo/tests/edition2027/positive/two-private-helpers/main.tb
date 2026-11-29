@@ -1,0 +1,7 @@
+import { value_a } from "./lib_a/api.tb";
+import { value_b } from "./lib_b/api.tb";
+
+function main(): void {
+  print(value_a());
+  print(value_b());
+}

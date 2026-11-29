@@ -1,0 +1,5 @@
+fn main() {
+    let mut values = [1, 2]
+    values.map((x: int) => x * 2)
+    print(values[0])
+}

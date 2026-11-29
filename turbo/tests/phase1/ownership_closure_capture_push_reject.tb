@@ -1,0 +1,11 @@
+fn make_bad(mut xs: [int]) -> fn() -> int {
+    || -> int {
+        xs.push(2)
+        len(xs)
+    }
+}
+
+fn main() {
+    let f = make_bad([1])
+    print(f())
+}

@@ -1,0 +1,17 @@
+type Box = {
+  value: number;
+  items: number[];
+};
+
+function main(): void {
+  const box: Box = { value: 1, items: [1] };
+  const alias = box.items;
+  box.value = 2;
+  box.items[0] = 3;
+  box.items.push(4);
+  print(box.value);
+  print(box.items[0]);
+  print(box.items[1]);
+  print(alias[0]);
+  print(alias.length);
+}

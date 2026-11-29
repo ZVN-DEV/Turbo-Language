@@ -1,0 +1,7 @@
+function helper(): string {
+  return "B";
+}
+
+export function value_b(): string {
+  return helper();
+}

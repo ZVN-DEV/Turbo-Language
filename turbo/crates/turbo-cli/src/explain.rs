@@ -300,10 +300,14 @@ pub(crate) fn detailed_explanation(code: ErrorCode) -> Option<&'static str> {
         ErrorCode::E0516 => Some(include_str!("errors/E0516.md")),
         ErrorCode::E0525 => Some(include_str!("errors/E0525.md")),
         ErrorCode::E0530 => Some(include_str!("errors/E0530.md")),
+        ErrorCode::E0531 => Some(include_str!("errors/E0531.md")),
+        ErrorCode::E0532 => Some(include_str!("errors/E0532.md")),
+        ErrorCode::E0533 => Some(include_str!("errors/E0533.md")),
         // Runtime & operational errors (E0600-E0699)
         ErrorCode::E0601 => Some(include_str!("errors/E0601.md")),
         ErrorCode::E0602 => Some(include_str!("errors/E0602.md")),
         ErrorCode::E0603 => Some(include_str!("errors/E0603.md")),
+        ErrorCode::E0604 => Some(include_str!("errors/E0604.md")),
         ErrorCode::E0610 => Some(include_str!("errors/E0610.md")),
         ErrorCode::E0611 => Some(include_str!("errors/E0611.md")),
     }

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use turbo_ast::*;
 
 use crate::scope::VarInfo;
-use crate::{literal_coerces_to, resolve_type_expr, Checker, HandleKind, Ty};
+use crate::{literal_coerces_to, resolve_type_expr, CaptureContext, Checker, HandleKind, Ty};
 
 impl Checker {
     pub(crate) fn check_while(&mut self, expr: &Spanned<Expr>) -> Ty {
@@ -15,7 +15,9 @@ impl Checker {
             unreachable!()
         };
         let cond_ty = self.check_expr(condition);
-        if !cond_ty.is_error() && cond_ty != Ty::Bool && !cond_ty.is_integer() {
+        let accepts_legacy_integer_truthiness =
+            self.edition != Edition::TypeScript2027 && cond_ty.is_integer();
+        if !cond_ty.is_error() && cond_ty != Ty::Bool && !accepts_legacy_integer_truthiness {
             self.error(
                 ErrorCode::E0117,
                 format!("while condition must be `bool`, found `{cond_ty}`"),
@@ -29,11 +31,28 @@ impl Checker {
     }
 
     pub(crate) fn check_await(&mut self, expr: &Spanned<Expr>) -> Ty {
+        if self.scopes.iter().any(|s| !s.loans.is_empty()) {
+            self.error(
+                ErrorCode::E0531,
+                "await cannot cross a live lexical View loan".into(),
+                expr.span.clone(),
+            );
+        }
         let Expr::Await(inner) = &expr.node else {
             unreachable!()
         };
+        self.view_forbidden += 1;
         let ty = self.check_expr(inner);
+        self.view_forbidden -= 1;
         // In Sprint 9, await on a Future<T> yields T.
+        if crate::contains_buffer(&ty) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer cannot cross an await ABI boundary".into(),
+                expr.span.clone(),
+            );
+            return Ty::Error;
+        }
         // Await on a non-future type just passes through (sync await).
         match ty {
             Ty::Future(inner_ty) => *inner_ty,
@@ -42,10 +61,38 @@ impl Checker {
     }
 
     pub(crate) fn check_spawn(&mut self, expr: &Spanned<Expr>) -> Ty {
+        if self.scopes.iter().any(|s| !s.loans.is_empty()) {
+            self.error(
+                ErrorCode::E0531,
+                "spawn cannot cross a live lexical View loan".into(),
+                expr.span.clone(),
+            );
+        }
         let Expr::Spawn(inner) = &expr.node else {
             unreachable!()
         };
+        if let Expr::Call { args, .. } = &inner.node {
+            for arg in args {
+                if crate::contains_buffer(&self.check_expr(arg)) {
+                    self.error(
+                        ErrorCode::E0100,
+                        "Buffer cannot cross a spawn ABI boundary".into(),
+                        arg.span.clone(),
+                    );
+                }
+            }
+            if args.len() > 64 {
+                self.error(
+                    ErrorCode::E0403,
+                    format!("spawn supports at most 64 arguments, found {}", args.len()),
+                    inner.span.clone(),
+                );
+                return Ty::Error;
+            }
+        }
+        self.view_forbidden += 1;
         let ty = self.check_expr(inner);
+        self.view_forbidden -= 1;
         // spawn wraps the result in Future<T>
         if ty.is_error() {
             Ty::Error
@@ -113,6 +160,8 @@ impl Checker {
     pub(crate) fn check_for_in(&mut self, expr: &Spanned<Expr>) -> Ty {
         let Expr::ForIn {
             var_name,
+            mutable,
+            value_mutable,
             iterable,
             body,
         } = &expr.node
@@ -121,6 +170,16 @@ impl Checker {
         };
         // Check the iterable expression
         let iter_ty = self.check_expr(iterable);
+
+        if !matches!(&iter_ty, Ty::Array(_) | Ty::Error)
+            && !matches!(&iterable.node, Expr::Range { .. })
+        {
+            self.error(
+                ErrorCode::E0100,
+                format!("for-in requires an array or range, found `{iter_ty}`"),
+                iterable.span.clone(),
+            );
+        }
 
         // Infer element type from the iterable
         let elem_ty = match &iter_ty {
@@ -137,7 +196,8 @@ impl Checker {
             var_name,
             VarInfo {
                 ty: elem_ty,
-                mutable: false,
+                mutable: *mutable,
+                value_mutable: *value_mutable,
                 span: 0..0,
                 from_let: false,
             },
@@ -194,17 +254,53 @@ impl Checker {
         let Expr::Index { object, index } = &expr.node else {
             unreachable!()
         };
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_view_receiver(object);
         let idx_ty = self.check_expr(index);
-        if !idx_ty.is_error() && !idx_ty.is_integer() {
+        if obj_ty == Ty::Buffer && crate::buffer_safety::contains_nonlocal_exit(index) {
             self.error(
-                ErrorCode::E0123,
-                format!("array index must be an integer, found `{idx_ty}`"),
+                ErrorCode::E0100,
+                "Buffer index cannot return, propagate errors, break, or continue".into(),
                 index.span.clone(),
             );
         }
+        if !idx_ty.is_error() && !idx_ty.is_integer() && !idx_ty.is_float() {
+            self.error(
+                ErrorCode::E0123,
+                format!("array index must be an integer or number, found `{idx_ty}`"),
+                index.span.clone(),
+            );
+        }
+        if let Some(idx) =
+            const_number(&index.node).filter(|_| !matches!(obj_ty, Ty::View | Ty::MutView))
+        {
+            if !idx.is_finite() || idx.fract() != 0.0 {
+                self.error(
+                    ErrorCode::E0123,
+                    "array index must be a finite integer".to_string(),
+                    index.span.clone(),
+                );
+            } else {
+                let known_len = match &object.node {
+                    Expr::ArrayLit(elems) => Some(elems.len()),
+                    Expr::Ident(name) if self.edition == Edition::TypeScript2027 => {
+                        self.lookup_array_len(name)
+                    }
+                    _ => None,
+                };
+                if let Some(len) = known_len {
+                    if idx < 0.0 || idx as usize >= len {
+                        self.error(
+                            ErrorCode::E0123,
+                            format!("array index {} out of bounds for length {len}", idx as i64),
+                            index.span.clone(),
+                        );
+                    }
+                }
+            }
+        }
         match &obj_ty {
             Ty::Array(inner) => *inner.clone(),
+            Ty::Buffer | Ty::View | Ty::MutView => Ty::U8,
             Ty::Error => Ty::Error,
             _ => {
                 self.error(
@@ -254,6 +350,13 @@ impl Checker {
                 Some(expected_ty) => self.check_expr_expecting(value, expected_ty),
                 None => self.check_expr(value),
             };
+            if crate::contains_buffer(&val_ty) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer storage in struct fields is not supported".into(),
+                    value.span.clone(),
+                );
+            }
             if let Some(expected_ty) = expected_fields.get(field_name.as_str()) {
                 if let Ty::TypeParam(ref tp_name) = expected_ty {
                     // Generic field: infer or check consistency
@@ -340,8 +443,27 @@ impl Checker {
             }
         }
 
-        let obj_ty = self.check_expr(object);
+        let obj_ty = self.check_view_receiver(object);
         match &obj_ty {
+            Ty::Array(_) if field == "length" => Ty::F64,
+            Ty::Buffer if field == "transfer" => {
+                self.error(
+                    ErrorCode::E0533,
+                    "transfer() must be called in a direct local declaration initializer".into(),
+                    expr.span.clone(),
+                );
+                Ty::Error
+            }
+            Ty::Buffer if field == "length" || field == "capacity" => Ty::F64,
+            Ty::View | Ty::MutView if field == "length" => Ty::F64,
+            Ty::View | Ty::MutView => {
+                self.error(
+                    ErrorCode::E0531,
+                    "View only exposes indexed reads, length and named subviews".into(),
+                    expr.span.clone(),
+                );
+                Ty::Error
+            }
             Ty::Struct(struct_name) => {
                 if let Some(struct_info) = self.structs.get(struct_name).cloned() {
                     if let Some((_, field_ty)) = struct_info.fields.iter().find(|(n, _)| n == field)
@@ -532,6 +654,7 @@ impl Checker {
                         VarInfo {
                             ty: ok_ty,
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -563,6 +686,7 @@ impl Checker {
                         VarInfo {
                             ty: err_ty,
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -594,6 +718,7 @@ impl Checker {
                         VarInfo {
                             ty: inner_ty,
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -642,6 +767,7 @@ impl Checker {
                                         VarInfo {
                                             ty,
                                             mutable: false,
+                                            value_mutable: false,
                                             span: 0..0,
                                             from_let: false,
                                         },
@@ -673,6 +799,7 @@ impl Checker {
                         VarInfo {
                             ty: subject_ty.clone(),
                             mutable: false,
+                            value_mutable: false,
                             span: 0..0,
                             from_let: false,
                         },
@@ -852,12 +979,18 @@ impl Checker {
             params,
             return_type,
             body,
+            ..
         } = &expr.node
         else {
             unreachable!()
         };
         let mut param_types = Vec::new();
         let param_hint = self.closure_param_hint.take();
+        let capture_context = CaptureContext {
+            names: self.visible_var_names(),
+            outer_scope_depth: self.scopes.len(),
+        };
+        self.capture_contexts.push(capture_context);
         self.push_scope();
         for (i, param) in params.iter().enumerate() {
             let ty = if matches!(param.ty.node, TypeExpr::Inferred) {
@@ -901,6 +1034,7 @@ impl Checker {
                 VarInfo {
                     ty: ty.clone(),
                     mutable: false,
+                    value_mutable: false,
                     span: 0..0,
                     from_let: false,
                 },
@@ -908,30 +1042,55 @@ impl Checker {
             );
             param_types.push(ty);
         }
-        let body_ty = self.check_expr(body);
-        self.pop_scope();
-
-        let ret_ty = if let Some(rt) = return_type {
+        let declared_ret_ty = if let Some(rt) = return_type {
             match resolve_type_expr(&rt.node, Some(&self.structs), Some(&self.enums)) {
-                Some(ty) => {
-                    if !body_ty.is_error() && !ty.is_error() && body_ty != ty {
-                        self.error(
-                            ErrorCode::E0125,
-                            format!("closure body returns `{body_ty}` but return type is `{ty}`"),
-                            body.span.clone(),
-                        );
-                    }
-                    ty
-                }
+                Some(ty) => Some(ty),
                 None => {
                     self.error(
                         ErrorCode::E0127,
                         "unknown closure return type".to_string(),
                         rt.span.clone(),
                     );
-                    body_ty
+                    None
                 }
             }
+        } else {
+            None
+        };
+
+        let saved_return_type = self.current_return_type.clone();
+        let saved_tail_hint = self.fn_body_tail_hint.clone();
+        if let Some(ty) = &declared_ret_ty {
+            self.current_return_type = ty.clone();
+            self.fn_body_tail_hint = Some(ty.clone());
+        } else {
+            self.current_return_type = Ty::Unit;
+            self.fn_body_tail_hint = None;
+        }
+
+        let body_ty = self.check_expr(body);
+
+        self.current_return_type = saved_return_type;
+        self.fn_body_tail_hint = saved_tail_hint;
+        self.pop_scope();
+        self.capture_contexts.pop();
+
+        let body_has_return = if let Expr::Block { stmts, .. } = &body.node {
+            stmts
+                .last()
+                .is_some_and(|s| matches!(s.node, Stmt::Return(_)))
+        } else {
+            false
+        };
+        let ret_ty = if let Some(ty) = declared_ret_ty {
+            if !body_has_return && !body_ty.is_error() && !ty.is_error() && body_ty != ty {
+                self.error(
+                    ErrorCode::E0125,
+                    format!("closure body returns `{body_ty}` but return type is `{ty}`"),
+                    body.span.clone(),
+                );
+            }
+            ty
         } else {
             body_ty
         };
@@ -1051,5 +1210,29 @@ impl Checker {
                 def_ty
             }
         }
+    }
+}
+
+fn const_number(expr: &Expr) -> Option<f64> {
+    match expr {
+        Expr::IntLit(n) => Some(*n as f64),
+        Expr::FloatLit(n) => Some(*n),
+        Expr::UnaryOp {
+            op: UnaryOp::Neg,
+            expr,
+        } => const_number(&expr.node).map(|n| -n),
+        Expr::BinaryOp { left, op, right } => {
+            let lhs = const_number(&left.node)?;
+            let rhs = const_number(&right.node)?;
+            match op {
+                BinOp::Add => Some(lhs + rhs),
+                BinOp::Sub => Some(lhs - rhs),
+                BinOp::Mul => Some(lhs * rhs),
+                BinOp::Div => Some(lhs / rhs),
+                BinOp::Mod => Some(lhs % rhs),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }

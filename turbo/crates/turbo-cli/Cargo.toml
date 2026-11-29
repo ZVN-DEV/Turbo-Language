@@ -15,6 +15,7 @@ name = "turbolang"
 path = "src/main.rs"
 
 [dependencies]
+turbo-frontend = { version = "0.16.0", path = "../turbo-frontend" }
 turbo-lexer = { version = "0.16.0", path = "../turbo-lexer" }
 turbo-ast = { version = "0.16.0", path = "../turbo-ast" }
 turbo-parser = { version = "0.16.0", path = "../turbo-parser" }

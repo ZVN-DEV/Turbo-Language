@@ -1,0 +1,13 @@
+fn mix(value: u32, round: u32) -> u32 {
+    value * (1664525 as u32) + (1013904223 as u32) + (round % (97 as u32))
+}
+
+fn main() {
+    let mut acc: u32 = 2166136261
+    let mut i: u32 = 0
+    while i < 25000000 {
+        acc = mix(acc, i)
+        i += 1
+    }
+    print(acc)
+}

@@ -1,0 +1,6 @@
+function main(): void {
+  const names = ["Ava", "Bo"];
+  for (const name of names) {
+    print(name);
+  }
+}

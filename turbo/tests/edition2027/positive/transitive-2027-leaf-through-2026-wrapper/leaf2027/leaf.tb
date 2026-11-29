@@ -1,0 +1,3 @@
+export function leaf_value(): number {
+  return 7 / 2;
+}

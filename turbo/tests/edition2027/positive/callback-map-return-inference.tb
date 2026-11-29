@@ -1,0 +1,20 @@
+type Box = {
+  value: number;
+  items: number[];
+};
+
+function half(x: number): number {
+  return x / 2;
+}
+
+function main(): void {
+  const values = [4, 8];
+  const box: Box = { value: 1.5, items: [10, 20] };
+  const helper = values.map((x) => half(x));
+  const field = values.map((x) => box.value + x);
+  const index = values.map((x) => box.items[1] + x);
+  print(helper[0]);
+  print(helper[1]);
+  print(field[0]);
+  print(index[0]);
+}

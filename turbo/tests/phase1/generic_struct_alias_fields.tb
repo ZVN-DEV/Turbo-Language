@@ -1,0 +1,12 @@
+struct Box<T> {
+    item: T,
+}
+
+fn main() {
+    let a = Box { item: "x" + "y" }
+    let b = a
+    print(b.item)
+
+    let { item } = b
+    print(item)
+}

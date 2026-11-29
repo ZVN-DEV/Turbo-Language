@@ -5,8 +5,10 @@ import contextlib
 import io
 import math
 import os
+import shutil
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -141,6 +143,34 @@ class ProcessTests(unittest.TestCase):
 
 
 class OracleTests(unittest.TestCase):
+    def test_batched_fib_oracle_matches_recursive_holdouts(self):
+        def recursive(n):
+            return n if n <= 1 else recursive(n - 1) + recursive(n - 2)
+        for size in range(2, 9):
+            for rounds in (1, 2, 5, 17):
+                checksum = 0
+                for step in range(rounds):
+                    checksum = (checksum * 65599 + recursive(size - 2 + (checksum + step) % 3)) % 1_000_000_007
+                self.assertEqual(ev.fib_oracle(size, rounds), f"{checksum}\n{rounds}\n{size}\n".encode())
+        for size, rounds in ((1, 1), (41, 1), (40, 0), (40, 65)):
+            with self.assertRaises(ValueError):
+                ev.fib_oracle(size, rounds)
+
+    def test_fib_batch_contract_is_versioned_bounded_and_source_pinned(self):
+        manifest = ev.load_manifest()
+        self.assertEqual(manifest["suite_version"], "g2.1-v8")
+        case = manifest["cases"]["fib"]
+        self.assertIn("batched", case["turbo_source"])
+        self.assertEqual(case["environment"], dict(TURBO_BENCH_SIZE="40", TURBO_BENCH_STEPS="16"))
+        for parameters in ({}, {"TURBO_BENCH_SIZE": "1", "TURBO_BENCH_STEPS": "16"},
+                           {"TURBO_BENCH_SIZE": "40", "TURBO_BENCH_STEPS": "65"}):
+            with tempfile.TemporaryDirectory() as temp:
+                case["environment"] = parameters
+                path = Path(temp) / "manifest.json"
+                path.write_text(json.dumps(manifest))
+                with self.assertRaisesRegex(ValueError, "fib parameters"):
+                    ev.load_manifest(path)
+
     def test_rust_host_selection_fails_closed(self):
         self.assertEqual(ev.rust_host_target("rustc 1.90\nhost: aarch64-apple-darwin\n"),
                          "aarch64-apple-darwin")
@@ -515,6 +545,8 @@ class EvidenceTests(unittest.TestCase):
             code, report, _ = self.invoke(Path(temp) / "run", check=True, case="json_transform")
             self.assertEqual(code, 3)
             self.assertEqual(report["qualification"]["status"], "incomplete")
+            self.assertIsNone(report["tools"]["compiler_build_receipt"])
+            self.assertIn("compiler source provenance not independently attested", report["qualification"]["blockers"])
             self.assertIn("json_transform: equivalent parse-once JSON and counter-entry API paths remain unimplemented",
                           report["qualification"]["blockers"])
 
@@ -566,6 +598,137 @@ class EvidenceTests(unittest.TestCase):
                 report = json.loads((output / "report.json").read_text())
                 self.assertEqual(report["qualification"]["status"], "not_evaluated")
                 self.assertEqual((output / "samples.jsonl").read_text(), "")
+
+
+class AttestationTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.git("init", "-q")
+        self.source = self.root / "turbo/crates/turbo-cli/src/main.rs"
+        self.source.parent.mkdir(parents=True)
+        self.source.write_text("fn main() {}\n")
+        self.git("add", ".")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+        self.binary = self.root / "artifact/turbolang"
+        self.binary.parent.mkdir()
+        self.binary.write_bytes(b"compiler")
+        self.root_patch = patch.object(ev, "ROOT", self.root)
+        self.root_patch.start()
+        self.addCleanup(self.root_patch.stop)
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.root, check=True, capture_output=True)
+
+    def build(self):
+        artifact = dict(reason="compiler-artifact", target=dict(kind=["bin"], name="turbolang",
+                        src_path=str(self.source)), executable=str(self.binary), fresh=False)
+        with patch.object(ev, "run_process", return_value=dict(status="ok", stdout=json.dumps(artifact), stderr="")), \
+             patch.object(ev, "compiler_toolchain", return_value=dict(rust="rustc test", cargo="cargo test", cc="cc test")):
+            return ev.build_compiler_attestation(self.root / "target")
+
+    def test_receipt_binds_source_artifact_command_and_toolchain(self):
+        receipt = self.build()
+        self.assertEqual(receipt["source"]["files"]["turbo/crates/turbo-cli/src/main.rs"], ev.file_digest(self.source))
+        self.assertEqual(receipt["binary_sha256"], ev.file_digest(self.binary))
+        self.assertIn("--locked", receipt["command"])
+        self.assertEqual(receipt["artifact"]["target"]["name"], "turbolang")
+        self.assertEqual(receipt["toolchain"]["rust"], "rustc test")
+        ev.verify_compiler_attestation(receipt, self.binary)
+
+    def test_postbuild_source_binary_and_revision_changes_fail_closed(self):
+        for change in ("source", "binary", "revision", "receipt"):
+            with self.subTest(change=change):
+                receipt = self.build()
+                if change == "source":
+                    self.source.write_text("changed")
+                elif change == "binary":
+                    self.binary.write_bytes(b"changed")
+                elif change == "revision":
+                    receipt["source"]["revision"] = "0" * 40
+                else:
+                    receipt["source"]["files"] = {}
+                with self.assertRaises(ev.EvaluationError):
+                    ev.verify_compiler_attestation(receipt, self.binary)
+                self.source.write_text("fn main() {}\n")
+                self.binary.write_bytes(b"compiler")
+
+    def test_dirty_and_untracked_compiler_inputs_rejected_but_evidence_allowed(self):
+        receipt = self.build()
+        output = self.root / "benchmarks/results/new-run/report.json"
+        output.parent.mkdir(parents=True)
+        output.write_text("{}")
+        ev.verify_compiler_attestation(receipt, self.binary)
+        untracked = self.source.with_name("injected.rs")
+        untracked.write_text("// untracked compiler input")
+        with self.assertRaisesRegex(ev.EvaluationError, "untracked"):
+            ev.verify_compiler_attestation(receipt, self.binary)
+        self.git("add", str(untracked.relative_to(self.root)))
+        with self.assertRaisesRegex(ev.EvaluationError, "clean"):
+            ev.build_compiler_attestation(self.root / "target")
+
+
+    def test_missing_or_wrong_cargo_artifact_is_not_attestation(self):
+        for output in ("", json.dumps(dict(reason="compiler-artifact", target=dict(kind=["bin"],
+                        name="other", src_path=str(self.source)), executable=str(self.binary)))):
+            with patch.object(ev, "run_process", return_value=dict(status="ok", stdout=output, stderr="")), \
+                 patch.object(ev, "compiler_toolchain", return_value=dict(rust="test", cargo="test", cc="test")), \
+                 self.assertRaises(ev.EvaluationError):
+                ev.build_compiler_attestation(self.root / "target")
+
+    def test_ignored_injected_source_and_cached_artifact_fail_closed(self):
+        receipt = self.build()
+        (self.root / ".git/info/exclude").write_text("injected.rs\n")
+        self.source.with_name("injected.rs").write_text("// ignored is still source")
+        with self.assertRaisesRegex(ev.EvaluationError, "untracked"):
+            ev.verify_compiler_attestation(receipt, self.binary)
+        self.source.with_name("injected.rs").unlink()
+        target = self.root / "target"
+        target.mkdir()
+        (target / "stale-binary").write_bytes(b"not a fresh build")
+        with self.assertRaisesRegex(ev.EvaluationError, "new/empty"):
+            ev.build_compiler_attestation(target)
+
+    def test_source_edit_during_build_rejected(self):
+        def mutate(*args, **kwargs):
+            self.source.write_text("changed during build")
+            artifact = dict(reason="compiler-artifact", target=dict(kind=["bin"], name="turbolang",
+                            src_path=str(self.source)), executable=str(self.binary), fresh=False)
+            return dict(status="ok", stdout=json.dumps(artifact), stderr="")
+        with patch.object(ev, "run_process", side_effect=mutate), \
+             patch.object(ev, "compiler_toolchain", return_value=dict(rust="test", cargo="test", cc="test")), \
+             self.assertRaisesRegex(ev.EvaluationError, "clean"):
+            ev.build_compiler_attestation(self.root / "target")
+
+
+@unittest.skipUnless(os.environ.get("TURBO_EVALUATOR_TEST_COMPILER") and shutil.which("rustc"),
+                     "set TURBO_EVALUATOR_TEST_COMPILER for small native holdout checks")
+class NativeBatchedFibTests(unittest.TestCase):
+    def test_matched_native_and_jit_holdouts_and_invalid_bounds(self):
+        compiler = str(Path(os.environ["TURBO_EVALUATOR_TEST_COMPILER"]).resolve())
+        spec = ev.load_manifest()["cases"]["fib"]
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            turbo = work / "turbo-fib"
+            rust = work / "rust-fib"
+            source = ev.source_path(spec["turbo_source"])
+            built = ev.run_process([compiler, "build", source, "-o", turbo], timeout_s=180)
+            self.assertEqual(built["status"], "ok", built)
+            built = ev.run_process([shutil.which("rustc"), "-C", "opt-level=3", "-C",
+                                    "overflow-checks=off", ev.source_path(spec["rust_source"]), "-o", rust], timeout_s=180)
+            self.assertEqual(built["status"], "ok", built)
+            commands = ([str(turbo)], [str(rust)], [compiler, "run", str(source)])
+            for size, rounds in ((2, 1), (3, 2), (7, 17), (8, 64)):
+                env = dict(os.environ, TURBO_BENCH_SIZE=str(size), TURBO_BENCH_STEPS=str(rounds))
+                for command in commands:
+                    with self.subTest(size=size, rounds=rounds, command=command):
+                        ev.check_output(ev.run_process(command, env=env), ev.fib_oracle(size, rounds))
+            for size, rounds in ((1, 1), (41, 1), (4, 0), (4, 65)):
+                env = dict(os.environ, TURBO_BENCH_SIZE=str(size), TURBO_BENCH_STEPS=str(rounds))
+                for command in commands:
+                    with self.subTest(size=size, rounds=rounds, command=command):
+                        self.assertNotEqual(ev.run_process(command, env=env)["status"], "ok")
 
 
 if __name__ == "__main__":

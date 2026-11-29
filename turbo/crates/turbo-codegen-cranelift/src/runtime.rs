@@ -3,11 +3,12 @@
 //! All `extern "C" fn rt_*` functions live here. They are completely
 //! standalone — no Cranelift types, no `Ctx`, no compiler state.
 
+use crate::layout::ByteBufferLayout;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::sync::{
     atomic::{AtomicI64, Ordering},
-    Mutex,
+    Mutex, OnceLock,
 };
 
 const F64_FORMAT: &[u8] = b"%.15g\0";
@@ -138,6 +139,58 @@ mod cstd {
     }
 }
 
+fn format_ts_number(n: f64) -> String {
+    if n.is_nan() {
+        return "NaN".to_string();
+    }
+    if n == f64::INFINITY {
+        return "Infinity".to_string();
+    }
+    if n == f64::NEG_INFINITY {
+        return "-Infinity".to_string();
+    }
+    let n = if n == 0.0 { 0.0 } else { n };
+    let abs = n.abs();
+    let mut s = if abs != 0.0 && !(1e-6..1e21).contains(&abs) {
+        format!("{n:e}")
+    } else {
+        n.to_string()
+    };
+    normalize_ts_number_text(&mut s);
+    s
+}
+
+fn normalize_ts_number_text(s: &mut String) {
+    if let Some(e_pos) = s.find('e').or_else(|| s.find('E')) {
+        let mut mantissa = s[..e_pos].to_string();
+        let exponent = &s[e_pos + 1..];
+        trim_fraction_zeros(&mut mantissa);
+
+        let (negative, digits) = match exponent.as_bytes().first() {
+            Some(b'-') => (true, &exponent[1..]),
+            Some(b'+') => (false, &exponent[1..]),
+            _ => (false, exponent),
+        };
+        let digits = digits.trim_start_matches('0');
+        let digits = if digits.is_empty() { "0" } else { digits };
+        let sign = if negative && digits != "0" { '-' } else { '+' };
+        *s = format!("{mantissa}e{sign}{digits}");
+    } else {
+        trim_fraction_zeros(s);
+    }
+}
+
+fn trim_fraction_zeros(s: &mut String) {
+    if s.contains('.') {
+        while s.ends_with('0') {
+            s.pop();
+        }
+        if s.ends_with('.') {
+            s.pop();
+        }
+    }
+}
+
 fn format_f64(n: f64) -> String {
     let n = if n == 0.0 { 0.0 } else { n };
     let mut buf = [0 as libc::c_char; 64];
@@ -219,23 +272,33 @@ fn rc_alloc(data_size: usize, cap: i64) -> *mut u8 {
 // allocation pointer and its Layout here. When rt_release drops the
 // refcount to zero, the registry is consulted to safely deallocate.
 
-thread_local! {
-    pub(crate) static ALLOC_REGISTRY: RefCell<HashMap<usize, std::alloc::Layout>> =
-        RefCell::new(HashMap::new());
+static ALLOC_REGISTRY: OnceLock<Mutex<HashMap<usize, std::alloc::Layout>>> = OnceLock::new();
+
+fn alloc_registry() -> &'static Mutex<HashMap<usize, std::alloc::Layout>> {
+    ALLOC_REGISTRY.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Register a raw allocation pointer and its layout for later deallocation.
 fn register_alloc(raw_ptr: *mut u8, layout: std::alloc::Layout) {
     #[cfg(feature = "allocation-profile")]
     crate::allocation_profile::allocation(raw_ptr, layout.size());
-    ALLOC_REGISTRY.with(|reg| {
-        reg.borrow_mut().insert(raw_ptr as usize, layout);
-    });
+    alloc_registry()
+        .lock()
+        .unwrap()
+        .insert(raw_ptr as usize, layout);
 }
 
 /// Remove and return the layout for a raw allocation pointer.
 fn unregister_alloc(raw_ptr: *mut u8) -> Option<std::alloc::Layout> {
-    ALLOC_REGISTRY.with(|reg| reg.borrow_mut().remove(&(raw_ptr as usize)))
+    alloc_registry().lock().unwrap().remove(&(raw_ptr as usize))
+}
+
+#[cfg(test)]
+pub(crate) fn alloc_registry_contains(raw_ptr: *mut u8) -> bool {
+    alloc_registry()
+        .lock()
+        .unwrap()
+        .contains_key(&(raw_ptr as usize))
 }
 
 // ── Legacy thread-local string arena ─────────────────────────────────
@@ -335,6 +398,10 @@ pub(crate) extern "C" fn rt_print_f64(n: f64) {
     println!("{}", format_f64(n));
 }
 
+pub(crate) extern "C" fn rt_fmod(lhs: f64, rhs: f64) -> f64 {
+    lhs % rhs
+}
+
 pub(crate) extern "C" fn rt_print_bool(b: i8) {
     println!("{}", if b != 0 { "true" } else { "false" });
 }
@@ -412,6 +479,222 @@ pub(crate) extern "C" fn rt_int_overflow() {
         "integer overflow",
         "the result does not fit in a 64-bit signed integer; check the operands' magnitude",
     );
+}
+
+// Compact byte buffers share ARC's [capacity][refcount][length] header,
+// but use one byte per payload element, never the ordinary array slot ABI.
+fn buffer_size(value: f64) -> usize {
+    if !value.is_finite()
+        || value < 0.0
+        || value.fract() != 0.0
+        || value >= (isize::MAX - 24) as f64
+    {
+        runtime_error(
+            "E0604",
+            "invalid Buffer length or capacity",
+            "use a finite nonnegative integer that fits the native allocation size",
+        );
+    }
+    value as usize
+}
+
+fn buffer_index(index: f64, len: i64) -> usize {
+    if !index.is_finite() || index.fract() != 0.0 {
+        runtime_error(
+            "E0602",
+            "Buffer index must be a finite integer",
+            "use an integer index within the Buffer length",
+        );
+    }
+    if index < 0.0 || index >= len as f64 {
+        array_oob(index as i64, len);
+    }
+    index as usize
+}
+
+fn buffer_alloc_capacity(len: usize, cap: usize) -> *mut u8 {
+    let layout = ByteBufferLayout::allocation_layout(cap).unwrap_or_else(|_| {
+        runtime_error(
+            "E0604",
+            "Buffer allocation overflow",
+            "reduce the requested capacity",
+        )
+    });
+    let raw = unsafe { std::alloc::alloc_zeroed(layout) };
+    if raw.is_null() {
+        std::alloc::handle_alloc_error(layout);
+    }
+    register_alloc(raw, layout);
+    unsafe {
+        *(raw as *mut i64) = cap as i64;
+        *(raw.add(8) as *mut i64) = 1;
+        *(raw.add(16) as *mut i64) = len as i64;
+        raw.add(16)
+    }
+}
+
+pub(crate) extern "C" fn rt_buffer_alloc(len: f64) -> *mut u8 {
+    let len = buffer_size(len);
+    buffer_alloc_capacity(len, len)
+}
+
+pub(crate) extern "C" fn rt_buffer_get(buffer: *const u8, index: f64) -> i64 {
+    let len = unsafe { *(buffer as *const i64) };
+    let index = buffer_index(index, len);
+    unsafe { *buffer.add(8 + index) as i64 }
+}
+
+// Borrow the input. The compiler releases a replaced binding or its pin.
+pub(crate) extern "C" fn rt_buffer_reserve(buffer: *mut u8, capacity: f64) -> *mut u8 {
+    let requested = buffer_size(capacity);
+    let cap = unsafe { *(buffer.offset(ByteBufferLayout::CAPACITY_OFFSET as isize) as *const i64) }
+        as usize;
+    if requested <= cap {
+        return buffer;
+    }
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    let target = buffer_alloc_capacity(len, requested);
+    unsafe {
+        std::ptr::copy_nonoverlapping(buffer.add(8), target.add(8), len);
+    }
+    target
+}
+
+fn buffer_make_unique(buffer: *mut u8, capacity: usize) -> *mut u8 {
+    let cap = unsafe { *(buffer.offset(ByteBufferLayout::CAPACITY_OFFSET as isize) as *const i64) }
+        as usize;
+    let rc = unsafe {
+        (*(buffer.offset(ByteBufferLayout::REFCOUNT_OFFSET as isize) as *const AtomicI64))
+            .load(Ordering::Acquire)
+    };
+    if rc == 1 && capacity <= cap {
+        return buffer;
+    }
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    let target = buffer_alloc_capacity(len, capacity.max(cap));
+    unsafe {
+        std::ptr::copy_nonoverlapping(buffer.add(8), target.add(8), len);
+    }
+    target
+}
+
+/// Borrow the owner's reference; the compiler releases it only if replaced.
+pub(crate) extern "C" fn rt_buffer_unique_for_view(buffer: *mut u8) -> *mut u8 {
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    buffer_make_unique(buffer, len)
+}
+
+pub(crate) extern "C" fn rt_buffer_set(buffer: *mut u8, index: f64, value: i64) -> *mut u8 {
+    let len = unsafe { *(buffer as *const i64) };
+    let index = buffer_index(index, len);
+    let target = buffer_make_unique(buffer, len as usize);
+    unsafe {
+        *target.add(8 + index) = value as u8;
+    }
+    target
+}
+
+pub(crate) extern "C" fn rt_buffer_push(buffer: *mut u8, value: i64) -> *mut u8 {
+    let len = unsafe { *(buffer as *const i64) } as usize;
+    let cap = unsafe { *(buffer.sub(16) as *const i64) } as usize;
+    let next = len
+        .checked_add(1)
+        .filter(|n| *n < (isize::MAX - 24) as usize)
+        .unwrap_or_else(|| {
+            runtime_error("E0603", "Buffer push overflow", "reduce the Buffer length")
+        });
+    let capacity = if next > cap {
+        cap.saturating_mul(2)
+            .max(4)
+            .max(next)
+            .min((isize::MAX - 25) as usize)
+    } else {
+        cap
+    };
+    let target = buffer_make_unique(buffer, capacity);
+    unsafe {
+        *target.add(8 + len) = value as u8;
+        *(target as *mut i64) = next as i64;
+    }
+    target
+}
+
+#[cfg(test)]
+mod byte_buffer_tests {
+    use super::*;
+
+    #[test]
+    fn mutable_view_barrier_borrows_preserves_capacity_and_copies_nonunique_headers() {
+        let initial = rt_buffer_alloc(3.0);
+        let owner = rt_buffer_reserve(initial, 64.0);
+        rt_release(initial);
+        assert_eq!(rt_buffer_unique_for_view(owner), owner);
+        unsafe {
+            *owner.add(8) = 7;
+        }
+        rt_retain(owner);
+        let unique = rt_buffer_unique_for_view(owner);
+        assert_ne!(unique, owner);
+        unsafe {
+            assert_eq!(
+                *(owner.sub(8) as *const i64),
+                2,
+                "barrier does not consume the source"
+            );
+            assert_eq!(*(unique.sub(8) as *const i64), 1);
+            assert_eq!(*(unique.sub(16) as *const i64), 64);
+            *unique.add(8) = 9;
+        }
+        assert_eq!(rt_buffer_get(owner, 0.0), 7);
+        assert_eq!(rt_buffer_get(unique, 0.0), 9);
+        rt_release(owner);
+        rt_release(owner);
+        rt_release(unique);
+        // The JIT allocator uses heap headers, but a non-unique/sentinel header
+        // must never be treated as writable backing by the shared algorithm.
+        let source = rt_buffer_alloc(0.0);
+        for marker in [i64::MAX, i64::MAX - 1] {
+            unsafe {
+                *(source.sub(8) as *mut i64) = marker;
+            }
+            let copied = rt_buffer_unique_for_view(source);
+            assert_ne!(copied, source);
+            rt_release(copied);
+        }
+        unsafe {
+            *(source.sub(8) as *mut i64) = 1;
+        }
+        rt_release(source);
+    }
+
+    #[test]
+    fn compact_payload_capacity_and_cow_use_common_arc_ownership() {
+        let original = rt_buffer_alloc(3.0);
+        let layout = alloc_registry().lock().unwrap()[&(unsafe { original.sub(16) } as usize)];
+        assert_eq!(layout.size(), 27);
+        unsafe {
+            assert_eq!(std::slice::from_raw_parts(original.add(8), 3), &[0, 0, 0]);
+        }
+        let original = rt_buffer_set(original, 1.0, 255);
+        let reserved = rt_buffer_reserve(original, 64.0);
+        assert_ne!(original, reserved);
+        rt_release(original);
+        let appended = rt_buffer_push(reserved, 7);
+        assert_eq!(reserved, appended);
+        assert_eq!(rt_array_len(appended), 4);
+        rt_retain(appended);
+        let private = rt_buffer_set(appended, 1.0, 42);
+        assert_ne!(private, appended);
+        assert_eq!(rt_buffer_get(appended, 1.0), 255);
+        assert_eq!(rt_buffer_get(private, 1.0), 42);
+        unsafe {
+            assert_eq!(*(private.sub(16) as *const i64), 64);
+        }
+        // set borrows its input: the caller owns both existing references.
+        rt_release(appended);
+        rt_release(appended);
+        rt_release(private);
+    }
 }
 
 pub(crate) extern "C" fn rt_array_alloc(len: i64) -> *mut u8 {
@@ -519,7 +802,8 @@ pub(crate) extern "C" fn rt_array_push(arr: *const u8, value: i64) -> *mut u8 {
     };
 
     // Check if we can grow in place (sole owner + capacity available)
-    let rc = unsafe { *(arr.sub(8) as *const i64) };
+    let rc_ptr = unsafe { arr.sub(8) as *const std::sync::atomic::AtomicI64 };
+    let rc = unsafe { (*rc_ptr).load(std::sync::atomic::Ordering::Acquire) };
     let cap = unsafe { *(arr.sub(16) as *const i64) } as usize;
 
     if rc == 1 && cap > old_len {
@@ -531,13 +815,20 @@ pub(crate) extern "C" fn rt_array_push(arr: *const u8, value: i64) -> *mut u8 {
         return arr as *mut u8;
     }
 
-    // Slow path: allocate with doubled capacity
-    let new_cap = if cap > 0 { cap * 2 } else { 4 };
+    // Sharing requires a copy, not growth. Keep spare capacity and grow only
+    // when full, otherwise persistent aliases double capacity on every push.
+    let new_cap = if cap > old_len {
+        cap
+    } else if cap > 0 {
+        cap.checked_mul(2).unwrap_or(new_len)
+    } else {
+        4
+    };
     let new_cap = new_cap.max(new_len);
-    let layout = match checked_array_layout(new_cap) {
-        Some(l) => l,
+    let (new_cap, layout) = match checked_array_layout(new_cap) {
+        Some(l) => (new_cap, l),
         None => match checked_array_layout(new_len) {
-            Some(l) => l,
+            Some(l) => (new_len, l),
             None => {
                 eprintln!(
                     "runtime error: array allocation overflow (length {})",
@@ -572,6 +863,86 @@ pub(crate) extern "C" fn rt_array_push(arr: *const u8, value: i64) -> *mut u8 {
     // (`let b = xs; xs.push(v)`) it freed an array `b` still pointed at — a
     // use-after-free. Leaving the refcount alone makes both cases correct.
     new_data
+}
+
+#[cfg(test)]
+mod array_capacity_tests {
+    use super::*;
+
+    #[test]
+    fn shared_push_stays_stable_while_another_holder_updates_refcounts() {
+        use std::sync::{Arc, Barrier};
+        for _ in 0..32 {
+            let empty = rt_array_alloc(0);
+            let array = rt_array_push(empty, 7);
+            rt_release(empty);
+            rt_retain(array);
+            // The worker owns its retained reference until all its operations
+            // finish. The parent keeps its original owner alive until join.
+            let address = array as usize;
+            let barrier = Arc::new(Barrier::new(2));
+            let worker_barrier = Arc::clone(&barrier);
+            let worker = std::thread::spawn(move || {
+                let array = address as *mut u8;
+                worker_barrier.wait();
+                for _ in 0..1024 {
+                    rt_retain(array);
+                    std::thread::yield_now();
+                    rt_release(array);
+                }
+                rt_release(array);
+            });
+            barrier.wait();
+            for value in 0..1024 {
+                let len = rt_array_len(array);
+                let next = rt_array_push(array, value);
+                assert_eq!(rt_array_len(next), len + 1);
+                assert_eq!(rt_array_get(next, 0), 7);
+                assert_eq!(rt_array_get(next, len), value);
+                if next != array {
+                    rt_release(next);
+                }
+            }
+            worker.join().unwrap();
+            let rc = unsafe { &*array.sub(8).cast::<std::sync::atomic::AtomicI64>() };
+            assert_eq!(rc.load(std::sync::atomic::Ordering::Acquire), 1);
+            rt_release(array);
+        }
+        // This bounded stress check is not a data-race detector or proof of
+        // absence of UB; the source-level atomic access is the actual repair.
+    }
+
+    #[test]
+    fn shared_push_preserves_spare_capacity_and_borrowed_input() {
+        let empty = rt_array_alloc(0);
+        let mut array = rt_array_push(empty, 7);
+        rt_release(empty);
+        assert_eq!(unsafe { *(array.sub(16) as *const i64) }, 4);
+        for value in 1..=512 {
+            rt_retain(array);
+            let old_len = rt_array_len(array);
+            let old_cap = unsafe { *(array.sub(16) as *const i64) };
+            let next = rt_array_push(array, value);
+            assert_ne!(array, next);
+            assert_eq!(unsafe { *(array.sub(8) as *const i64) }, 2);
+            assert_eq!(rt_array_len(array), old_len);
+            let new_cap = unsafe { *(next.sub(16) as *const i64) };
+            assert_eq!(
+                new_cap,
+                if old_cap > old_len {
+                    old_cap
+                } else {
+                    old_cap * 2
+                }
+            );
+            assert!(new_cap <= 2 * (old_len + 1).max(2));
+            assert_eq!(rt_array_get(next, old_len), value);
+            rt_release(array);
+            rt_release(array);
+            array = next;
+        }
+        rt_release(array);
+    }
 }
 
 pub(crate) extern "C" fn rt_str_len(s: *const u8) -> i64 {
@@ -779,6 +1150,12 @@ pub(crate) extern "C" fn rt_f64_to_str(n: f64) -> *const u8 {
     arena_str(c)
 }
 
+pub(crate) extern "C" fn rt_ts_number_text(n: f64) -> *const u8 {
+    let s = format_ts_number(n);
+    let c = cstring_or_empty(s);
+    arena_str(c)
+}
+
 pub(crate) extern "C" fn rt_bool_to_str(b: i8) -> *const u8 {
     let s = if b != 0 { "true" } else { "false" };
     let c = cstring_or_empty(s);
@@ -887,13 +1264,46 @@ pub(crate) extern "C" fn rt_option_value(opt: *const u8) -> i64 {
 
 // ── Standard library runtime functions ──────────────────────────────
 
+extern "C" {
+    fn turbo_unicode_case(
+        s: *const u8,
+        n: usize,
+        upper: std::ffi::c_int,
+        out: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+    ) -> std::ffi::c_int;
+    fn turbo_unicode_trim(
+        s: *const u8,
+        n: usize,
+        start: *mut usize,
+        end: *mut usize,
+    ) -> std::ffi::c_int;
+    fn turbo_unicode_validate(s: *const u8, n: usize, count: *mut usize) -> std::ffi::c_int;
+}
+
+fn unicode_check(status: std::ffi::c_int) {
+    if status != 0 {
+        let reason = if status == 1 {
+            "invalid UTF-8 (NUL-free strings required)"
+        } else {
+            "output size overflow"
+        };
+        eprintln!("runtime error: {reason} in Unicode string operation");
+        std::process::exit(1);
+    }
+}
+
+fn unicode_text(input: &std::ffi::CStr) -> &str {
+    let bytes = input.to_bytes();
+    let mut count = 0;
+    unicode_check(unsafe { turbo_unicode_validate(bytes.as_ptr(), bytes.len(), &mut count) });
+    std::str::from_utf8(bytes).expect("shared engine validated UTF-8")
+}
+
 pub(crate) extern "C" fn rt_str_split(s: *const u8, sep: *const u8) -> *mut u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let sep = unsafe { std::ffi::CStr::from_ptr(sep as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
+    let s = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
+    let sep = unicode_text(unsafe { std::ffi::CStr::from_ptr(sep.cast()) });
     let parts: Vec<&str> = s.split(sep).collect();
     let len = parts.len() as i64;
     let layout = match checked_array_layout(len as usize) {
@@ -928,30 +1338,109 @@ pub(crate) extern "C" fn rt_str_split(s: *const u8, sep: *const u8) -> *mut u8 {
 }
 
 pub(crate) extern "C" fn rt_str_trim(s: *const u8) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let trimmed = s.trim();
-    let cs = cstring_or_empty(trimmed);
+    let bytes = unsafe { std::ffi::CStr::from_ptr(s.cast()) }.to_bytes();
+    let (mut start, mut end) = (0, 0);
+    unicode_check(unsafe { turbo_unicode_trim(bytes.as_ptr(), bytes.len(), &mut start, &mut end) });
+    let cs = cstring_or_empty(&bytes[start..end]);
     arena_str(cs)
+}
+
+fn unicode_case(s: *const u8, upper: bool) -> *const u8 {
+    let bytes = unsafe { std::ffi::CStr::from_ptr(s.cast()) }.to_bytes();
+    let mut len = 0;
+    unicode_check(unsafe {
+        turbo_unicode_case(
+            bytes.as_ptr(),
+            bytes.len(),
+            i32::from(upper),
+            std::ptr::null_mut(),
+            0,
+            &mut len,
+        )
+    });
+    let mut output = Vec::new();
+    if output.try_reserve_exact(len).is_err() {
+        eprintln!("turbo: fatal: memory allocation failed");
+        std::process::exit(1);
+    }
+    output.resize(len, 0);
+    unicode_check(unsafe {
+        turbo_unicode_case(
+            bytes.as_ptr(),
+            bytes.len(),
+            i32::from(upper),
+            output.as_mut_ptr(),
+            len,
+            &mut len,
+        )
+    });
+    arena_str(cstring_or_empty(output))
 }
 
 pub(crate) extern "C" fn rt_str_upper(s: *const u8) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let upper = s.to_uppercase();
-    let cs = cstring_or_empty(upper);
-    arena_str(cs)
+    unicode_case(s, true)
 }
 
 pub(crate) extern "C" fn rt_str_lower(s: *const u8) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
-    let lower = s.to_lowercase();
-    let cs = cstring_or_empty(lower);
-    arena_str(cs)
+    unicode_case(s, false)
+}
+
+#[cfg(test)]
+mod unicode_tests {
+    use super::*;
+
+    #[test]
+    fn jit_rejects_malformed_utf8_explicitly() {
+        const CHILD: &str = "TURBO_TEST_UNICODE_INVALID_CHILD";
+        if let Ok(operation) = std::env::var(CHILD) {
+            let bad = [0xf0, 0x9f, 0];
+            match operation.as_str() {
+                "upper" => {
+                    rt_str_upper(bad.as_ptr());
+                }
+                "lower" => {
+                    rt_str_lower(bad.as_ptr());
+                }
+                "trim" => {
+                    rt_str_trim(bad.as_ptr());
+                }
+                "char_at" => {
+                    rt_str_char_at(bad.as_ptr(), 0);
+                }
+                "split_input" => {
+                    rt_str_split(bad.as_ptr(), c"".as_ptr().cast());
+                }
+                "split_separator" => {
+                    rt_str_split(c"ok".as_ptr().cast(), bad.as_ptr());
+                }
+                _ => panic!("unknown child operation"),
+            }
+            panic!("malformed UTF-8 was accepted");
+        }
+        for operation in [
+            "upper",
+            "lower",
+            "trim",
+            "char_at",
+            "split_input",
+            "split_separator",
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "runtime::unicode_tests::jit_rejects_malformed_utf8_explicitly",
+                    "--nocapture",
+                ])
+                .env(CHILD, operation)
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1), "{operation}: {output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("runtime error: invalid UTF-8"),
+                "{operation}: {output:?}"
+            );
+        }
+    }
 }
 
 pub(crate) extern "C" fn rt_str_starts_with(s: *const u8, prefix: *const u8) -> i8 {
@@ -998,9 +1487,7 @@ pub(crate) extern "C" fn rt_str_replace(s: *const u8, from: *const u8, to: *cons
 }
 
 pub(crate) extern "C" fn rt_str_char_at(s: *const u8, index: i64) -> *const u8 {
-    let s = unsafe { std::ffi::CStr::from_ptr(s as *const std::ffi::c_char) }
-        .to_str()
-        .unwrap_or("");
+    let s = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
     if index < 0 {
         str_index_oob(index, s.chars().count());
     }
@@ -1136,15 +1623,20 @@ pub(crate) extern "C" fn rt_write_file(path: *const u8, content: *const u8) {
 /// try_read_file(path) -> str ! str
 ///
 /// Returns an `ok(contents)` Result on success, or an `err(message)` Result
-/// on any I/O failure. Never panics — this is the fallible counterpart to
+/// on any I/O failure or text that cannot be represented as a Turbo string
+/// (invalid UTF-8 or embedded NUL). This is the fallible counterpart to
 /// `rt_read_file` (v0.8.0 "Safe Core").
 pub(crate) extern "C" fn rt_try_read_file(path: *const u8) -> *mut u8 {
     let path_str = unsafe { std::ffi::CStr::from_ptr(path as *const std::ffi::c_char) }
         .to_str()
         .unwrap_or("");
-    match std::fs::read_to_string(path_str) {
-        Ok(content) => {
-            let cs = cstring_or_empty(content);
+    let contents = std::fs::read_to_string(path_str).and_then(|content| {
+        std::ffi::CString::new(content).map_err(|_| {
+            std::io::Error::new(std::io::ErrorKind::InvalidData, "file contains NUL byte")
+        })
+    });
+    match contents {
+        Ok(cs) => {
             let ptr = arena_str(cs) as i64;
             rt_result_ok(ptr)
         }
@@ -2260,10 +2752,20 @@ pub(crate) struct HttpServer {
     /// Interface to bind to. Defaults to "127.0.0.1"; `rt_http_server_public`
     /// sets this to "0.0.0.0" for opt-in external exposure.
     bind_host: &'static str,
-    routes: Vec<(String, String, RouteHandler, *const u8)>, // (method, path, handler_fn, env_ptr)
+    routes: Vec<HttpRoute>,
+}
+
+#[derive(Clone)]
+pub(crate) struct HttpRoute {
+    pub(crate) method: String,
+    pub(crate) path: String,
+    /// Retained closure record: [fn_ptr, env_ptr, release_env_ptr].
+    pub(crate) closure_record: *const u8,
 }
 
 unsafe impl Send for HttpServer {}
+unsafe impl Send for HttpRoute {}
+unsafe impl Sync for HttpRoute {}
 
 pub(crate) static HTTP_SERVERS: Mutex<Vec<HttpServer>> = Mutex::new(Vec::new());
 const RT_HTTP_MAX_SERVERS: usize = 16;
@@ -2403,8 +2905,7 @@ pub(crate) extern "C" fn rt_http_route(
     server_id: i64,
     method: *const u8,
     path: *const u8,
-    handler: *const u8,
-    env_ptr: *const u8,
+    closure_record: *const u8,
 ) {
     let method = unsafe { std::ffi::CStr::from_ptr(method as *const std::ffi::c_char) }
         .to_str()
@@ -2414,7 +2915,6 @@ pub(crate) extern "C" fn rt_http_route(
         .to_str()
         .unwrap_or("")
         .to_string();
-    let handler: RouteHandler = unsafe { std::mem::transmute(handler) };
 
     let mut servers = HTTP_SERVERS.lock().unwrap();
     if let Some(server) = servers.get_mut(server_id as usize) {
@@ -2425,15 +2925,21 @@ pub(crate) extern "C" fn rt_http_route(
             );
             std::process::exit(1);
         }
-        server.routes.push((method, path, handler, env_ptr));
+        rt_retain(closure_record as *mut u8);
+        server.routes.push(HttpRoute {
+            method,
+            path,
+            closure_record,
+        });
     } else {
         eprintln!("runtime error: invalid HTTP server id {}", server_id);
     }
 }
 
 /// Wrapper to allow sending route data across threads.
-/// Safety: JIT function pointers and env pointers are valid for the process lifetime.
-struct SendableRoutes(Vec<(String, String, RouteHandler, *const u8)>);
+/// Safety: JIT function pointers and retained closure records are valid for the
+/// server route lifetime.
+struct SendableRoutes(Vec<HttpRoute>);
 unsafe impl Send for SendableRoutes {}
 unsafe impl Sync for SendableRoutes {}
 
@@ -2483,10 +2989,7 @@ fn parse_rt_response(resp: &str) -> Option<(u16, &str, &str)> {
 }
 
 /// Handle a single HTTP connection with keep-alive support.
-pub(crate) fn handle_http_connection(
-    stream: std::net::TcpStream,
-    routes: &[(String, String, RouteHandler, *const u8)],
-) {
+pub(crate) fn handle_http_connection(stream: std::net::TcpStream, routes: &[HttpRoute]) {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
 
@@ -2649,8 +3152,8 @@ pub(crate) fn handle_http_connection(
 
         // Find matching route
         let mut matched = false;
-        for (route_method, route_path, handler, env_ptr) in routes {
-            if route_method == method && route_path == path {
+        for route in routes {
+            if route.method == method && route.path == path {
                 let body_str = String::from_utf8_lossy(&body);
                 let req_structured = format!(
                     "{}\x01{}\x01{}\x01{}\x01{}",
@@ -2661,7 +3164,16 @@ pub(crate) fn handle_http_connection(
                     body_str
                 );
                 let req_cstr = cstring_or_empty(req_structured);
-                let response_ptr = handler(*env_ptr, req_cstr.as_ptr() as *const u8);
+                let slots = route.closure_record as *const *const u8;
+                let (handler, env_ptr): (RouteHandler, *const u8) = unsafe {
+                    let fn_ptr = *slots;
+                    let env_ptr = *slots.add(1);
+                    (
+                        std::mem::transmute::<*const u8, RouteHandler>(fn_ptr),
+                        env_ptr,
+                    )
+                };
+                let response_ptr = handler(env_ptr, req_cstr.as_ptr() as *const u8);
 
                 if response_ptr.is_null() {
                     let resp = format!(
@@ -2785,7 +3297,7 @@ pub(crate) extern "C" fn rt_http_listen(server_id: i64) {
         };
         let host = server.bind_host;
         let port = server.port;
-        let routes: Vec<(String, String, RouteHandler, *const u8)> = server.routes.clone();
+        let routes: Vec<HttpRoute> = server.routes.clone();
         (host, port, routes)
     };
 
@@ -2994,6 +3506,7 @@ pub(crate) extern "C" fn rt_spawn_with_args(
     thunk: extern "C" fn(*mut u8) -> i64,
     args_ptr: *mut u8,
     ptr_mask: i64,
+    _fn_mask: i64,
     num_args: i64,
 ) -> *mut u8 {
     let num_args = if num_args < 0 { 0 } else { num_args as usize };
@@ -3007,7 +3520,7 @@ pub(crate) extern "C" fn rt_spawn_with_args(
         }
     }
     // Deep-copy flagged string arguments so they outlive the request arena.
-    for i in 0..num_args {
+    for i in 0..num_args.min(64) {
         if (ptr_mask >> i) & 1 == 1 {
             let s = buf[i + 1] as usize as *const u8;
             if !s.is_null() {
@@ -3638,6 +4151,48 @@ pub(crate) extern "C" fn rt_release(data_ptr: *mut u8) {
         }
         // If not in the registry (e.g. allocated by C runtime or from
         // a different thread), we silently skip — better than UB.
+    }
+}
+
+/// Atomically decrement a heap object's reference count and return whether the
+/// caller became the last owner. Typed releases use this to run child
+/// destructors exactly once before freeing the parent allocation.
+pub(crate) extern "C" fn rt_release_claim(data_ptr: *mut u8) -> i64 {
+    #[cfg(feature = "allocation-profile")]
+    crate::allocation_profile::rc(1);
+    if data_ptr.is_null() {
+        return 0;
+    }
+    let header = unsafe { data_ptr.sub(8) as *mut std::sync::atomic::AtomicI64 };
+    unsafe {
+        if (*header).load(std::sync::atomic::Ordering::Acquire) == RT_RC_IMMORTAL {
+            return 0;
+        }
+    }
+    let prev = unsafe { (*header).fetch_sub(1, std::sync::atomic::Ordering::AcqRel) };
+    #[cfg(feature = "allocation-profile")]
+    crate::allocation_profile::rc(3);
+    if prev == 1 {
+        std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+        1
+    } else {
+        0
+    }
+}
+
+/// Free an allocation after `rt_release_claim` returned true and the caller has
+/// already released nested children. This must not adjust the refcount again.
+pub(crate) extern "C" fn rt_free_claimed(data_ptr: *mut u8) {
+    if data_ptr.is_null() {
+        return;
+    }
+    let raw_ptr = unsafe { data_ptr.sub(16) };
+    if let Some(layout) = unregister_alloc(raw_ptr) {
+        #[cfg(feature = "allocation-profile")]
+        crate::allocation_profile::deallocation(raw_ptr);
+        unsafe {
+            std::alloc::dealloc(raw_ptr, layout);
+        }
     }
 }
 

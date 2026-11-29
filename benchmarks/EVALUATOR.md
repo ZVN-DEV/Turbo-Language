@@ -8,18 +8,26 @@ No compiler optimization is part of this change. Python3.10+ standard library on
 ## Run and test
 
 ```sh
-cargo build --release --manifest-path turbo/Cargo.toml
 python3 -m unittest discover -s benchmarks -p test_evaluator.py -v
+
+# From a clean tracked checkout, observe a fresh local compiler build:
+python3 benchmarks/evaluator.py --build-attestation /tmp/turbo-build-receipt.json \
+  --attestation-target-dir /tmp/turbo-attested-build
 
 # Quick execution/format/oracle check, NOT a performance qualification:
 python3 benchmarks/evaluator.py --samples 2 --batches 1 --warmups 1 --bootstrap 100 \
+  --compiler /tmp/turbo-attested-build/release/turbolang \
+  --compiler-attestation /tmp/turbo-build-receipt.json \
   --output /tmp/turbo-evaluator-smoke
 
 # Three batches of20 measured pairs across the implemented cases:
-python3 benchmarks/evaluator.py --output benchmarks/results/my-new-run
+python3 benchmarks/evaluator.py --compiler /tmp/turbo-attested-build/release/turbolang \
+  --compiler-attestation /tmp/turbo-build-receipt.json --output benchmarks/results/my-new-run
 
 # Explicitly require qualification; currently exits3 (incomplete):
-python3 benchmarks/evaluator.py --cases fib --check --output /tmp/turbo-evaluator-check
+python3 benchmarks/evaluator.py --cases fib --check \
+  --compiler /tmp/turbo-attested-build/release/turbolang \
+  --compiler-attestation /tmp/turbo-build-receipt.json --output /tmp/turbo-evaluator-check
 ```
 
 Output directory must not exist. Existing evidence is never overwritten. Builds
@@ -71,11 +79,45 @@ missing work below is real, not because the numeric limits were relaxed.
 
 The approved targets remain in [the acceptance specification](../design/TURBO-ACCEPTANCE-SPEC.md).
 No allocation count or live-byte value is inferred from RSS: those fields are
-explicitly null / `not_instrumented`. Power/load configuration and compiler source
-provenance are not automatically attested; a supplied compiler binary is hashed,
-but its version string does not prove it was built from the reported checkout.
+explicitly null / `not_instrumented`. Power/load configuration is not automatically
+attested. A supplied compiler binary without a receipt is still diagnostic-only:
+its hash and version string do not establish source provenance, and the report
+retains the provenance qualification blocker.
 Only safe benchmark-specific environment overrides are introduced; inherited
 environment values/secrets are never dumped into reports.
+
+### Local source/build receipts
+
+`--build-attestation` observes a locked standard release Cargo build in a new or
+empty target directory. Reusing a cached compiler cannot establish provenance.
+The JSON receipt binds the clean Git revision, SHA256 of every tracked file
+(including symlink targets and spellings), build command, tool versions, safe
+environment overrides, Cargo's exact source-matched artifact message, build
+output and executable SHA256. Staged/unstaged tracked edits and untracked or
+ignored files in compiler/configuration/data roots fail closed. Untracked
+benchmark evidence directories are not compiler inputs and do not invalidate
+the snapshot merely because the evaluator creates them.
+
+Use a pristine source worktree for the build receipt, with its target directory
+outside that worktree. An otherwise `git status`-clean development tree can
+still contain ignored compiler/fixture artifacts such as old benchmark binaries
+or Python caches; the strict guard rejects those rather than guessing their
+effect. Keep existing user artifacts and build from a fresh checkout instead.
+
+With `--compiler-attestation`, the evaluator checks the exact binary, revision
+and source snapshot before each workload compilation and again after collection.
+Any mismatch rejects the run; rebuild after source changes. Receipts are local
+observations, not signed or tamper-resistant attestations, hermetic builds, or
+proof of an idle host. External dependencies, system SDKs and Cargo configuration
+are not fully captured. Profile compilers are separate and remain unverified
+unless independently supplied with comparable evidence. Never use a local receipt
+to claim cross-host or whole-suite certification. Freeze source and stop other
+host jobs before collecting performance evidence.
+
+The [native-gap v8 diagnostic](results/native-gaps-fib-v8-diagnostic-20261031/README.md)
+retains a fresh source-matched compiler receipt and three measured Fibonacci
+pairs. Its observed subset misses the speed target and overall qualification is
+incomplete; it is not a matched improvement over older unbatched results.
 
 ## Frozen scope, actual readiness
 
@@ -83,7 +125,23 @@ environment values/secrets are never dumped into reports.
 Runnable source fixtures and the word-count generator are checksum-pinned; an
 intentional fixture revision must update the manifest and retain old results.
 
-- `fib`: existing native recursive fib(40), independent fixed expected value.
+- `fib` (v8): sixteen actual recursive Fibonacci calls in one process. Base40
+  produces inputs38..40; each input is `base-2+(prior_digest+round)%3`, and the
+  result updates `digest=(65599*prior_digest+fib(n))%1000000007`. Runtime environment
+  parsing and dependent inputs keep the rounds observable without sleeps, repeated
+  process-launch padding, or invariant loop work. Both languages use the same
+  recurrence/digest. The independent oracle uses a linear dynamic-programming
+  table, cross-checked against literal recursive small holdouts. Every sample
+  checks exact digest, rounds and base. New fixture paths preserve original
+  unbatched sources; v7/v6 timings are not matched v8 baselines. Defaults are a
+  workload contract, not proof of200ms duration: the measured minimum still gates
+  qualification. Holdouts allow base2..40 and rounds1..64; no full-speed default
+  run is needed to test correctness:
+
+  ```sh
+  TURBO_EVALUATOR_TEST_COMPILER=/tmp/turbo-attested-build/release/turbolang \
+    python3 -m unittest discover -s benchmarks -p test_evaluator.py -k NativeBatchedFib
+  ```
 - `wordcount`: existing5MiB seeded ASCII workload, independently checked through
   Python Counter + sorted top20 oracle. **Application comparison only:** Turbo
   repeatedly scans to select top20; Rust sorts all entries and uses different
@@ -151,7 +209,7 @@ intentional fixture revision must update the manifest and retain old results.
   and compiler wrappers are overridden and those overrides are recorded. The
   executable is selected from Cargo's source-matched JSON artifact message,
   including cached builds, never from an assumed target-directory filename.
-- The fixed v6 manifest pins `TURBO_BENCH_SIZE` / `TURBO_BENCH_STEPS` for evaluation.
+- The fixed v8 manifest pins `TURBO_BENCH_SIZE` / `TURBO_BENCH_STEPS` for evaluation.
   Small positive values can be used when invoking fixtures directly for tests.
   Unknown, non-string, non-ASCII or non-positive overrides are rejected by the
   evaluator. File-input bytes and logical in-memory input bytes are distinguished.
@@ -167,17 +225,20 @@ Future slices must close these gaps rather than deleting them from the report.
 The purpose of this slice is reliable evidence on existing code—not an easier
 definition of the master plan's success.
 
-### Known Unicode parity work (not covered by the token fixture)
+### Historical Unicode parity gaps (not covered by the token fixture)
 
-Current JIT `upper`/`lower`/`trim` use Rust Unicode operations; the AOT C
-counterparts only change ASCII case and trim space/tab/CR/LF. Empty-separator
-`split` also differs (Rust scalar boundaries with empty ends versus C byte
-elements). These are unresolved runtime behavior gaps, not a license to claim
-general Unicode parity from this benchmark. The fixed corpus and oracle reject
+The four native gaps below are now covered by the pinned Unicode 17.0.0 engine
+shared by JIT and AOT and by fixed-output native regressions in
+`turbo/crates/turbo-cli/tests/native_unicode.rs`. Case conversion includes
+expansions and contextual final sigma; trim uses White_Space and empty-separator
+split uses scalar boundaries with empty ends. Scalar `char_at` also has native
+regressions. The [engine contract and audit](../turbo/crates/turbo-codegen-cranelift/runtime/unicode/README.md)
+remain separate evidence, not general Unicode qualification from this benchmark.
+The fixed corpus and oracle reject
 NUL, non-UTF-8 and whitespace outside the shared ASCII-margin subset. Literal
 label replacement is the declared log-processing task, **not** a substitute
-implementation of Unicode case folding or normalization. G1 native semantic
-parity must settle and test these operations before broader qualification.
+implementation of Unicode case folding or normalization. This native fix does
+not settle separate WASM behavior, locale tailoring or normalization.
 
 Native probe on the unchanged compiler at `5e1c1ba` confirmed these differences:
 

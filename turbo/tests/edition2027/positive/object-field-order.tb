@@ -1,0 +1,14 @@
+function mark(label: string, value: number): number {
+  print(label);
+  return value;
+}
+
+type Pair = {
+  first: number;
+  second: number;
+};
+
+function main(): void {
+  const pair: Pair = { first: mark("first", 1), second: mark("second", 2) };
+  print(pair.second);
+}

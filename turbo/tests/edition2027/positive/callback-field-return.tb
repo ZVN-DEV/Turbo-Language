@@ -1,0 +1,9 @@
+type Box = {
+  value: number;
+};
+
+function main(): void {
+  const read = (box: Box) => box.value;
+  const box: Box = { value: 4.5 };
+  print(read(box));
+}

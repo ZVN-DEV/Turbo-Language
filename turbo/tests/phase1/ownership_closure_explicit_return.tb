@@ -1,0 +1,30 @@
+struct Box {
+    text: str,
+    values: [str],
+}
+
+fn keep_text(text: str) -> fn() -> str {
+    || -> str { return text }
+}
+
+fn keep_field(box: Box) -> fn() -> str {
+    || -> str { return box.text }
+}
+
+fn keep_index(box: Box) -> fn() -> str {
+    || -> str { return box.values[1] }
+}
+
+fn shadow(text: str) -> fn() -> str {
+    || -> str {
+        let text = repeat("z", 2)
+        return text
+    }
+}
+
+fn main() {
+    print(keep_text(repeat("x", 2))())
+    print(keep_field(Box { text: repeat("f", 2), values: ["a", "b"] })())
+    print(keep_index(Box { text: "unused", values: ["left", repeat("i", 2)] })())
+    print(shadow("captured")())
+}

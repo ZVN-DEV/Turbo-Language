@@ -1,0 +1,12 @@
+import { User, accept } from "./lib.tb";
+
+type Local = {
+  name: string;
+};
+
+function main(): void {
+  const local: Local = { name: "Ava" };
+  const imported: User = { name: "Bo" };
+  print(accept(local));
+  print(accept(imported));
+}

@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::diagnostics::report_file_error;
+use turbo_frontend::Edition;
 
 /// Extract doc comments (lines starting with `///`) from source text.
 /// Returns a map from line number (0-indexed) to the collected doc comment lines
@@ -66,6 +67,11 @@ pub(crate) fn format_type_expr(ty: &turbo_ast::TypeExpr) -> String {
         turbo_ast::TypeExpr::Named(n) => n.clone(),
         turbo_ast::TypeExpr::Unit => "()".to_string(),
         turbo_ast::TypeExpr::Array(inner) => format!("[{}]", format_type_expr(&inner.node)),
+        turbo_ast::TypeExpr::Buffer(inner) => format!("Buffer<{}>", format_type_expr(&inner.node)),
+        turbo_ast::TypeExpr::View(inner) => format!("View<{}>", format_type_expr(&inner.node)),
+        turbo_ast::TypeExpr::MutView(inner) => {
+            format!("MutView<{}>", format_type_expr(&inner.node))
+        }
         turbo_ast::TypeExpr::FnType { params, ret } => {
             let p: Vec<String> = params.iter().map(|p| format_type_expr(&p.node)).collect();
             format!("fn({}) -> {}", p.join(", "), format_type_expr(&ret.node))
@@ -346,7 +352,7 @@ pub(crate) fn scan_functions(
     items
 }
 
-pub(crate) fn doc_file(path: &std::path::Path) {
+pub(crate) fn doc_file(path: &std::path::Path, edition: Option<Edition>) {
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => report_file_error(path, &e),
@@ -363,7 +369,11 @@ pub(crate) fn doc_file(path: &std::path::Path) {
     // Try parsing with the AST for functions (works for Phase 1 files)
     let (tokens, lex_errors) = turbo_lexer::tokenize(&source);
     let ast_functions = if lex_errors.is_empty() {
-        let (module, parse_errors) = turbo_parser::parse(tokens);
+        let edition = match turbo_frontend::source_edition(path, edition) {
+            Ok(edition) => edition,
+            Err(_) => Edition::Legacy2026,
+        };
+        let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
         if parse_errors.is_empty() {
             Some(module)
         } else {

@@ -151,6 +151,7 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_print_i64", rt_print_i64 as *const u8);
     jit_builder.symbol("rt_print_u64", rt_print_u64 as *const u8);
     jit_builder.symbol("rt_print_f64", rt_print_f64 as *const u8);
+    jit_builder.symbol("rt_fmod", rt_fmod as *const u8);
     jit_builder.symbol("rt_print_bool", rt_print_bool as *const u8);
     jit_builder.symbol("rt_panic", rt_panic as *const u8);
     jit_builder.symbol("rt_assert_fail", rt_assert_fail as *const u8);
@@ -162,6 +163,15 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_str_concat_inplace", rt_str_concat_inplace as *const u8);
     jit_builder.symbol("rt_str_eq", rt_str_eq as *const u8);
     jit_builder.symbol("rt_array_alloc", rt_array_alloc as *const u8);
+    jit_builder.symbol("rt_buffer_alloc", rt_buffer_alloc as *const u8);
+    jit_builder.symbol("rt_buffer_get", rt_buffer_get as *const u8);
+    jit_builder.symbol("rt_buffer_set", rt_buffer_set as *const u8);
+    jit_builder.symbol("rt_buffer_reserve", rt_buffer_reserve as *const u8);
+    jit_builder.symbol("rt_buffer_push", rt_buffer_push as *const u8);
+    jit_builder.symbol(
+        "rt_buffer_unique_for_view",
+        rt_buffer_unique_for_view as *const u8,
+    );
     jit_builder.symbol("rt_array_oob_exit", rt_array_oob_exit as *const u8);
     jit_builder.symbol("rt_array_get", rt_array_get as *const u8);
     jit_builder.symbol("rt_array_set", rt_array_set as *const u8);
@@ -173,6 +183,7 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_i64_to_str", rt_i64_to_str as *const u8);
     jit_builder.symbol("rt_u64_to_str", rt_u64_to_str as *const u8);
     jit_builder.symbol("rt_f64_to_str", rt_f64_to_str as *const u8);
+    jit_builder.symbol("rt_ts_number_text", rt_ts_number_text as *const u8);
     jit_builder.symbol("rt_bool_to_str", rt_bool_to_str as *const u8);
     jit_builder.symbol("rt_result_ok", rt_result_ok as *const u8);
     jit_builder.symbol("rt_result_err", rt_result_err as *const u8);
@@ -288,6 +299,8 @@ fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_hashmap_gkeys", rt_hashmap_gkeys as *const u8);
     jit_builder.symbol("rt_retain", rt_retain as *const u8);
     jit_builder.symbol("rt_release", rt_release as *const u8);
+    jit_builder.symbol("rt_release_claim", rt_release_claim as *const u8);
+    jit_builder.symbol("rt_free_claimed", rt_free_claimed as *const u8);
     jit_builder.symbol("rt_file_exists", rt_file_exists as *const u8);
     jit_builder.symbol("rt_delete_file", rt_delete_file as *const u8);
     jit_builder.symbol("rt_list_dir", rt_list_dir as *const u8);
@@ -336,8 +349,10 @@ pub(crate) fn compile_jit_program(
     ast_module: &turbo_ast::Module,
     host_symbols: &[(&str, *const u8)],
 ) -> Result<JitProgram, CodegenError> {
+    let mut ast_with_ids = ast_module.clone();
+    turbo_ast::assign_closure_ids(&mut ast_with_ids);
     let (mut module, ptr_type) = build_jit_module(host_symbols)?;
-    let user_fns = compile_module(&mut module, ast_module, ptr_type, Linkage::Local, false)?;
+    let user_fns = compile_module(&mut module, &ast_with_ids, ptr_type, Linkage::Local, false)?;
 
     module.finalize_definitions().map_err(|e| CodegenError {
         code: ErrorCode::E0407,

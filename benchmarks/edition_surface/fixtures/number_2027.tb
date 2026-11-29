@@ -1,0 +1,17 @@
+function mix(value: number, round: number): number {
+  const a = value * 1.000000119 + round * 0.000000013;
+  if (a > 1000000) {
+    return a / 2;
+  }
+  return a + 0.25;
+}
+
+function main(): void {
+  let acc = 1;
+  let i = 0;
+  while (i < 25000000) {
+    acc = mix(acc, i);
+    i += 1;
+  }
+  print(acc as i64);
+}

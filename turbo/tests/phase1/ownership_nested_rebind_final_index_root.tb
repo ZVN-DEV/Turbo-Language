@@ -1,0 +1,13 @@
+fn main() {
+    let mut cube = [[[1]]]
+    let old = cube[0][0]
+    let replacement = [[[9]]]
+
+    cube[0][0][{
+        cube = replacement
+        0
+    }] = 2
+
+    print(cube[0][0][0])
+    print(old[0])
+}

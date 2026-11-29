@@ -4,6 +4,7 @@
 //! `Defer`, and `LetDestructure` statement variants.
 
 use super::*;
+use crate::expr::release_local_scopes_from;
 
 // ── Statement compilation ───────────────────────────────────────────
 
@@ -15,6 +16,16 @@ fn is_bare_hashmap_call(e: &Expr) -> bool {
     } else {
         false
     }
+}
+
+pub(crate) fn return_expr_needs_retain<M: Module>(
+    cx: &Ctx<'_, M>,
+    expr: &Spanned<Expr>,
+    tty: &TurboTy,
+) -> bool {
+    // A return owns its value independently of all locals being unwound,
+    // including fields/indexes borrowed from local containers.
+    is_rc_managed_type(cx, tty) && !expr_produces_owned_rc_temp_or_fn_value(cx, expr)
 }
 
 pub(crate) fn compile_stmt<M: Module>(
@@ -36,15 +47,38 @@ pub(crate) fn compile_stmt<M: Module>(
                     _ => None,
                 }
             });
-            let result = match typed_map_ctor {
-                Some((k, v)) => crate::builtins::compile_typed_hashmap_ctor(cx, &k, &v)?,
-                None => compile_expr(cx, value)?,
+            let transfer = match &value.node {
+                Expr::Call { callee, args } if args.is_empty() => match &callee.node {
+                    Expr::FieldAccess { object, field } if field == "transfer" => {
+                        match &object.node {
+                            Expr::Ident(source) => cx
+                                .vars
+                                .get(source)
+                                .and_then(|(var, _, ty)| (*ty == TurboTy::Buffer).then_some(*var)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                },
+                _ => None,
             };
-            // If the value was a struct literal, capture concrete field types for generic structs
-            if let Some(concrete_fields) = cx.last_struct_lit_concrete_fields.take() {
-                cx.generic_struct_field_overrides
-                    .insert(name.clone(), concrete_fields);
-            }
+            // This is a checked declaration-only handoff, not an ordinary call.
+            // Capture the old Variable before a same-name declaration shadows it.
+            let result = if let Some(source) = transfer {
+                if !cx.moved_buffer_vars.insert(source.index()) {
+                    return Err(CodegenError {
+                        code: ErrorCode::E0533,
+                        message: "Buffer binding is unavailable after transfer".into(),
+                    });
+                }
+                Some((cx.builder.use_var(source), TurboTy::Buffer))
+            } else {
+                match typed_map_ctor {
+                    Some((k, v)) => crate::builtins::compile_typed_hashmap_ctor(cx, &k, &v)?,
+                    None => compile_expr(cx, value)?,
+                }
+            };
+            let field_overrides = lower_generic_struct_field_overrides(cx, value);
             let (cl_ty, turbo_ty, val) = if let Some((v, tty)) = result {
                 // If there's a type annotation, check if we need to coerce (e.g., int -> u8)
                 if let Some(ty_ann) = ty {
@@ -89,7 +123,18 @@ pub(crate) fn compile_stmt<M: Module>(
                     cx.generic_var_origins.remove(name);
                 }
             }
+            if is_rc_managed_type(cx, &turbo_ty) {
+                if let Some(scope) = cx.local_scopes.last_mut() {
+                    scope.push((var, turbo_ty.clone()));
+                }
+            }
             cx.vars.insert(name.clone(), (var, cl_ty, turbo_ty));
+            if let Some(field_overrides) = field_overrides {
+                cx.generic_struct_field_overrides
+                    .insert(name.clone(), field_overrides);
+            } else {
+                cx.generic_struct_field_overrides.remove(name);
+            }
             Ok(())
         }
         Stmt::Expr(e) => {
@@ -104,24 +149,31 @@ pub(crate) fn compile_stmt<M: Module>(
             if let Some(val_expr) = value {
                 let result = compile_expr(cx, val_expr)?;
                 if let Some((v, tty)) = result {
-                    if let Expr::Ident(name) = &val_expr.node {
-                        if let Some((var, _, _)) = cx.vars.get(name) {
-                            if cx.borrowed_param_vars.contains(var) && is_rc_managed_type(cx, &tty)
-                            {
-                                retain_if_needed(cx, v, &tty);
-                            }
-                        }
+                    if matches!(tty, TurboTy::View | TurboTy::MutView) {
+                        return Err(CodegenError {
+                            code: ErrorCode::E0403,
+                            message: "View cannot be returned across a function ABI".into(),
+                        });
+                    }
+                    if return_expr_needs_retain(cx, val_expr, &tty) {
+                        retain_if_needed(cx, v, &tty);
                     }
                     retain_generic_return_if_needed(cx, v);
+                    release_local_scopes_from(cx, 0);
+                    release_array_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     let expected = cx.builder.func.signature.returns[0].value_type;
                     let v = adapt_value(cx, v, &tty, expected);
                     cx.builder.ins().return_(&[v]);
                 } else {
+                    release_local_scopes_from(cx, 0);
+                    release_array_iterations_for_return(cx);
                     release_mutable_param_vars(cx);
                     cx.builder.ins().return_(&[]);
                 }
             } else {
+                release_local_scopes_from(cx, 0);
+                release_array_iterations_for_return(cx);
                 release_mutable_param_vars(cx);
                 cx.builder.ins().return_(&[]);
             }
@@ -164,12 +216,7 @@ pub(crate) fn compile_stmt<M: Module>(
                 })?
                 .clone();
 
-            let concrete_fields = if matches!(value.node, Expr::StructLit { .. }) {
-                cx.last_struct_lit_concrete_fields.take()
-            } else {
-                cx.last_struct_lit_concrete_fields.take();
-                None
-            };
+            let concrete_fields = lower_generic_struct_field_overrides(cx, value);
 
             for field_name in fields {
                 let field_index = struct_layout
@@ -208,6 +255,11 @@ pub(crate) fn compile_stmt<M: Module>(
                 cx.next_var += 1;
                 cx.builder.declare_var(var, cl_ty);
                 cx.builder.def_var(var, val);
+                if is_rc_managed_type(cx, &field_tty) {
+                    if let Some(scope) = cx.local_scopes.last_mut() {
+                        scope.push((var, field_tty.clone()));
+                    }
+                }
                 cx.vars.insert(field_name.clone(), (var, cl_ty, field_tty));
             }
             if expr_produces_owned_rc_temp(cx, value) {

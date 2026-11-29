@@ -1,8 +1,8 @@
 use rustyline::error::ReadlineError;
 use rustyline::DefaultEditor;
-use turbo_ast::ErrorCode;
+use turbo_ast::{Edition, ErrorCode};
 
-pub fn run_repl() {
+pub fn run_repl(edition: Edition) {
     let version = env!("CARGO_PKG_VERSION");
     println!("\x1b[1;36mTurbo v{version}\x1b[0m \x1b[90m\u{2014} Interactive Mode\x1b[0m");
     println!(
@@ -75,6 +75,9 @@ pub fn run_repl() {
 
         // Determine what kind of input this is
         let is_item = line.starts_with("fn ")
+            || line.starts_with("function ")
+            || line.starts_with("export ")
+            || line.starts_with("const ")
             || line.starts_with("struct ")
             || line.starts_with("type ")
             || line.starts_with("impl ")
@@ -120,7 +123,7 @@ pub fn run_repl() {
                 print_prog.push_str(item);
                 print_prog.push('\n');
             }
-            print_prog.push_str("fn main() {\n");
+            print_prog.push_str(main_header(edition));
             for var in &accumulated_vars {
                 print_prog.push_str("    ");
                 print_prog.push_str(var);
@@ -133,9 +136,9 @@ pub fn run_repl() {
 
             let (tokens, lex_errs) = turbo_lexer::tokenize(&print_prog);
             if lex_errs.is_empty() {
-                let (module, parse_errs) = turbo_parser::parse(tokens);
+                let (module, parse_errs) = turbo_parser::parse_with_edition(tokens, edition);
                 if parse_errs.is_empty() {
-                    let sema_result = turbo_sema::check(&module);
+                    let (module, sema_result) = turbo_sema::prepare(&module, false);
                     if sema_result.errors.is_empty()
                         && turbo_codegen_cranelift::jit_run(&module).is_ok()
                     {
@@ -151,7 +154,7 @@ pub fn run_repl() {
             program.push_str(item);
             program.push('\n');
         }
-        program.push_str("fn main() {\n");
+        program.push_str(main_header(edition));
         for var in &accumulated_vars {
             program.push_str("    ");
             program.push_str(var);
@@ -178,7 +181,7 @@ pub fn run_repl() {
         }
 
         // Parse
-        let (module, parse_errors) = turbo_parser::parse(tokens);
+        let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, edition);
         if !parse_errors.is_empty() {
             for e in &parse_errors {
                 eprintln!("error: {}", e.message);
@@ -190,7 +193,7 @@ pub fn run_repl() {
         }
 
         // Semantic analysis
-        let sema_result = turbo_sema::check(&module);
+        let (module, sema_result) = turbo_sema::prepare(&module, false);
         for w in &sema_result.warnings {
             // Each REPL entry is compiled as a self-contained `fn main`, but a
             // binding entered now is very likely *used* by a later entry. The
@@ -228,6 +231,13 @@ pub fn run_repl() {
 
     // Save history
     let _ = rl.save_history(&history_path);
+}
+
+fn main_header(edition: Edition) -> &'static str {
+    match edition {
+        Edition::Legacy2026 => "fn main() {\n",
+        Edition::TypeScript2027 => "function main(): void {\n",
+    }
 }
 
 /// Get the path to the REPL history file (~/.turbo_history).

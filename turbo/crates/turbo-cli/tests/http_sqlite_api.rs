@@ -81,12 +81,15 @@ mod http {
     use std::process::{Child, Stdio};
     use std::time::{Duration, Instant};
 
-    struct Server(Child);
+    struct Server {
+        child: Child,
+        stderr_path: PathBuf,
+    }
 
     impl Drop for Server {
         fn drop(&mut self) {
-            let _ = self.0.kill();
-            let _ = self.0.wait();
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 
@@ -115,21 +118,22 @@ mod http {
 
     fn start(mut command: Command, dir: &Path, port: u16, ready_path: &str) -> Option<Server> {
         let error_path = dir.join("server.stderr");
-        let mut server = Server(
-            command
+        let mut server = Server {
+            child: command
                 .current_dir(dir)
                 .stdout(Stdio::null())
                 .stderr(std::fs::File::create(&error_path).unwrap())
                 .spawn()
                 .unwrap(),
-        );
+            stderr_path: error_path,
+        };
         // Fresh native binaries can be delayed by host code validation (and
         // slow CI). This is a correctness/readiness guard, not a startup
         // performance benchmark; per-request I/O deadlines remain unchanged.
         let deadline = Instant::now() + Duration::from_secs(60);
         loop {
-            if let Some(status) = server.0.try_wait().unwrap() {
-                let stderr = std::fs::read_to_string(&error_path).unwrap();
+            if let Some(status) = server.child.try_wait().unwrap() {
+                let stderr = std::fs::read_to_string(&server.stderr_path).unwrap();
                 if stderr.contains("Address already in use") || stderr.contains("AddrInUse") {
                     return None;
                 }
@@ -210,6 +214,101 @@ mod http {
         }
     }
 
+    fn launch_bound_handler(aot: bool, dir: &Path) -> (Server, u16) {
+        let source = dir.join("bound_handler.tb");
+        let binary = dir.join("bound_handler");
+        let ready_path = format!(
+            "/__turbo_ready_{}",
+            dir.file_name().unwrap().to_str().unwrap()
+        );
+        for _ in 0..3 {
+            let reservation = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = reservation.local_addr().unwrap().port();
+            let program = format!(
+                r#"
+fn make_handler(prefix: str) -> fn(str) -> str {{
+    |req: str| -> str {{ respond_json(200, json_stringify("value", prefix)) }}
+}}
+
+fn install(app: int) {{
+    let h = make_handler("ok")
+    route(app, "GET", "/capture", h)
+    route(app, "GET", "{ready_path}", |req: str| -> str {{ respond_json(200, "true") }})
+}}
+
+fn main() {{
+    let app = http_server({port})
+    install(app)
+    http_listen(app)
+}}
+"#
+            );
+            std::fs::write(&source, program).unwrap();
+            if aot {
+                build(&source, &binary);
+            }
+            let command = if aot {
+                Command::new(&binary)
+            } else {
+                let mut c = compiler();
+                c.arg("run").arg(&source);
+                c
+            };
+            drop(reservation);
+            if let Some(server) = start(command, dir, port, &ready_path) {
+                return (server, port);
+            }
+        }
+        panic!("three ephemeral-port bind collisions");
+    }
+
+    fn bound_handler_roundtrip(aot: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, port) = launch_bound_handler(aot, dir.path());
+        let (status, value) = request(port, "GET", "/capture", "").unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(value, json!({"value":"ok"}));
+    }
+
+    fn launch_request_escape_server(dir: &Path) -> (Server, u16) {
+        let source = dir.join("request_escape.tb");
+        let binary = dir.join("request_escape");
+        let ready_path = format!(
+            "/__turbo_ready_{}",
+            dir.file_name().unwrap().to_str().unwrap()
+        );
+        for _ in 0..3 {
+            let reservation = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let port = reservation.local_addr().unwrap().port();
+            let program = format!(
+                r#"
+async fn run_later(f: fn() -> str) -> str {{
+    await sleep(50)
+    f()
+}}
+
+fn main() {{
+    let app = http_server({port})
+    route(app, "GET", "{ready_path}", |req: str| -> str {{ respond_json(200, "true") }})
+    route(app, "POST", "/spawn", |req: str| -> str {{
+        let msg = request_body(req)
+        let h = spawn run_later(|| -> str {{ msg }})
+        respond_json(200, json_stringify("scheduled", "true"))
+    }})
+    http_listen(app)
+}}
+"#
+            );
+            std::fs::write(&source, program).unwrap();
+            build(&source, &binary);
+            drop(reservation);
+            if let Some(server) = start(Command::new(&binary), dir, port, &ready_path) {
+                return (server, port);
+            }
+        }
+        panic!("three ephemeral-port bind collisions");
+    }
+
     #[test]
     fn jit_http_sqlite_post_get_restart() {
         roundtrip(false);
@@ -218,6 +317,43 @@ mod http {
     #[test]
     fn aot_http_sqlite_post_get_restart() {
         roundtrip(true);
+    }
+
+    #[test]
+    fn jit_route_retains_bound_handler_after_installer_returns() {
+        bound_handler_roundtrip(false);
+    }
+
+    #[test]
+    fn aot_route_retains_bound_handler_after_installer_returns() {
+        bound_handler_roundtrip(true);
+    }
+
+    #[test]
+    fn aot_rejects_request_arena_closure_spawn_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, port) = launch_request_escape_server(dir.path());
+        let _ = request(port, "POST", "/spawn", "late");
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = server.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "server did not fail after arena closure escape"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(
+            !status.success(),
+            "server unexpectedly survived request arena closure escape"
+        );
+        let stderr = std::fs::read_to_string(&server.stderr_path).unwrap();
+        assert!(
+            stderr.contains("closure allocated inside an HTTP request cannot escape via spawn"),
+            "{stderr}"
+        );
     }
 
     #[test]

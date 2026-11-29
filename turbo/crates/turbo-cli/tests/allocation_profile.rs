@@ -77,3 +77,47 @@ fn allocation_profile_is_explicit_and_matches_native_modes() {
         turbo_codegen_cranelift::ALLOCATION_PROFILE_BUILD
     );
 }
+
+#[test]
+fn edition2027_managed_mutation_balances_jit_and_aot_allocations() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/edition2027/positive/managed-mutation-profile.tb");
+    let dir = tempfile::tempdir().unwrap();
+    let binary = dir.path().join("mutation.exe");
+    let built = compiler()
+        .args(["--edition", "2027", "build"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut jit = compiler();
+    jit.args(["--edition", "2027", "run"]).arg(source);
+    for mut command in [jit, Command::new(binary)] {
+        let output = command.env("TURBO_ALLOC_PROFILE", "1").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, b"11000.0\n");
+        if turbo_codegen_cranelift::ALLOCATION_PROFILE_BUILD {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let encoded = stderr
+                .strip_prefix("TURBO_ALLOC_PROFILE ")
+                .expect("profile missing");
+            let profile: serde_json::Value = serde_json::from_str(encoded.trim()).unwrap();
+            assert_eq!(profile["valid"], true, "{profile}");
+            assert_eq!(profile["live_allocations"], 0, "{profile}");
+            assert_eq!(profile["live_data_bytes"], 0, "{profile}");
+            assert_eq!(profile["allocations"], profile["heap_frees"], "{profile}");
+        } else {
+            assert!(output.stderr.is_empty());
+        }
+    }
+}

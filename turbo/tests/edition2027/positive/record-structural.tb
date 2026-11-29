@@ -1,0 +1,44 @@
+type A = {
+  value: number;
+};
+
+type B = {
+  value: number;
+};
+
+type PairAB = {
+  left: number;
+  right: string;
+};
+
+type PairBA = {
+  right: string;
+  left: number;
+};
+
+type NativeA = {
+  count: u32;
+};
+
+type NativeB = {
+  count: u32;
+};
+
+function readA(a: A): number {
+  return a.value;
+}
+
+function halfNative(n: NativeA): u32 {
+  return n.count / (2 as u32);
+}
+
+function main(): void {
+  const a: A = { value: 7 };
+  const b: B = a;
+  const reordered: PairBA = { right: "ok", left: 5 };
+  const pair: PairAB = reordered;
+  const native: NativeB = { count: 7 };
+  print(readA(b));
+  print(pair.right);
+  print(halfNative(native));
+}

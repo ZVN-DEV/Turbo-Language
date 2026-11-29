@@ -1,0 +1,4 @@
+fn main() {
+    let value: u8 = 7
+    print(value / (2 as u8))
+}

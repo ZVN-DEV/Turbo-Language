@@ -1,0 +1,11 @@
+fn make_bad(mut text: str) -> fn() -> str {
+    || -> str {
+        text = text + "x"
+        text
+    }
+}
+
+fn main() {
+    let f = make_bad("a")
+    print(f())
+}

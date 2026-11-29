@@ -1,0 +1,12 @@
+fn make_bad(mut items: [i64]) -> fn() -> i64 {
+    || -> i64 {
+        items[0] = items[0] + 1
+        items[0]
+    }
+}
+
+fn main() {
+    let f = make_bad([1])
+    print(f())
+    print(f())
+}

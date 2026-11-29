@@ -1,0 +1,10 @@
+fn make_greeter(prefix: str) -> fn(str) -> str {
+    let suffix = "!"
+    |name: str| -> str { "{prefix}, {name}{suffix}" }
+}
+
+fn main() {
+    let greet = make_greeter("hello")
+    print(greet("turbo"))
+    print(greet("again"))
+}

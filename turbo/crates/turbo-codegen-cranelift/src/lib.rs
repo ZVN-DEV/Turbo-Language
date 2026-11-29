@@ -33,6 +33,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use turbo_ast::*;
 
+mod buffer_contract;
+mod layout;
 mod turbo_types;
 pub(crate) use turbo_types::*;
 
@@ -61,11 +63,13 @@ pub use aot::{aot_compile, wasm_compile};
 
 mod expr;
 pub(crate) use expr::{
-    compile_expr, expr_produces_owned_rc_temp, expr_result_borrows_existing_rc,
-    generic_origin_for_value, generic_return_retain_flag_for_value, is_rc_managed_type,
-    load_struct_field_slot, mark_generic_value_origin, mark_generic_value_origin_with_retain_flag,
-    release_expr_temp_if_needed, release_if_needed, release_mutable_param_vars,
-    release_struct_with_concrete_fields, retain_generic_return_if_needed, retain_if_needed,
+    compile_expr, expr_produces_owned_rc_temp, expr_produces_owned_rc_temp_or_fn_value,
+    expr_result_borrows_existing_rc, generic_origin_for_value,
+    generic_return_retain_flag_for_value, is_rc_managed_type, load_struct_field_slot,
+    lower_generic_struct_field_overrides, mark_generic_value_origin,
+    mark_generic_value_origin_with_retain_flag, release_expr_temp_if_needed, release_if_needed,
+    release_mutable_param_vars, release_struct_with_concrete_fields,
+    retain_generic_return_if_needed, retain_if_needed,
 };
 pub(crate) use expr::{retain_array_elements_if_needed, retain_array_prefix_if_needed};
 
@@ -84,6 +88,8 @@ pub(crate) use compile::compile_module;
 // ── Runtime C source for AOT linking ────────────────────────────────
 
 const RUNTIME_C: &str = include_str!("../runtime/turbo_rt.c");
+const UNICODE_H: &str = include_str!("../runtime/turbo_unicode.h");
+const UNICODE_DATA_H: &str = include_str!("../runtime/turbo_unicode_data.h");
 #[cfg(feature = "allocation-profile")]
 const PROFILE_C: &str = include_str!("../runtime/turbo_alloc_profile.c");
 #[cfg(feature = "allocation-profile")]
@@ -160,6 +166,7 @@ fn sqlite_walk_expr(e: &turbo_ast::Spanned<turbo_ast::Expr>) -> bool {
         | Expr::Unit
         | Expr::Ident(_)
         | Expr::EnumVariant { .. }
+        | Expr::Update { .. }
         | Expr::NoneExpr
         | Expr::Break
         | Expr::Continue => false,
@@ -180,6 +187,18 @@ fn sqlite_walk_expr(e: &turbo_ast::Spanned<turbo_ast::Expr>) -> bool {
         Expr::Index { object, index } => w(object) || w(index),
         Expr::While { condition, body } => w(condition) || w(body),
         Expr::ForIn { iterable, body, .. } => w(iterable) || w(body),
+        Expr::ForClassic {
+            init,
+            condition,
+            step,
+            body,
+        } => {
+            init.as_deref().is_some_and(sqlite_walk_stmt)
+                || w(condition)
+                || step.as_deref().is_some_and(w)
+                || w(body)
+        }
+        Expr::ArrayPush { value, .. } => w(value),
         Expr::NullCoalesce { value, default } => w(value) || w(default),
         Expr::FieldAssign { object, value, .. } => w(object) || w(value),
         // Three-child.
@@ -260,6 +279,9 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) hashmap_value_release_thunks: &'a mut HashMap<String, (FuncId, TurboTy)>,
     pub(crate) vars: HashMap<String, (Variable, cranelift::prelude::types::Type, TurboTy)>,
     pub(crate) borrowed_param_vars: Vec<Variable>,
+    /// Variables loaded from a closure environment. They borrow the env-owned
+    /// capture slot and are immutable snapshot bindings, not local owners.
+    pub(crate) captured_env_vars: Vec<Variable>,
     pub(crate) mutable_param_vars: Vec<(Variable, TurboTy)>,
     /// For generic functions, maps a type-parameter name to the hidden runtime
     /// flag that says whether this instantiation's concrete type is RC-managed.
@@ -283,14 +305,19 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) ptr_type: cranelift::prelude::types::Type,
     /// Struct field layouts: struct_name -> vec of (field_name, TurboTy)
     pub(crate) struct_fields: &'a HashMap<String, Vec<(String, TurboTy)>>,
+    /// Struct fields whose source type mentions a generic type parameter.
+    /// Their runtime slot layout is erased, so writes require concrete
+    /// per-binding metadata rather than trusting the erased `TurboTy`.
+    pub(crate) generic_struct_fields: &'a HashMap<String, HashSet<String>>,
     /// Enum variant lists: enum_name -> vec of variant names
     pub(crate) enum_variants: &'a HashMap<String, Vec<String>>,
     /// Data-carrying enum variant fields: (enum_name, variant_name) -> field TurboTys
     pub(crate) enum_variant_fields: &'a HashMap<(String, String), Vec<TurboTy>>,
     /// Max slots per data enum: enum_name -> max field count across all variants
     pub(crate) enum_max_slots: &'a HashMap<String, usize>,
-    /// Map from closure span start offset to (synthetic function name, TurboTy::Fn, free_var_names)
-    pub(crate) closure_fns: &'a HashMap<usize, (String, TurboTy, Vec<String>)>,
+    /// Map from closure node id to (synthetic function name, TurboTy::Fn,
+    /// free_var_names, env-drop thunk name).
+    pub(crate) closure_fns: &'a HashMap<usize, (String, TurboTy, Vec<String>, String)>,
     /// Trait implementations: type_name -> set of trait names
     pub(crate) trait_impls: &'a HashMap<String, Vec<String>>,
     /// Current function inlining depth (0 = no inlining)
@@ -313,6 +340,14 @@ pub(crate) struct Ctx<'a, M: Module> {
     pub(crate) struct_derives: &'a HashMap<String, Vec<String>>,
     /// Stack of loop contexts for break/continue: (header_block, exit_block)
     pub(crate) loop_stack: Vec<(cranelift::prelude::Block, cranelift::prelude::Block)>,
+    /// Local owners include shadowed bindings; unlike the name map these
+    /// lexical scopes can be unwound precisely on return/break/continue.
+    pub(crate) local_scopes: Vec<Vec<(Variable, TurboTy)>>,
+    /// References handed to another local binding; never release these owners again.
+    pub(crate) moved_buffer_vars: HashSet<usize>,
+    pub(crate) local_loop_depths: Vec<usize>,
+    /// Each active array loop owns its captured iterable and current element.
+    pub(crate) array_iterations: Vec<ArrayIteration>,
     /// Whether the current function is @unsafe (skips bounds checks on array access)
     pub(crate) is_unsafe: bool,
 }

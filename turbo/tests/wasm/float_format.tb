@@ -5,11 +5,8 @@
 // float-typed variables, a float-returning call, and string interpolation.
 // Run as a three-way check (wasm == native == expected) by run_wasm_tests.sh.
 //
-// NOTE: floats reached via an array index, struct field, or unary negation
-// (e.g. `xs[0]`, `v.x`, `-3.0`) are deliberately NOT covered here. The WASM
-// backend mis-infers those as `int` and prints them through rt_print_i64
-// (truncating), a separate pre-existing type-inference gap in wasm_codegen.rs
-// that is independent of float formatting and out of scope for this change.
+// Float array/field slot round-tripping is covered separately by
+// float_slots.tb.
 fn scale(x: f64) -> f64 {
     x * 2.0
 }

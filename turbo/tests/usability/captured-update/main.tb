@@ -1,0 +1,11 @@
+fn make_bad(mut count: int) -> fn() -> int {
+    || -> int {
+        count++
+        count
+    }
+}
+
+fn main() {
+    let f = make_bad(1)
+    print(f())
+}

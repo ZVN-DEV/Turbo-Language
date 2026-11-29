@@ -1,0 +1,5 @@
+function main(): void {
+  const value: u32 = 7 as u32;
+  print((1 as u32) + value);
+  print(value + (1 as u32));
+}

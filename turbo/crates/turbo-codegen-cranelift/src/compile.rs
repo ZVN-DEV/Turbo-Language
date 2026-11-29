@@ -16,12 +16,193 @@ use turbo_ast::*;
 use crate::closures::{extract_all_closures, extract_all_spawn_sites, CaptureInfo};
 use crate::expr::{
     compile_expr, hashmap_value_release_thunk_key, is_rc_managed_type_with_layouts,
-    recursive_release_types, release_inline, release_mutable_param_vars,
+    recursive_release_types, release_if_needed, release_inline, release_mutable_param_vars,
     retain_generic_return_if_needed,
 };
 use crate::turbo_types::*;
 use crate::type_conv::{coerce_value, resolve_cl_type, resolve_cl_type_ffi, turbo_ty_to_cl_type};
 use crate::Ctx;
+
+fn closure_param_turbo_tys(
+    params: &[Param],
+    enum_variants: &HashMap<String, Vec<String>>,
+) -> Vec<TurboTy> {
+    params
+        .iter()
+        .map(|param| turbo_ty_from_type_expr(&param.ty.node, enum_variants))
+        .collect()
+}
+
+fn emit_spawn_fn_record_release<M: Module>(
+    module: &mut M,
+    builder: &mut FunctionBuilder<'_>,
+    rt_fns: &HashMap<String, FuncId>,
+    ptr_type: types::Type,
+    value: Value,
+) {
+    let Some(claim_ref) = rt_fns
+        .get("rt_release_claim")
+        .map(|fid| module.declare_func_in_func(*fid, builder.func))
+    else {
+        return;
+    };
+    let claim_call = builder.ins().call(claim_ref, &[value]);
+    let claimed = builder.inst_results(claim_call)[0];
+    let zero_i64 = builder.ins().iconst(types::I64, 0);
+    let is_last_ref = builder.ins().icmp(IntCC::NotEqual, claimed, zero_i64);
+    let release_env_block = builder.create_block();
+    let done_block = builder.create_block();
+    builder
+        .ins()
+        .brif(is_last_ref, release_env_block, &[], done_block, &[]);
+
+    builder.switch_to_block(release_env_block);
+    builder.seal_block(release_env_block);
+    let env_ptr = builder.ins().load(ptr_type, MemFlags::new(), value, 8);
+    let release_ptr = builder.ins().load(ptr_type, MemFlags::new(), value, 16);
+    let zero = builder.ins().iconst(ptr_type, 0);
+    let has_release = builder.ins().icmp(IntCC::NotEqual, release_ptr, zero);
+    let call_release_block = builder.create_block();
+    let after_env_block = builder.create_block();
+    builder
+        .ins()
+        .brif(has_release, call_release_block, &[], after_env_block, &[]);
+
+    builder.switch_to_block(call_release_block);
+    builder.seal_block(call_release_block);
+    let mut sig = module.make_signature();
+    sig.call_conv = CallConv::Fast;
+    sig.params.push(AbiParam::new(ptr_type));
+    let sig_ref = builder.import_signature(sig);
+    builder
+        .ins()
+        .call_indirect(sig_ref, release_ptr, &[env_ptr]);
+    builder.ins().jump(after_env_block, &[]);
+
+    builder.switch_to_block(after_env_block);
+    builder.seal_block(after_env_block);
+    if let Some(free_ref) = rt_fns
+        .get("rt_free_claimed")
+        .map(|fid| module.declare_func_in_func(*fid, builder.func))
+    {
+        builder.ins().call(free_ref, &[value]);
+    }
+    builder.ins().jump(done_block, &[]);
+
+    builder.switch_to_block(done_block);
+    builder.seal_block(done_block);
+}
+
+fn type_expr_mentions_type_param(ty: &TypeExpr, type_params: &[String]) -> bool {
+    match ty {
+        TypeExpr::Named(name) => type_params.contains(name),
+        TypeExpr::Array(inner)
+        | TypeExpr::Buffer(inner)
+        | TypeExpr::View(inner)
+        | TypeExpr::MutView(inner)
+        | TypeExpr::Optional(inner)
+        | TypeExpr::Future(inner) => type_expr_mentions_type_param(&inner.node, type_params),
+        TypeExpr::Result { ok_type, err_type } => {
+            type_expr_mentions_type_param(&ok_type.node, type_params)
+                || type_expr_mentions_type_param(&err_type.node, type_params)
+        }
+        TypeExpr::FnType { params, ret } => {
+            params
+                .iter()
+                .any(|param| type_expr_mentions_type_param(&param.node, type_params))
+                || type_expr_mentions_type_param(&ret.node, type_params)
+        }
+        TypeExpr::HashMap(key, value) => {
+            type_expr_mentions_type_param(&key.node, type_params)
+                || type_expr_mentions_type_param(&value.node, type_params)
+        }
+        TypeExpr::Unit | TypeExpr::Inferred => false,
+    }
+}
+
+fn infer_closure_expr_turbo_ty(
+    expr: &Spanned<Expr>,
+    locals: &HashMap<String, TurboTy>,
+    enum_variants: &HashMap<String, Vec<String>>,
+) -> Option<TurboTy> {
+    match &expr.node {
+        Expr::IntLit(_) => Some(TurboTy::Int),
+        Expr::FloatLit(_) => Some(TurboTy::Float),
+        Expr::StringLit(_) => Some(TurboTy::Str),
+        Expr::BoolLit(_) => Some(TurboTy::Bool),
+        Expr::Unit => Some(TurboTy::Unit),
+        Expr::Ident(name) => locals.get(name).cloned(),
+        Expr::Cast { ty, .. } => Some(turbo_ty_from_type_expr(&ty.node, enum_variants)),
+        Expr::UnaryOp { op, expr } => match op {
+            UnaryOp::Not => Some(TurboTy::Bool),
+            UnaryOp::Neg => infer_closure_expr_turbo_ty(expr, locals, enum_variants),
+        },
+        Expr::BinaryOp { left, op, right } => match op {
+            BinOp::Eq
+            | BinOp::NotEq
+            | BinOp::Less
+            | BinOp::LessEq
+            | BinOp::Greater
+            | BinOp::GreaterEq
+            | BinOp::And
+            | BinOp::Or => Some(TurboTy::Bool),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Mod => {
+                let lhs = infer_closure_expr_turbo_ty(left, locals, enum_variants)?;
+                let rhs = infer_closure_expr_turbo_ty(right, locals, enum_variants)?;
+                if matches!(op, BinOp::Add)
+                    && (matches!(lhs, TurboTy::Str) || matches!(rhs, TurboTy::Str))
+                {
+                    Some(TurboTy::Str)
+                } else if matches!(lhs, TurboTy::Float) || matches!(rhs, TurboTy::Float) {
+                    Some(TurboTy::Float)
+                } else if lhs == rhs {
+                    Some(lhs)
+                } else {
+                    Some(TurboTy::Int)
+                }
+            }
+        },
+        Expr::If {
+            then_branch,
+            else_branch,
+            ..
+        } => {
+            let then_ty = infer_closure_expr_turbo_ty(then_branch, locals, enum_variants)?;
+            let else_ty = else_branch
+                .as_ref()
+                .and_then(|branch| infer_closure_expr_turbo_ty(branch, locals, enum_variants))?;
+            (then_ty == else_ty).then_some(then_ty)
+        }
+        Expr::Match { arms, .. } => {
+            let mut arm_tys = arms
+                .iter()
+                .map(|arm| infer_closure_expr_turbo_ty(&arm.body, locals, enum_variants));
+            let first_ty = arm_tys.next()??;
+            arm_tys
+                .all(|arm_ty| arm_ty.as_ref() == Some(&first_ty))
+                .then_some(first_ty)
+        }
+        Expr::Block {
+            tail_expr: Some(tail),
+            ..
+        } => infer_closure_expr_turbo_ty(tail, locals, enum_variants),
+        _ => None,
+    }
+}
+
+fn infer_closure_return_turbo_ty(
+    closure: &crate::closures::ExtractedClosure<'_>,
+    param_turbo_tys: &[TurboTy],
+    enum_variants: &HashMap<String, Vec<String>>,
+) -> Option<TurboTy> {
+    let locals: HashMap<String, TurboTy> = closure
+        .params
+        .iter()
+        .zip(param_turbo_tys.iter())
+        .map(|(param, tty)| (param.name.clone(), tty.clone()))
+        .collect();
+    infer_closure_expr_turbo_ty(closure.body, &locals, enum_variants)
+}
 
 // ── Runtime function declaration helper ─────────────────────────────
 
@@ -72,12 +253,50 @@ pub(crate) fn compile_module<M: Module>(
     main_linkage: Linkage,
     rename_main: bool,
 ) -> Result<HashMap<String, FuncId>, CodegenError> {
+    // New writable capabilities require actual semantic validation even for
+    // direct backend callers. `prepared` only selects the AST shape to check;
+    // it is not a proof token and never skips the checker. Preserve historical
+    // sema-bypass behavior for modules without the new capability surface.
+    let validated = if crate::buffer_contract::module_uses_memory_capability(ast_module) {
+        let (prepared, checked) = if ast_module.prepared {
+            (None, turbo_sema::check_library(ast_module))
+        } else {
+            let (prepared, checked) = turbo_sema::prepare(ast_module, true);
+            (Some(prepared), checked)
+        };
+        if let Some(error) = checked.errors.first() {
+            return Err(CodegenError {
+                code: ErrorCode::E0403,
+                message: format!(
+                    "memory capability validation failed [{}]: {}",
+                    error.code, error.message
+                ),
+            });
+        }
+        prepared
+    } else {
+        None
+    };
+    let ast_module = validated.as_ref().unwrap_or(ast_module);
+    if crate::buffer_contract::module_has_view_abi(ast_module) {
+        return Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "View is local-only and cannot occur in function ABI or stored types".into(),
+        });
+    }
     // Declare runtime functions
     let mut rt_fns: HashMap<String, FuncId> = HashMap::new();
     declare_rt_fn(module, &mut rt_fns, "rt_print_str", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_i64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_u64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_f64", &[types::F64], None)?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
+        "rt_fmod",
+        &[types::F64, types::F64],
+        Some(types::F64),
+    )?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_bool", &[types::I8], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_panic", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_assert_fail", &[ptr_type], None)?;
@@ -118,6 +337,20 @@ pub(crate) fn compile_module<M: Module>(
         &[ptr_type, ptr_type],
         Some(types::I8),
     )?;
+    for (name, params, result) in [
+        ("rt_buffer_alloc", vec![types::F64], ptr_type),
+        ("rt_buffer_get", vec![ptr_type, types::F64], types::I64),
+        (
+            "rt_buffer_set",
+            vec![ptr_type, types::F64, types::I64],
+            ptr_type,
+        ),
+        ("rt_buffer_reserve", vec![ptr_type, types::F64], ptr_type),
+        ("rt_buffer_push", vec![ptr_type, types::I64], ptr_type),
+        ("rt_buffer_unique_for_view", vec![ptr_type], ptr_type),
+    ] {
+        declare_rt_fn(module, &mut rt_fns, name, &params, Some(result))?;
+    }
     declare_rt_fn(
         module,
         &mut rt_fns,
@@ -199,6 +432,13 @@ pub(crate) fn compile_module<M: Module>(
         module,
         &mut rt_fns,
         "rt_f64_to_str",
+        &[types::F64],
+        Some(ptr_type),
+    )?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
+        "rt_ts_number_text",
         &[types::F64],
         Some(ptr_type),
     )?;
@@ -519,8 +759,8 @@ pub(crate) fn compile_module<M: Module>(
         module,
         &mut rt_fns,
         "rt_spawn_with_args",
-        // (thunk_ptr, args_struct_ptr, ptr_mask, num_args) -> handle_ptr
-        &[ptr_type, ptr_type, types::I64, types::I64],
+        // (thunk_ptr, args_struct_ptr, str_mask, fn_mask, num_args) -> handle_ptr
+        &[ptr_type, ptr_type, types::I64, types::I64, types::I64],
         Some(ptr_type),
     )?;
     declare_rt_fn(
@@ -655,7 +895,7 @@ pub(crate) fn compile_module<M: Module>(
         module,
         &mut rt_fns,
         "rt_http_route",
-        &[types::I64, ptr_type, ptr_type, ptr_type, ptr_type],
+        &[types::I64, ptr_type, ptr_type, ptr_type],
         None,
     )?;
     declare_rt_fn(module, &mut rt_fns, "rt_http_listen", &[types::I64], None)?;
@@ -908,6 +1148,14 @@ pub(crate) fn compile_module<M: Module>(
     // ARC runtime declarations
     declare_rt_fn(module, &mut rt_fns, "rt_retain", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_release", &[ptr_type], None)?;
+    declare_rt_fn(
+        module,
+        &mut rt_fns,
+        "rt_release_claim",
+        &[ptr_type],
+        Some(types::I64),
+    )?;
+    declare_rt_fn(module, &mut rt_fns, "rt_free_claimed", &[ptr_type], None)?;
     // Filesystem builtins
     declare_rt_fn(
         module,
@@ -1159,11 +1407,18 @@ pub(crate) fn compile_module<M: Module>(
 
     // Build struct field layouts from AST
     let mut struct_fields: HashMap<String, Vec<(String, TurboTy)>> = HashMap::new();
+    let mut generic_struct_fields: HashMap<String, HashSet<String>> = HashMap::new();
     for item in &ast_module.items {
         let Item::Struct(s) = &item.node else {
             continue;
         };
         let tp_names: Vec<String> = s.type_param_names();
+        let generic_fields: HashSet<String> = s
+            .fields
+            .iter()
+            .filter(|field| type_expr_mentions_type_param(&field.ty.node, &tp_names))
+            .map(|field| field.name.clone())
+            .collect();
         let fields: Vec<(String, TurboTy)> = s
             .fields
             .iter()
@@ -1175,6 +1430,9 @@ pub(crate) fn compile_module<M: Module>(
             })
             .collect();
         struct_fields.insert(s.name.clone(), fields);
+        if !generic_fields.is_empty() {
+            generic_struct_fields.insert(s.name.clone(), generic_fields);
+        }
     }
 
     // Build struct derives map from AST
@@ -1263,9 +1521,13 @@ pub(crate) fn compile_module<M: Module>(
         }
         fn_param_cl_types.insert(f.name.clone(), param_cl_types);
         let ret_turbo = if let Some(ret_ty) = &f.return_type {
-            let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &type_params)?;
-            sig.returns.push(AbiParam::new(cl));
-            turbo_ty_from_type_expr_with_params(&ret_ty.node, &enum_variants, &type_params)
+            let turbo_ty =
+                turbo_ty_from_type_expr_with_params(&ret_ty.node, &enum_variants, &type_params);
+            if turbo_ty != TurboTy::Unit {
+                let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &type_params)?;
+                sig.returns.push(AbiParam::new(cl));
+            }
+            turbo_ty
         } else {
             TurboTy::Unit
         };
@@ -1372,9 +1634,12 @@ pub(crate) fn compile_module<M: Module>(
             }
 
             let ret_turbo = if let Some(ret_ty) = &method.return_type {
-                let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-                sig.returns.push(AbiParam::new(cl));
-                turbo_ty_from_type_expr(&ret_ty.node, &enum_variants)
+                let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+                if turbo_ty != TurboTy::Unit {
+                    let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                    sig.returns.push(AbiParam::new(cl));
+                }
+                turbo_ty
             } else {
                 TurboTy::Unit
             };
@@ -1426,9 +1691,12 @@ pub(crate) fn compile_module<M: Module>(
                         }
                     }
                     let ret_turbo = if let Some(ret_ty) = &trait_method.return_type {
-                        let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-                        sig.returns.push(AbiParam::new(cl));
-                        turbo_ty_from_type_expr(&ret_ty.node, &enum_variants)
+                        let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+                        if turbo_ty != TurboTy::Unit {
+                            let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                            sig.returns.push(AbiParam::new(cl));
+                        }
+                        turbo_ty
                     } else {
                         TurboTy::Unit
                     };
@@ -1474,7 +1742,8 @@ pub(crate) fn compile_module<M: Module>(
 
     // Extract and compile closures
     let extracted_closures = extract_all_closures(ast_module);
-    let mut closure_fns_map: HashMap<usize, (String, TurboTy, Vec<String>)> = HashMap::new();
+    let mut closure_fns_map: HashMap<usize, (String, TurboTy, Vec<String>, String)> =
+        HashMap::new();
     let mut closure_captures_map: HashMap<usize, CaptureInfo> = HashMap::new();
 
     // Declare all closure functions (with env_ptr as first hidden parameter)
@@ -1483,7 +1752,7 @@ pub(crate) fn compile_module<M: Module>(
         sig.call_conv = CallConv::Fast;
         // First parameter is always the env pointer (hidden from user)
         sig.params.push(AbiParam::new(ptr_type));
-        let mut param_turbo_tys = Vec::new();
+        let param_turbo_tys = closure_param_turbo_tys(closure.params, &enum_variants);
         for param in closure.params.iter() {
             sig.params.push(AbiParam::new(resolve_cl_type(
                 &param.ty.node,
@@ -1491,7 +1760,6 @@ pub(crate) fn compile_module<M: Module>(
                 &enum_variants,
                 &[],
             )?));
-            param_turbo_tys.push(turbo_ty_from_type_expr(&param.ty.node, &enum_variants));
         }
         // Determine whether this closure returns a value.
         // - Explicit return type: use it.
@@ -1504,17 +1772,24 @@ pub(crate) fn compile_module<M: Module>(
             Expr::Block { stmts, tail_expr: Some(_) } if stmts.is_empty()
         );
         let ret_turbo = if let Some(ret_ty) = closure.return_type {
-            let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-            sig.returns.push(AbiParam::new(cl));
-            turbo_ty_from_type_expr(&ret_ty.node, &enum_variants)
+            let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+            if turbo_ty != TurboTy::Unit {
+                let cl = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                sig.returns.push(AbiParam::new(cl));
+            }
+            turbo_ty
         } else {
             let has_inferred_params = closure
                 .params
                 .iter()
                 .any(|p| matches!(p.ty.node, TypeExpr::Inferred));
             if has_inferred_params || is_expression_body {
-                sig.returns.push(AbiParam::new(types::I64));
-                TurboTy::Int
+                let inferred_ret =
+                    infer_closure_return_turbo_ty(closure, &param_turbo_tys, &enum_variants)
+                        .unwrap_or(TurboTy::Int);
+                sig.returns
+                    .push(AbiParam::new(turbo_ty_to_cl_type(&inferred_ret, ptr_type)));
+                inferred_ret
             } else {
                 TurboTy::Unit
             }
@@ -1525,14 +1800,26 @@ pub(crate) fn compile_module<M: Module>(
                 code: ErrorCode::E0405,
                 message: e.to_string(),
             })?;
+        let release_name = format!("{}$drop_env", closure.name);
+        let mut release_sig = module.make_signature();
+        release_sig.call_conv = CallConv::Fast;
+        release_sig.params.push(AbiParam::new(ptr_type));
+        let release_id = module
+            .declare_function(&release_name, Linkage::Local, &release_sig)
+            .map_err(|e| CodegenError {
+                code: ErrorCode::E0405,
+                message: e.to_string(),
+            })?;
         user_fns.insert(closure.name.clone(), id);
+        user_fns.insert(release_name.clone(), release_id);
         fn_ret_types.insert(closure.name.clone(), ret_turbo.clone());
         closure_fns_map.insert(
-            closure.span_start,
+            closure.node_id,
             (
                 closure.name.clone(),
                 TurboTy::Fn(param_turbo_tys, Box::new(ret_turbo)),
                 closure.free_vars.clone(),
+                release_name,
             ),
         );
     }
@@ -1604,12 +1891,15 @@ pub(crate) fn compile_module<M: Module>(
             )?));
         }
         if let Some(ret_ty) = &f.return_type {
-            sig.returns.push(AbiParam::new(resolve_cl_type(
-                &ret_ty.node,
-                ptr_type,
-                &enum_variants,
-                &[],
-            )?));
+            let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+            if turbo_ty != TurboTy::Unit {
+                sig.returns.push(AbiParam::new(resolve_cl_type(
+                    &ret_ty.node,
+                    ptr_type,
+                    &enum_variants,
+                    &[],
+                )?));
+            }
         }
         let id = module
             .declare_function(&adapter_name, Linkage::Local, &sig)
@@ -1677,16 +1967,20 @@ pub(crate) fn compile_module<M: Module>(
             cl_ctx.func.signature.params.push(AbiParam::new(types::I8));
         }
         if let Some(ret_ty) = &f.return_type {
-            cl_ctx
-                .func
-                .signature
-                .returns
-                .push(AbiParam::new(resolve_cl_type(
-                    &ret_ty.node,
-                    ptr_type,
-                    &enum_variants,
-                    &type_params,
-                )?));
+            let turbo_ty =
+                turbo_ty_from_type_expr_with_params(&ret_ty.node, &enum_variants, &type_params);
+            if turbo_ty != TurboTy::Unit {
+                cl_ctx
+                    .func
+                    .signature
+                    .returns
+                    .push(AbiParam::new(resolve_cl_type(
+                        &ret_ty.node,
+                        ptr_type,
+                        &enum_variants,
+                        &type_params,
+                    )?));
+            }
         }
 
         let mut fn_ctx = FunctionBuilderContext::new();
@@ -1704,6 +1998,7 @@ pub(crate) fn compile_module<M: Module>(
                 hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                 vars: HashMap::new(),
                 borrowed_param_vars: Vec::new(),
+                captured_env_vars: Vec::new(),
                 mutable_param_vars: Vec::new(),
                 generic_rc_flags: HashMap::new(),
                 generic_value_origins: HashMap::new(),
@@ -1715,6 +2010,7 @@ pub(crate) fn compile_module<M: Module>(
                 string_counter: &mut string_counter,
                 ptr_type,
                 struct_fields: &struct_fields,
+                generic_struct_fields: &generic_struct_fields,
                 enum_variants: &enum_variants,
                 enum_variant_fields: &enum_variant_fields,
                 enum_max_slots: &enum_max_slots,
@@ -1729,6 +2025,10 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                local_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
+                local_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: f.is_unsafe,
             };
 
@@ -1780,14 +2080,17 @@ pub(crate) fn compile_module<M: Module>(
 
             if !cx.builder.is_unreachable() {
                 if let Some(ret_ty_expr) = &f.return_type {
-                    if let Some((val, val_tty)) = result {
+                    let ret_tty = turbo_ty_from_type_expr_with_params(
+                        &ret_ty_expr.node,
+                        &enum_variants,
+                        &type_params,
+                    );
+                    if ret_tty == TurboTy::Unit {
+                        release_mutable_param_vars(&mut cx);
+                        cx.builder.ins().return_(&[]);
+                    } else if let Some((val, val_tty)) = result {
                         retain_generic_return_if_needed(&mut cx, val);
                         // Coerce return value to match the declared return type
-                        let ret_tty = turbo_ty_from_type_expr_with_params(
-                            &ret_ty_expr.node,
-                            &enum_variants,
-                            &type_params,
-                        );
                         let (val, _) = coerce_value(&mut cx, val, &val_tty, &ret_tty);
                         release_mutable_param_vars(&mut cx);
                         cx.builder.ins().return_(&[val]);
@@ -1871,6 +2174,7 @@ pub(crate) fn compile_module<M: Module>(
                     hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                     vars: HashMap::new(),
                     borrowed_param_vars: Vec::new(),
+                    captured_env_vars: Vec::new(),
                     mutable_param_vars: Vec::new(),
                     generic_rc_flags: HashMap::new(),
                     generic_value_origins: HashMap::new(),
@@ -1882,6 +2186,7 @@ pub(crate) fn compile_module<M: Module>(
                     string_counter: &mut string_counter,
                     ptr_type,
                     struct_fields: &struct_fields,
+                    generic_struct_fields: &generic_struct_fields,
                     enum_variants: &enum_variants,
                     enum_variant_fields: &enum_variant_fields,
                     enum_max_slots: &enum_max_slots,
@@ -1896,6 +2201,10 @@ pub(crate) fn compile_module<M: Module>(
                     constants: &constants_map,
                     struct_derives: &struct_derives,
                     loop_stack: Vec::new(),
+                    local_scopes: Vec::new(),
+                    moved_buffer_vars: HashSet::new(),
+                    local_loop_depths: Vec::new(),
+                    array_iterations: Vec::new(),
                     is_unsafe: method.is_unsafe,
                 };
 
@@ -1928,9 +2237,11 @@ pub(crate) fn compile_module<M: Module>(
 
                 if !cx.builder.is_unreachable() {
                     if let Some(ret_ty_expr) = &method.return_type {
-                        if let Some((val, val_tty)) = result {
-                            let ret_tty =
-                                turbo_ty_from_type_expr(&ret_ty_expr.node, &enum_variants);
+                        let ret_tty = turbo_ty_from_type_expr(&ret_ty_expr.node, &enum_variants);
+                        if ret_tty == TurboTy::Unit {
+                            release_mutable_param_vars(&mut cx);
+                            cx.builder.ins().return_(&[]);
+                        } else if let Some((val, val_tty)) = result {
                             let (val, _) = coerce_value(&mut cx, val, &val_tty, &ret_tty);
                             release_mutable_param_vars(&mut cx);
                             cx.builder.ins().return_(&[val]);
@@ -2009,6 +2320,7 @@ pub(crate) fn compile_module<M: Module>(
                 hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                 vars: HashMap::new(),
                 borrowed_param_vars: Vec::new(),
+                captured_env_vars: Vec::new(),
                 mutable_param_vars: Vec::new(),
                 generic_rc_flags: HashMap::new(),
                 generic_value_origins: HashMap::new(),
@@ -2020,6 +2332,7 @@ pub(crate) fn compile_module<M: Module>(
                 string_counter: &mut string_counter,
                 ptr_type,
                 struct_fields: &struct_fields,
+                generic_struct_fields: &generic_struct_fields,
                 enum_variants: &enum_variants,
                 enum_variant_fields: &enum_variant_fields,
                 enum_max_slots: &enum_max_slots,
@@ -2034,6 +2347,10 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                local_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
+                local_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2066,7 +2383,15 @@ pub(crate) fn compile_module<M: Module>(
 
             if !cx.builder.is_unreachable() {
                 if trait_method.return_type.is_some() {
-                    if let Some((val, _)) = result {
+                    let ret_tty = trait_method
+                        .return_type
+                        .as_ref()
+                        .map(|ret| turbo_ty_from_type_expr(&ret.node, &enum_variants))
+                        .unwrap_or(TurboTy::Unit);
+                    if ret_tty == TurboTy::Unit {
+                        release_mutable_param_vars(&mut cx);
+                        cx.builder.ins().return_(&[]);
+                    } else if let Some((val, _)) = result {
                         release_mutable_param_vars(&mut cx);
                         cx.builder.ins().return_(&[val]);
                     } else {
@@ -2115,6 +2440,7 @@ pub(crate) fn compile_module<M: Module>(
                 hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                 vars: HashMap::new(),
                 borrowed_param_vars: Vec::new(),
+                captured_env_vars: Vec::new(),
                 mutable_param_vars: Vec::new(),
                 generic_rc_flags: HashMap::new(),
                 generic_value_origins: HashMap::new(),
@@ -2126,6 +2452,7 @@ pub(crate) fn compile_module<M: Module>(
                 string_counter: &mut string_counter,
                 ptr_type,
                 struct_fields: &struct_fields,
+                generic_struct_fields: &generic_struct_fields,
                 enum_variants: &enum_variants,
                 enum_variant_fields: &enum_variant_fields,
                 enum_max_slots: &enum_max_slots,
@@ -2140,6 +2467,10 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                local_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
+                local_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2252,22 +2583,29 @@ pub(crate) fn compile_module<M: Module>(
         // signature declares I64 — malformed IR the Cranelift verifier rejects
         // (and which release builds, with the verifier off, would JIT unverified).
         let closure_ret_cl_ty: Option<types::Type> = if let Some(ret_ty) = closure.return_type {
-            let t = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
-            cl_ctx.func.signature.returns.push(AbiParam::new(t));
-            Some(t)
+            let turbo_ty = turbo_ty_from_type_expr(&ret_ty.node, &enum_variants);
+            if turbo_ty == TurboTy::Unit {
+                None
+            } else {
+                let t = resolve_cl_type(&ret_ty.node, ptr_type, &enum_variants, &[])?;
+                cl_ctx.func.signature.returns.push(AbiParam::new(t));
+                Some(t)
+            }
         } else {
-            // For closures with inferred params or expression bodies, add i64 return
+            // For closures with inferred params or expression bodies, infer the
+            // expression result when it is obvious from annotated params/literals.
             let has_inferred_params = closure
                 .params
                 .iter()
                 .any(|p| matches!(p.ty.node, TypeExpr::Inferred));
             if has_inferred_params || is_expression_body {
-                cl_ctx
-                    .func
-                    .signature
-                    .returns
-                    .push(AbiParam::new(types::I64));
-                Some(types::I64)
+                let param_turbo_tys = closure_param_turbo_tys(closure.params, &enum_variants);
+                let inferred_ret =
+                    infer_closure_return_turbo_ty(closure, &param_turbo_tys, &enum_variants)
+                        .unwrap_or(TurboTy::Int);
+                let ret_ty = turbo_ty_to_cl_type(&inferred_ret, ptr_type);
+                cl_ctx.func.signature.returns.push(AbiParam::new(ret_ty));
+                Some(ret_ty)
             } else {
                 None
             }
@@ -2288,6 +2626,7 @@ pub(crate) fn compile_module<M: Module>(
                 hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                 vars: HashMap::new(),
                 borrowed_param_vars: Vec::new(),
+                captured_env_vars: Vec::new(),
                 mutable_param_vars: Vec::new(),
                 generic_rc_flags: HashMap::new(),
                 generic_value_origins: HashMap::new(),
@@ -2299,6 +2638,7 @@ pub(crate) fn compile_module<M: Module>(
                 string_counter: &mut string_counter,
                 ptr_type,
                 struct_fields: &struct_fields,
+                generic_struct_fields: &generic_struct_fields,
                 enum_variants: &enum_variants,
                 enum_variant_fields: &enum_variant_fields,
                 enum_max_slots: &enum_max_slots,
@@ -2313,6 +2653,10 @@ pub(crate) fn compile_module<M: Module>(
                 constants: &constants_map,
                 struct_derives: &struct_derives,
                 loop_stack: Vec::new(),
+                local_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
+                local_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
                 is_unsafe: false,
             };
 
@@ -2330,7 +2674,7 @@ pub(crate) fn compile_module<M: Module>(
             let env_ptr_val = cx.builder.block_params(entry)[0];
 
             // Load captured variables from the environment struct
-            let capture_info = cx.closure_captures.get(&closure.span_start).cloned();
+            let capture_info = cx.closure_captures.get(&closure.node_id).cloned();
             if let Some(ref info) = capture_info {
                 for (cap_idx, (cap_name, cap_tty)) in info.captures.iter().enumerate() {
                     let cl_ty = turbo_ty_to_cl_type(cap_tty, ptr_type);
@@ -2342,6 +2686,8 @@ pub(crate) fn compile_module<M: Module>(
                             .load(types::I64, MemFlags::new(), env_ptr_val, offset);
                     let val = crate::value_from_slot(&mut cx, raw_val, cap_tty);
                     cx.builder.def_var(var, val);
+                    cx.borrowed_param_vars.push(var);
+                    cx.captured_env_vars.push(var);
                     cx.vars
                         .insert(cap_name.clone(), (var, cl_ty, cap_tty.clone()));
                 }
@@ -2384,6 +2730,105 @@ pub(crate) fn compile_module<M: Module>(
                 }
             }
 
+            cx.builder.finalize();
+        }
+
+        module
+            .define_function(func_id, &mut cl_ctx)
+            .map_err(|e| CodegenError {
+                code: ErrorCode::E0405,
+                message: e.to_string(),
+            })?;
+        module.clear_context(&mut cl_ctx);
+    }
+
+    // Compile closure env-drop thunks. Closure values are heap triples
+    // [fn_ptr, env_ptr, drop_env_ptr]; when the last closure pair is released,
+    // typed cleanup calls the thunk so captures are released with their real
+    // Turbo types before the env allocation itself is freed.
+    for closure in &extracted_closures {
+        let release_name = format!("{}$drop_env", closure.name);
+        let func_id = user_fns[&release_name];
+
+        cl_ctx.func.signature = module.make_signature();
+        cl_ctx.func.signature.call_conv = CallConv::Fast;
+        cl_ctx.func.signature.params.push(AbiParam::new(ptr_type));
+
+        let mut fn_ctx = FunctionBuilderContext::new();
+        {
+            let builder = FunctionBuilder::new(&mut cl_ctx.func, &mut fn_ctx);
+            let mut cx = Ctx {
+                builder,
+                module,
+                user_fns: &user_fns,
+                extern_fns: &extern_fn_names,
+                fn_ret_types: &fn_ret_types,
+                fn_asts: &fn_asts,
+                fn_type_params: &fn_type_params,
+                rt_fns: &rt_fns,
+                hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
+                vars: HashMap::new(),
+                borrowed_param_vars: Vec::new(),
+                captured_env_vars: Vec::new(),
+                mutable_param_vars: Vec::new(),
+                generic_rc_flags: HashMap::new(),
+                generic_value_origins: HashMap::new(),
+                generic_value_retain_flags: HashMap::new(),
+                generic_var_origins: HashMap::new(),
+                return_type_param: None,
+                next_var: 0,
+                data_desc: &mut data_desc,
+                string_counter: &mut string_counter,
+                ptr_type,
+                struct_fields: &struct_fields,
+                generic_struct_fields: &generic_struct_fields,
+                enum_variants: &enum_variants,
+                enum_variant_fields: &enum_variant_fields,
+                enum_max_slots: &enum_max_slots,
+                closure_fns: &closure_fns_map,
+                trait_impls: &trait_impls,
+                inline_depth: 0,
+                expr_depth: 0,
+                closure_captures: &mut closure_captures_map,
+                generic_struct_field_overrides: HashMap::new(),
+                last_struct_lit_concrete_fields: None,
+                spawn_thunks: &spawn_thunk_map,
+                constants: &constants_map,
+                struct_derives: &struct_derives,
+                loop_stack: Vec::new(),
+                local_scopes: Vec::new(),
+                moved_buffer_vars: HashSet::new(),
+                local_loop_depths: Vec::new(),
+                array_iterations: Vec::new(),
+                is_unsafe: false,
+            };
+
+            let entry = cx.builder.create_block();
+            cx.builder.append_block_params_for_function_params(entry);
+            cx.builder.switch_to_block(entry);
+            cx.builder.seal_block(entry);
+            cx.builder.ensure_inserted_block();
+
+            let env_ptr = cx.builder.block_params(entry)[0];
+            if let Some(info) = cx.closure_captures.get(&closure.node_id).cloned() {
+                for (cap_idx, (_cap_name, cap_tty)) in info.captures.iter().enumerate() {
+                    if is_rc_managed_type_with_layouts(cap_tty, &enum_max_slots) {
+                        let raw = cx.builder.ins().load(
+                            types::I64,
+                            MemFlags::new(),
+                            env_ptr,
+                            (cap_idx * 8) as i32,
+                        );
+                        let (captured, captured_tty) =
+                            crate::expr::slot_to_typed_value(&mut cx, raw, cap_tty);
+                        release_if_needed(&mut cx, captured, &captured_tty);
+                    }
+                }
+            }
+            let release_fid = cx.rt_fns["rt_release"];
+            let release_ref = cx.module.declare_func_in_func(release_fid, cx.builder.func);
+            cx.builder.ins().call(release_ref, &[env_ptr]);
+            cx.builder.ins().return_(&[]);
             cx.builder.finalize();
         }
 
@@ -2492,15 +2937,27 @@ pub(crate) fn compile_module<M: Module>(
                 let sig_ref = builder.import_signature(callee_sig);
                 let call = builder.ins().call_indirect(sig_ref, fn_ptr, &arg_vals);
                 let results = builder.inst_results(call).to_vec();
-                let release_ref = rt_fns
-                    .get("rt_release")
-                    .map(|fid| module.declare_func_in_func(*fid, builder.func));
                 for (i, arg_val) in arg_vals.iter().enumerate() {
-                    if matches!(callee_param_turbo.get(i), Some(TurboTy::Str))
-                        && !callee_param_mutable.get(i).copied().unwrap_or(false)
-                    {
-                        if let Some(release_ref) = release_ref {
-                            builder.ins().call(release_ref, &[*arg_val]);
+                    if !callee_param_mutable.get(i).copied().unwrap_or(false) {
+                        match callee_param_turbo.get(i) {
+                            Some(TurboTy::Str) => {
+                                if let Some(release_ref) = rt_fns
+                                    .get("rt_release")
+                                    .map(|fid| module.declare_func_in_func(*fid, builder.func))
+                                {
+                                    builder.ins().call(release_ref, &[*arg_val]);
+                                }
+                            }
+                            Some(TurboTy::Fn(_, _)) => {
+                                emit_spawn_fn_record_release(
+                                    module,
+                                    &mut builder,
+                                    &rt_fns,
+                                    ptr_type,
+                                    *arg_val,
+                                );
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -2564,18 +3021,24 @@ pub(crate) fn compile_module<M: Module>(
                     &[],
                 )?));
         }
-        let has_return = f.return_type.is_some();
+        let has_return = f
+            .return_type
+            .as_ref()
+            .map(|ret_ty| turbo_ty_from_type_expr(&ret_ty.node, &enum_variants) != TurboTy::Unit)
+            .unwrap_or(false);
         if let Some(ret_ty) = &f.return_type {
-            cl_ctx
-                .func
-                .signature
-                .returns
-                .push(AbiParam::new(resolve_cl_type(
-                    &ret_ty.node,
-                    ptr_type,
-                    &enum_variants,
-                    &[],
-                )?));
+            if has_return {
+                cl_ctx
+                    .func
+                    .signature
+                    .returns
+                    .push(AbiParam::new(resolve_cl_type(
+                        &ret_ty.node,
+                        ptr_type,
+                        &enum_variants,
+                        &[],
+                    )?));
+            }
         }
 
         let mut fn_ctx = FunctionBuilderContext::new();
@@ -2655,6 +3118,7 @@ pub(crate) fn compile_module<M: Module>(
                     hashmap_value_release_thunks: &mut hashmap_value_release_thunks,
                     vars: HashMap::new(),
                     borrowed_param_vars: Vec::new(),
+                    captured_env_vars: Vec::new(),
                     mutable_param_vars: Vec::new(),
                     generic_rc_flags: HashMap::new(),
                     generic_value_origins: HashMap::new(),
@@ -2666,6 +3130,7 @@ pub(crate) fn compile_module<M: Module>(
                     string_counter: &mut string_counter,
                     ptr_type,
                     struct_fields: &struct_fields,
+                    generic_struct_fields: &generic_struct_fields,
                     enum_variants: &enum_variants,
                     enum_variant_fields: &enum_variant_fields,
                     enum_max_slots: &enum_max_slots,
@@ -2680,6 +3145,10 @@ pub(crate) fn compile_module<M: Module>(
                     constants: &constants_map,
                     struct_derives: &struct_derives,
                     loop_stack: Vec::new(),
+                    local_scopes: Vec::new(),
+                    moved_buffer_vars: HashSet::new(),
+                    local_loop_depths: Vec::new(),
+                    array_iterations: Vec::new(),
                     is_unsafe: false,
                 };
                 let entry = cx.builder.create_block();

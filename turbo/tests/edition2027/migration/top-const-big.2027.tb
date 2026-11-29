@@ -1,0 +1,5 @@
+const BIG: i64 = 9007199254740993;
+
+function main(): void {
+  print(BIG);
+}

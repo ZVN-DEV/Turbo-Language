@@ -1,0 +1,15 @@
+function scale(value: number): number {
+  return value * 2;
+}
+
+function main(): void {
+  let total = 0;
+  let index = 0;
+  while (index < 3) {
+    const scaled = scale(index + 1);
+    total += scaled;
+    index += 1;
+  }
+  print(total);
+  print(index);
+}

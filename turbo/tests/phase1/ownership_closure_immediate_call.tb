@@ -1,0 +1,13 @@
+fn make_label(prefix: str) -> fn(int) -> str {
+    |x: int| -> str { "{prefix}{x}" }
+}
+
+fn main() {
+    let mut last = ""
+    let mut i = 0
+    while i < 40 {
+        last = make_label("a")(i)
+        i = i + 1
+    }
+    print(last)
+}

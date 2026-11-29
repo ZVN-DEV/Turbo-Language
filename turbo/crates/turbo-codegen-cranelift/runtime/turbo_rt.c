@@ -140,6 +140,8 @@ static char *rt_str_alloc(size_t len);
 static char *rt_str_copy_len(const char *s, size_t len);
 static char *rt_str_empty(void);
 void rt_release(void *data_ptr);
+long long rt_release_claim(void *data_ptr);
+void rt_free_claimed(void *data_ptr);
 void rt_retain(void *data_ptr);
 
 /* True when `s` is a bare integer literal ([-]?[0-9]+), i.e. a whole-valued
@@ -171,6 +173,211 @@ static void rt_format_f64(char *buf, size_t cap, double n) {
         buf[len + 1] = '0';
         buf[len + 2] = '\0';
     }
+}
+
+static int rt_same_f64_bits(double a, double b) {
+    uint64_t ai = 0;
+    uint64_t bi = 0;
+    memcpy(&ai, &a, sizeof(ai));
+    memcpy(&bi, &b, sizeof(bi));
+    return ai == bi;
+}
+
+#ifdef _WIN32
+static _Thread_local _locale_t rt_c_numeric_locale = NULL;
+
+static _locale_t rt_get_c_numeric_locale(void) {
+    if (!rt_c_numeric_locale) {
+        rt_c_numeric_locale = _create_locale(LC_NUMERIC, "C");
+    }
+    if (!rt_c_numeric_locale) {
+        fprintf(stderr, "runtime error: cannot initialize numeric locale\n");
+        exit(1);
+    }
+    return rt_c_numeric_locale;
+}
+#else
+static _Thread_local locale_t rt_c_numeric_locale = (locale_t)0;
+
+static locale_t rt_get_c_numeric_locale(void) {
+    if (!rt_c_numeric_locale) {
+        rt_c_numeric_locale = newlocale(LC_NUMERIC_MASK, "C", (locale_t)0);
+    }
+    if (!rt_c_numeric_locale) {
+        fprintf(stderr, "runtime error: cannot initialize numeric locale\n");
+        exit(1);
+    }
+    return rt_c_numeric_locale;
+}
+#endif
+
+static double rt_strtod_c_locale(const char *s, char **end) {
+#ifdef _WIN32
+    double n = _strtod_l(s, end, rt_get_c_numeric_locale());
+    return n;
+#else
+    locale_t loc = rt_get_c_numeric_locale();
+    double n = strtod_l(s, end, loc);
+    return n;
+#endif
+}
+
+static int rt_snprintf_c_locale(char *buf, size_t cap, const char *fmt, int precision, double n) {
+#ifdef _WIN32
+    int len = _snprintf_l(buf, cap, fmt, rt_get_c_numeric_locale(), precision, n);
+    return len;
+#else
+    locale_t loc = rt_get_c_numeric_locale();
+    locale_t old = uselocale(loc);
+    int len = snprintf(buf, cap, fmt, precision, n);
+    uselocale(old);
+    return len;
+#endif
+}
+
+static int rt_ts_candidate_roundtrips(const char *candidate, double n) {
+    char *end = NULL;
+    double parsed = rt_strtod_c_locale(candidate, &end);
+    return end && *end == '\0' && rt_same_f64_bits(parsed, n);
+}
+
+static int rt_parse_scientific_candidate(const char *s, uint64_t *coeff, int *shift) {
+    const char *e = strchr(s, 'e');
+    if (!e) e = strchr(s, 'E');
+    if (!e) return 0;
+
+    uint64_t value = 0;
+    int digits = 0;
+    for (const char *p = s; p < e; p++) {
+        if (*p >= '0' && *p <= '9') {
+            value = value * 10u + (uint64_t)(*p - '0');
+            digits++;
+        }
+    }
+    if (digits == 0) return 0;
+
+    long exp = strtol(e + 1, NULL, 10);
+    *coeff = value;
+    *shift = (int)exp - (digits - 1);
+    return 1;
+}
+
+static void rt_render_ts_decimal(char *buf, size_t cap, int negative, uint64_t coeff, int shift) {
+    while (coeff != 0 && coeff % 10u == 0u) {
+        coeff /= 10u;
+        shift++;
+    }
+
+    char digits[32];
+    snprintf(digits, sizeof(digits), "%llu", (unsigned long long)coeff);
+    int len = (int)strlen(digits);
+    int decimal_pos = len + shift;
+    size_t pos = 0;
+
+    if (negative && pos + 1 < cap) buf[pos++] = '-';
+
+    if (decimal_pos > -6 && decimal_pos <= 21) {
+        if (decimal_pos <= 0) {
+            if (pos + 2 < cap) {
+                buf[pos++] = '0';
+                buf[pos++] = '.';
+            }
+            for (int i = 0; i < -decimal_pos && pos + 1 < cap; i++) {
+                buf[pos++] = '0';
+            }
+            for (int i = 0; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+        } else if (decimal_pos >= len) {
+            for (int i = 0; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+            for (int i = 0; i < decimal_pos - len && pos + 1 < cap; i++) {
+                buf[pos++] = '0';
+            }
+        } else {
+            for (int i = 0; i < decimal_pos && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+            if (pos + 1 < cap) buf[pos++] = '.';
+            for (int i = decimal_pos; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+        }
+    } else {
+        if (pos + 1 < cap) buf[pos++] = digits[0];
+        if (len > 1) {
+            if (pos + 1 < cap) buf[pos++] = '.';
+            for (int i = 1; i < len && pos + 1 < cap; i++) {
+                buf[pos++] = digits[i];
+            }
+        }
+        int exp = decimal_pos - 1;
+        snprintf(buf + pos, cap - pos, "e%+d", exp);
+        return;
+    }
+
+    buf[pos < cap ? pos : cap - 1] = '\0';
+}
+
+static void rt_format_ts_shortest(char *buf, size_t cap, double n) {
+    int negative = signbit(n) && n != 0.0;
+    double abs_n = fabs(n);
+    char scientific[64];
+    char candidate[96];
+
+    for (int significant = 1; significant <= 17; significant++) {
+        rt_snprintf_c_locale(scientific, sizeof(scientific), "%.*e", significant - 1, abs_n);
+
+        uint64_t coeff = 0;
+        int shift = 0;
+        if (!rt_parse_scientific_candidate(scientific, &coeff, &shift)) continue;
+
+        rt_render_ts_decimal(candidate, sizeof(candidate), negative, coeff, shift);
+        if (rt_ts_candidate_roundtrips(candidate, n)) {
+            snprintf(buf, cap, "%s", candidate);
+            return;
+        }
+
+        if (coeff < UINT64_MAX) {
+            rt_render_ts_decimal(candidate, sizeof(candidate), negative, coeff + 1u, shift);
+            if (rt_ts_candidate_roundtrips(candidate, n)) {
+                snprintf(buf, cap, "%s", candidate);
+                return;
+            }
+        }
+
+        if (coeff > 1u) {
+            rt_render_ts_decimal(candidate, sizeof(candidate), negative, coeff - 1u, shift);
+            if (rt_ts_candidate_roundtrips(candidate, n)) {
+                snprintf(buf, cap, "%s", candidate);
+                return;
+            }
+        }
+    }
+
+    rt_snprintf_c_locale(scientific, sizeof(scientific), "%.*e", 16, abs_n);
+    uint64_t coeff = 0;
+    int shift = 0;
+    if (rt_parse_scientific_candidate(scientific, &coeff, &shift)) {
+        rt_render_ts_decimal(buf, cap, negative, coeff, shift);
+    } else {
+        snprintf(buf, cap, "%s", scientific);
+    }
+}
+
+static void rt_format_ts_number(char *buf, size_t cap, double n) {
+    if (isnan(n)) {
+        snprintf(buf, cap, "NaN");
+        return;
+    }
+    if (isinf(n)) {
+        snprintf(buf, cap, n < 0.0 ? "-Infinity" : "Infinity");
+        return;
+    }
+
+    if (n == 0.0) n = 0.0; /* normalize negative zero */
+    rt_format_ts_shortest(buf, cap, n);
 }
 
 /* ── Per-request arena (P2 — fixes the rt_release no-op leak) ──────────
@@ -585,6 +792,21 @@ static inline long long *rt_rc_refcount_ptr(void *data_ptr) {
     return (long long *)((char *)data_ptr - 8);
 }
 
+static inline int rt_is_arena_backed(const void *data_ptr) {
+    if (!data_ptr) return 0;
+    const long long *rc = (const long long *)((const char *)data_ptr - 8);
+    long long current = __atomic_load_n(rc, __ATOMIC_ACQUIRE);
+    return current == RT_RC_ARENA;
+}
+
+static void rt_reject_arena_fn_escape(const char *context) {
+    fprintf(stderr,
+            "runtime error: closure allocated inside an HTTP request cannot escape via %s; "
+            "create the closure outside the request handler or pass plain data instead\n",
+            context ? context : "persistent handoff");
+    exit(1);
+}
+
 /* Allocate a refcount'd heap object with `data_size` user-data bytes
  * and initial element capacity `cap` (only meaningful for arrays).
  * Returns the data pointer (not the raw allocation base). */
@@ -636,6 +858,100 @@ static char *rt_str_empty(void) {
  * the overflow arithmetic stays identical to the WASM runtime. */
 static inline int rt_array_len_fits(long long new_len) {
     return rt_array_len_fits_hdr(new_len, RT_RC_HEADER_BYTES);
+}
+
+/* Compact byte buffers use the common ARC header, but never the array ABI. */
+static size_t rt_buffer_size(double value) {
+    if (!isfinite(value) || value < 0 || floor(value) != value || value >= (double)(PTRDIFF_MAX - 24)) {
+        rt_runtime_error("E0604", "invalid Buffer length or capacity", "use a finite nonnegative integer that fits the native allocation size");
+        exit(1);
+    }
+    return (size_t)value;
+}
+
+static void *rt_buffer_alloc_capacity(size_t len, size_t capacity) {
+    if (capacity > (size_t)PTRDIFF_MAX - 24) {
+        rt_runtime_error("E0604", "Buffer allocation overflow", "reduce the requested capacity");
+        exit(1);
+    }
+    void *buffer = rt_rc_alloc(8 + capacity, (long long)capacity);
+    *(long long *)buffer = (long long)len;
+    return buffer;
+}
+
+void *rt_buffer_alloc(double length) {
+    size_t len = rt_buffer_size(length);
+    return rt_buffer_alloc_capacity(len, len);
+}
+
+static size_t rt_buffer_index(double index, long long len) {
+    if (!isfinite(index) || floor(index) != index) {
+        rt_runtime_error("E0602", "Buffer index must be a finite integer", "use an integer index within the Buffer length");
+        exit(1);
+    }
+    if (index < 0 || index >= (double)len) {
+        long long bounded = index < (double)LLONG_MIN ? LLONG_MIN : index >= (double)LLONG_MAX ? LLONG_MAX : (long long)index;
+        rt_array_oob(bounded, len);
+    }
+    return (size_t)index;
+}
+
+long long rt_buffer_get(const void *buffer, double index) {
+    long long len = *(const long long *)buffer;
+    size_t i = rt_buffer_index(index, len);
+    return ((const unsigned char *)buffer)[8 + i];
+}
+
+void *rt_buffer_reserve(void *buffer, double capacity) {
+    size_t requested = rt_buffer_size(capacity);
+    size_t cap = (size_t)*rt_rc_cap_ptr(buffer);
+    if (requested <= cap) return buffer;
+    size_t len = (size_t)*(long long *)buffer;
+    void *target = rt_buffer_alloc_capacity(len, requested);
+    memcpy((char *)target + 8, (char *)buffer + 8, len);
+    return target;
+}
+
+static void *rt_buffer_make_unique(void *buffer, size_t capacity) {
+    size_t cap = (size_t)*rt_rc_cap_ptr(buffer);
+    long long rc = __atomic_load_n(rt_rc_refcount_ptr(buffer), __ATOMIC_ACQUIRE);
+    if (rc == 1 && capacity <= cap) return buffer;
+    size_t len = (size_t)*(long long *)buffer;
+    void *target = rt_buffer_alloc_capacity(len, capacity > cap ? capacity : cap);
+    memcpy((char *)target + 8, (char *)buffer + 8, len);
+    return target;
+}
+
+/* Borrow the input, including arena/immortal headers (which are never rc1).
+ * The compiler replaces/releases its old reference only when the pointer changes. */
+void *rt_buffer_unique_for_view(void *buffer) {
+    return rt_buffer_make_unique(buffer, (size_t)*(long long *)buffer);
+}
+
+void *rt_buffer_set(void *buffer, double index, long long value) {
+    long long len = *(long long *)buffer;
+    size_t i = rt_buffer_index(index, len);
+    void *target = rt_buffer_make_unique(buffer, (size_t)len);
+    ((unsigned char *)target)[8 + i] = (unsigned char)value;
+    return target;
+}
+
+void *rt_buffer_push(void *buffer, long long value) {
+    size_t len = (size_t)*(long long *)buffer;
+    size_t cap = (size_t)*rt_rc_cap_ptr(buffer);
+    if (len >= (size_t)PTRDIFF_MAX - 25) { rt_runtime_error("E0603", "Buffer push overflow", "reduce the Buffer length"); exit(1); }
+    size_t next = len + 1;
+    size_t capacity = cap;
+    if (next > cap) {
+        size_t max = (size_t)PTRDIFF_MAX - 25;
+        capacity = cap > max / 2 ? max : cap * 2;
+        if (capacity < 4) capacity = 4;
+        if (capacity < next) capacity = next;
+    }
+    void *target = rt_buffer_make_unique(buffer, capacity);
+    ((unsigned char *)target)[8 + len] = (unsigned char)value;
+    *(long long *)target = (long long)next;
+    return target;
 }
 
 void* rt_array_alloc(long long len) {
@@ -719,7 +1035,8 @@ void* rt_array_push(void *arr, long long value) {
 
     /* Amortised O(1) growth: when we are the sole owner of this array
      * (refcount == 1) and the existing allocation has room, write in
-     * place. Otherwise double the capacity (minimum 4) and reallocate.
+     * place. Shared arrays copy at existing capacity if there is room;
+     * only full arrays double capacity (minimum 4).
      *
      * Acquire load pairs with the release-style ordering implied by
      * __sync_fetch_and_{add,sub} elsewhere in the ARC surface. rc == 1
@@ -731,7 +1048,8 @@ void* rt_array_push(void *arr, long long value) {
         return arr;
     }
 
-    long long new_cap = cap > 0 ? cap * 2 : 4;
+    long long new_cap = cap > old_len ? cap :
+        cap > 0 ? (cap > LLONG_MAX / 2 ? new_len : cap * 2) : 4;
     if (new_cap < new_len) new_cap = new_len;
     if (!rt_array_len_fits(new_cap)) {
         /* Fall back to exact-fit if doubling overflows; the same guard
@@ -819,14 +1137,26 @@ const char* rt_i64_to_str(long long n) {
 }
 
 const char* rt_u64_to_str(unsigned long long n) {
-    char *buf = rt_str_alloc(20);
-    snprintf(buf, 21, "%llu", n);
+    char tmp[21];
+    char *p = tmp + 20;
+    *p = '\0';
+    if (n == 0) { *--p = '0'; }
+    else { while (n) { *--p = '0' + (char)(n % 10); n /= 10; } }
+    size_t len = (size_t)(tmp + 20 - p);
+    char *buf = rt_str_alloc(len);
+    memcpy(buf, p, len + 1);
     return buf;
 }
 
 const char* rt_f64_to_str(double n) {
     char *buf = rt_str_alloc(63);
     rt_format_f64(buf, 64, n);
+    return buf;
+}
+
+const char* rt_ts_number_text(double n) {
+    char *buf = rt_str_alloc(63);
+    rt_format_ts_number(buf, 64, n);
     return buf;
 }
 
@@ -894,20 +1224,38 @@ long long rt_option_value(const void *opt) {
 
 /* ── Standard library: string functions ─────────────────────────────── */
 
+#include "turbo_unicode.h"
+
+static void rt_unicode_check(int status) {
+    if (status != TU_OK) {
+        fprintf(stderr, "runtime error: %s in Unicode string operation\n",
+                status == TU_INVALID ? "invalid UTF-8 (NUL-free strings required)" : "output size overflow");
+        exit(1);
+    }
+}
+
 void* rt_str_split(const char *s, const char *sep) {
-    /* Count splits */
+    if (!s) s = "";
+    if (!sep) sep = "";
+    size_t scalars, ignored;
+    size_t slen = strlen(s);
+    rt_unicode_check(tu_validate((const unsigned char *)s, slen, &scalars));
+    rt_unicode_check(tu_validate((const unsigned char *)sep, strlen(sep), &ignored));
     size_t sep_len = strlen(sep);
     size_t count = 1;
     const char *p = s;
     if (sep_len > 0) {
-        while ((p = strstr(p, sep)) != NULL) { count++; p += sep_len; }
+        while ((p = strstr(p, sep)) != NULL) {
+            if (count == SIZE_MAX) rt_unicode_check(TU_OVERFLOW);
+            count++; p += sep_len;
+        }
     } else {
-        /* splitting by empty string: one element per character */
-        count = strlen(s);
-        if (count == 0) count = 1;
+        /* Rust/JIT-compatible scalar boundaries, including both empty ends. */
+        if (scalars > SIZE_MAX - 2) rt_unicode_check(TU_OVERFLOW);
+        count = scalars + 2;
     }
 
-    if (!rt_array_len_fits((long long)count)) {
+    if (count > LLONG_MAX || !rt_array_len_fits((long long)count)) {
         fprintf(stderr, "runtime error: array alloc size overflow (split count %zu)\n", count);
         exit(1);
     }
@@ -916,18 +1264,19 @@ void* rt_str_split(const char *s, const char *sep) {
     arr[0] = (long long)count;
 
     if (sep_len == 0) {
-        /* split each character */
-        size_t slen = strlen(s);
-        if (slen == 0) {
-            arr[1] = (long long)(size_t)rt_str_empty();
-        } else {
-            for (size_t i = 0; i < slen; i++) {
-                char *ch = rt_str_alloc(1);
-                ch[0] = s[i];
-                ch[1] = '\0';
-                arr[1 + i] = (long long)(size_t)ch;
-            }
+        arr[1] = (long long)(size_t)rt_str_empty();
+        size_t offset = 0, index = 2;
+        while (offset < slen) {
+            size_t start = offset;
+            uint32_t cp;
+            rt_unicode_check(tu_next((const unsigned char *)s, slen, &offset, &cp));
+            size_t len = offset - start;
+            char *part = rt_str_alloc(len);
+            memcpy(part, s + start, len);
+            part[len] = '\0';
+            arr[index++] = (long long)(size_t)part;
         }
+        arr[index] = (long long)(size_t)rt_str_empty();
     } else {
         p = s;
         size_t idx = 0;
@@ -953,39 +1302,30 @@ void* rt_str_split(const char *s, const char *sep) {
 
 const char* rt_str_trim(const char *s) {
     if (!s) return rt_str_empty();
-    const char *start = s;
-    while (*start == ' ' || *start == '\t' || *start == '\n' || *start == '\r') start++;
-    const char *end = s + strlen(s);
-    while (end > start && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '\n' || end[-1] == '\r')) end--;
-    size_t len = (size_t)(end - start);
+    size_t start, end;
+    rt_unicode_check(tu_trim((const unsigned char *)s, strlen(s), &start, &end));
+    size_t len = end - start;
     char *result = rt_str_alloc(len);
-    memcpy(result, start, len);
+    memcpy(result, s + start, len);
     result[len] = '\0';
     return result;
 }
 
-const char* rt_str_upper(const char *s) {
+static const char *rt_str_case(const char *s, int upper) {
     if (!s) return rt_str_empty();
-    size_t len = strlen(s);
+    size_t input_len = strlen(s), len;
+    rt_unicode_check(tu_case((const unsigned char *)s, input_len, upper, NULL, 0, &len));
     char *result = rt_str_alloc(len);
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        result[i] = (c >= 'a' && c <= 'z') ? (char)(c - 32) : (char)c;
-    }
+    rt_unicode_check(tu_case((const unsigned char *)s, input_len, upper,
+                             (unsigned char *)result, len, &len));
     result[len] = '\0';
     return result;
 }
+
+const char* rt_str_upper(const char *s) { return rt_str_case(s, 1); }
 
 const char* rt_str_lower(const char *s) {
-    if (!s) return rt_str_empty();
-    size_t len = strlen(s);
-    char *result = rt_str_alloc(len);
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)s[i];
-        result[i] = (c >= 'A' && c <= 'Z') ? (char)(c + 32) : (char)c;
-    }
-    result[len] = '\0';
-    return result;
+    return rt_str_case(s, 0);
 }
 
 char rt_str_starts_with(const char *s, const char *prefix) {
@@ -1041,13 +1381,21 @@ const char* rt_str_char_at(const char *s, long long index) {
     if (!s) {
         rt_str_index_oob(index, 0);
     }
-    size_t len = strlen(s);
-    if (index < 0 || (size_t)index >= len) {
-        rt_str_index_oob(index, len);
+    size_t len = strlen(s), count;
+    rt_unicode_check(tu_validate((const unsigned char *)s, len, &count));
+    if (index < 0 || (uint64_t)index >= (uint64_t)count) {
+        rt_str_index_oob(index, count);
     }
-    char *result = rt_str_alloc(1);
-    result[0] = s[(size_t)index];
-    result[1] = '\0';
+    size_t offset = 0, start = 0;
+    uint32_t cp;
+    for (size_t i = 0; i <= (size_t)index; i++) {
+        start = offset;
+        rt_unicode_check(tu_next((const unsigned char *)s, len, &offset, &cp));
+    }
+    size_t width = offset - start;
+    char *result = rt_str_alloc(width);
+    memcpy(result, s + start, width);
+    result[width] = '\0';
     return result;
 }
 
@@ -1235,6 +1583,10 @@ long long rt_pow(long long base, long long exp) {
 
 double rt_sqrt(double x) {
     return sqrt(x);
+}
+
+double rt_fmod(double lhs, double rhs) {
+    return fmod(lhs, rhs);
 }
 
 /* ── Math builtins ───────────────────────────────────────────────── */
@@ -1473,7 +1825,7 @@ static void *spawn_thread_fn(void *arg) {
  * copy; `num_args` is the argument count. The JIT twin in src/runtime.rs
  * mirrors this behaviour. */
 void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
-                         long long ptr_mask, long long num_args) {
+                         long long ptr_mask, long long fn_mask, long long num_args) {
     /* Use malloc directly — spawn context must outlive the current arena
      * since the spawned thread runs independently of the request lifecycle. */
     spawn_ctx *ctx = (spawn_ctx *)malloc(sizeof(spawn_ctx));
@@ -1495,6 +1847,19 @@ void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
         memset(copy, 0, slots * sizeof(long long));
     }
 
+    if (fn_mask != 0) {
+        long long mask_args = num_args < 64 ? num_args : 64;
+        for (long long i = 0; i < mask_args; i++) {
+            if (!((fn_mask >> i) & 1)) continue;
+            void *fn_record = (void *)(size_t)copy[i + 1];
+            if (rt_is_arena_backed(fn_record)) {
+                free(copy);
+                free(ctx);
+                rt_reject_arena_fn_escape("spawn");
+            }
+        }
+    }
+
     /* Deep-copy flagged string arguments so the spawned thread owns an
      * independent allocation. Detach the current arena while copying so the
      * copy is made through malloc (refcount 1), not back into the arena we are
@@ -1502,7 +1867,8 @@ void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
     if (ptr_mask != 0) {
         turbo_arena *saved_arena = t_current_arena;
         t_current_arena = NULL;
-        for (long long i = 0; i < num_args; i++) {
+        long long mask_args = num_args < 64 ? num_args : 64;
+        for (long long i = 0; i < mask_args; i++) {
             if (!((ptr_mask >> i) & 1)) continue;
             char *s = (char *)(size_t)copy[i + 1];
             if (!s) continue;
@@ -1541,8 +1907,8 @@ long long rt_await_handle(void *handle_ptr) {
 }
 #else /* _WIN32: async spawn/await are NON-CORE (POSIX pthreads) — stub. */
 void *rt_spawn_with_args(long long (*thunk)(void *), void *args_ptr,
-                         long long ptr_mask, long long num_args) {
-    (void)thunk; (void)args_ptr; (void)ptr_mask; (void)num_args;
+                         long long ptr_mask, long long fn_mask, long long num_args) {
+    (void)thunk; (void)args_ptr; (void)ptr_mask; (void)fn_mask; (void)num_args;
     TURBO_WIN_AOT_UNSUPPORTED("spawn/async concurrency");
     return NULL;
 }
@@ -2932,7 +3298,7 @@ void rt_mutex_set(const void *mptr, long long value) {
 }
 
 /* Closure callback ABI: (env_ptr, old_value) -> new_value.
- * Closures are passed as a (fn_ptr, env_ptr) pair; see rt_http_route. */
+ * mutex_update is synchronous, so it borrows the fn/env pair only for the call. */
 typedef long long (*mutex_update_fn)(const void *, long long);
 
 /* Atomic read-modify-write: runs `closure(old)` UNDER the lock, stores the
@@ -3715,8 +4081,7 @@ typedef const char* (*route_handler_fn)(const void*, const char*);
 typedef struct {
     char method[16];
     char path[1024];
-    route_handler_fn handler;
-    const void *env_ptr;
+    const void *closure_record;
 } Route;
 
 typedef struct {
@@ -3917,10 +4282,13 @@ long long rt_http_server_public(long long port) {
     return id;
 }
 
-void rt_http_route(long long server_id, const char *method, const char *path, const void *handler, const void *env_ptr) {
+void rt_http_route(long long server_id, const char *method, const char *path, const void *closure_record) {
     if (server_id < 0 || server_id >= http_server_count) {
         fprintf(stderr, "runtime error: invalid HTTP server id %lld\n", server_id);
         return;
+    }
+    if (rt_is_arena_backed(closure_record)) {
+        rt_reject_arena_fn_escape("route registration");
     }
     HttpServerC *srv = &http_servers[server_id];
     if (srv->route_count >= 64) { fprintf(stderr, "error: max 64 routes per server\n"); exit(1); }
@@ -3929,8 +4297,8 @@ void rt_http_route(long long server_id, const char *method, const char *path, co
     srv->routes[idx].method[15] = '\0';
     strncpy(srv->routes[idx].path, path, 1023);
     srv->routes[idx].path[1023] = '\0';
-    srv->routes[idx].handler = (route_handler_fn)handler;
-    srv->routes[idx].env_ptr = env_ptr;
+    rt_retain((void *)closure_record);
+    srv->routes[idx].closure_record = closure_record;
 }
 
 /* ── Connection handler data for pthreads ── */
@@ -4263,7 +4631,10 @@ static void *handle_http_conn(void *arg) {
         for (int i = 0; i < srv->route_count; i++) {
             if (strcmp(srv->routes[i].method, method) == 0 &&
                 strcmp(srv->routes[i].path, path_buf) == 0) {
-                const char *resp = srv->routes[i].handler(srv->routes[i].env_ptr, req_str);
+                const void **closure_slots = (const void **)srv->routes[i].closure_record;
+                route_handler_fn handler = (route_handler_fn)closure_slots[0];
+                const void *env_ptr = closure_slots[1];
+                const char *resp = handler(env_ptr, req_str);
                 if (resp) {
                     int status = 200;
                     char content_type[64];
@@ -4587,8 +4958,8 @@ long long rt_http_server_public(long long port) {
     return 0;
 }
 void rt_http_route(long long server_id, const char *method, const char *path,
-                   const void *handler, const void *env_ptr) {
-    (void)server_id; (void)method; (void)path; (void)handler; (void)env_ptr;
+                   const void *closure_record) {
+    (void)server_id; (void)method; (void)path; (void)closure_record;
     TURBO_WIN_AOT_UNSUPPORTED("the HTTP server");
 }
 void rt_http_listen(long long server_id) {
@@ -4744,6 +5115,29 @@ void rt_release(void *data_ptr) {
     }
 }
 
+long long rt_release_claim(void *data_ptr) {
+    TP_RC(TURBO_RELEASE_CALL);
+    if (!data_ptr) return 0;
+    long long *rc = rt_rc_refcount_ptr(data_ptr);
+    long long current = __atomic_load_n(rc, __ATOMIC_ACQUIRE);
+    if (current == RT_RC_IMMORTAL || current == RT_RC_ARENA) {
+        return 0;
+    }
+    long long prev = __sync_fetch_and_sub(rc, 1);
+    TP_RC(TURBO_RELEASE_OP);
+    if (prev == 1) {
+        __sync_synchronize();
+        return 1;
+    }
+    return 0;
+}
+
+void rt_free_claimed(void *data_ptr) {
+    if (!data_ptr) return;
+    TP_FREE((char *)data_ptr - RT_RC_HEADER_BYTES);
+    free((char *)data_ptr - RT_RC_HEADER_BYTES);
+}
+
 /* Entry point: calls Turbo's main and returns 0.
  *
  * Suppressed under RT_TEST_BUILD so the C runtime test harness
@@ -4780,45 +5174,66 @@ int main(int argc, char **argv) {
 
 #include <errno.h>
 
-/* try_read_file(path) -> str ! str  */
+static void *rt_try_read_file_error(const char *message) {
+    return rt_result_err((long long)(intptr_t)rt_str_copy_len(message, strlen(message)));
+}
+
+/* try_read_file(path) -> str ! str. Turbo strings require NUL-free UTF-8. */
 void *rt_try_read_file(const char *path) {
     if (!path) {
-        const char *msg = "null path";
-        size_t n = strlen(msg);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, msg, n + 1);
-        return rt_result_err((long long)(intptr_t)buf);
+        return rt_try_read_file_error("null path");
     }
     FILE *f = fopen(path, "rb");
     if (!f) {
-        const char *err = strerror(errno);
-        size_t n = strlen(err);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, err, n + 1);
-        return rt_result_err((long long)(intptr_t)buf);
+        return rt_try_read_file_error(strerror(errno));
     }
     if (fseek(f, 0, SEEK_END) != 0) {
-        const char *err = strerror(errno);
-        size_t n = strlen(err);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, err, n + 1);
+        void *result = rt_try_read_file_error(strerror(errno));
         fclose(f);
-        return rt_result_err((long long)(intptr_t)buf);
+        return result;
     }
     long size = ftell(f);
     if (size < 0) {
-        const char *err = strerror(errno);
-        size_t n = strlen(err);
-        char *buf = rt_str_alloc(n);
-        memcpy(buf, err, n + 1);
+        void *result = rt_try_read_file_error(strerror(errno));
         fclose(f);
-        return rt_result_err((long long)(intptr_t)buf);
+        return result;
     }
-    fseek(f, 0, SEEK_SET);
+    if (fseek(f, 0, SEEK_SET) != 0) {
+        void *result = rt_try_read_file_error(strerror(errno));
+        fclose(f);
+        return result;
+    }
     char *contents = rt_str_alloc((size_t)size);
     size_t nread = fread(contents, 1, (size_t)size, f);
-    contents[nread] = '\0';
-    fclose(f);
+    const char *error = NULL;
+    if (ferror(f)) {
+        error = "file read failed";
+    } else if (nread != (size_t)size) {
+        error = "file changed while reading";
+    } else {
+        /* Reject growth too: a successfully read prefix is not the full file. */
+        int extra = fgetc(f);
+        if (ferror(f)) error = "file read failed";
+        else if (extra != EOF) error = "file changed while reading";
+    }
+    if (fclose(f) != 0 && !error) error = "file read failed";
+    if (!error && memchr(contents, '\0', nread)) error = "file contains NUL byte";
+    if (!error) {
+        const char *p = contents;
+        const char *end = contents + nread;
+        while (p < end) {
+            /* Unlike JSON strings, text files may contain ASCII controls. */
+            if ((unsigned char)*p < 0x80) p++;
+            else if (!json_skip_valid_utf8(&p, end)) {
+                error = "file contains invalid UTF-8";
+                break;
+            }
+        }
+    }
+    if (error) {
+        rt_release(contents);
+        return rt_try_read_file_error(error);
+    }
     return rt_result_ok((long long)(intptr_t)contents);
 }
 

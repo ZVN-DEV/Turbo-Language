@@ -25,15 +25,15 @@
 //! stack lives in [`crate::scope`]. Both are called from here via regular
 //! method dispatch on `self: &mut Checker`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use turbo_ast::*;
 
 use crate::scope::VarInfo;
 use crate::{
     erase_type_params, extract_int_literal, int_literal_fits_in_type, is_ffi_safe_type,
-    resolve_type_expr, resolve_type_expr_with_params, types_compatible, Checker, EnumInfo, FnSig,
-    StructInfo, TraitInfo, TraitMethodInfo, Ty, MAX_EXPR_DEPTH,
+    literal_coerces_to, resolve_type_expr, resolve_type_expr_with_params, types_compatible,
+    Checker, EnumInfo, FnSig, StructInfo, TraitInfo, TraitMethodInfo, Ty, MAX_EXPR_DEPTH,
 };
 
 mod expr;
@@ -54,6 +54,7 @@ pub(crate) const BUILTIN_FNS: &[&str] = &[
     "min",
     "max",
     "to_str",
+    "__ts_number_text",
     "map",
     "filter",
     "reduce",
@@ -188,6 +189,9 @@ impl Checker {
     }
 
     pub(crate) fn check_module(&mut self, module: &Module) {
+        self.edition = module.edition;
+        let preserved: HashSet<String> = module.preserved_items.iter().cloned().collect();
+        let legacy: HashSet<String> = module.legacy_items.iter().cloned().collect();
         // Pass 0: predeclare nominal type names so field and payload layouts can
         // refer to later, recursive, and mutually-recursive structs/enums.
         for item in &module.items {
@@ -914,6 +918,15 @@ impl Checker {
             } else {
                 inferred_ty
             };
+            match &c.value.node {
+                Expr::ArrayLit(elems) => {
+                    self.constant_array_lengths
+                        .insert(c.name.clone(), elems.len());
+                }
+                _ => {
+                    self.constant_array_lengths.remove(&c.name);
+                }
+            }
             self.constants.insert(c.name.clone(), ty);
         }
 
@@ -936,8 +949,16 @@ impl Checker {
             let Item::Function(f) = &item.node else {
                 continue;
             };
+            if preserved.contains(&f.name) {
+                continue;
+            }
             if self.functions.contains_key(&f.name) {
+                let previous_edition = self.edition;
+                if legacy.contains(&f.name) {
+                    self.edition = Edition::Legacy2026;
+                }
                 self.check_function(f);
+                self.edition = previous_edition;
             }
         }
 
@@ -949,11 +970,19 @@ impl Checker {
             if !self.structs.contains_key(&imp.type_name) {
                 continue;
             }
+            if preserved.contains(&imp.type_name) {
+                continue;
+            }
             for method_spanned in &imp.methods {
                 let method = &method_spanned.node;
                 let mangled = format!("{}__{}", imp.type_name, method.name);
                 if self.functions.contains_key(&mangled) {
+                    let previous_edition = self.edition;
+                    if legacy.contains(&imp.type_name) {
+                        self.edition = Edition::Legacy2026;
+                    }
                     self.check_function_with_name(method, &mangled);
+                    self.edition = previous_edition;
                 }
             }
         }
@@ -1052,16 +1081,19 @@ impl Checker {
             .map(|(n, t)| (n.clone(), t.clone()))
             .collect();
         for (name, ty) in consts {
+            let array_len = self.constant_array_lengths.get(&name).copied();
             self.define_var(
                 &name,
                 VarInfo {
                     ty,
                     mutable: false,
+                    value_mutable: false,
                     span: 0..0,
                     from_let: false,
                 },
                 &(0..0),
             );
+            self.set_array_len(&name, array_len);
         }
     }
 
@@ -1101,6 +1133,7 @@ impl Checker {
         self.current_return_type = ret_ty.clone();
         let prev_unsafe = self.in_unsafe_context;
         self.in_unsafe_context = f.is_unsafe;
+        self.view_forbidden += usize::from(f.is_async || f.is_unsafe);
 
         self.push_scope();
 
@@ -1119,6 +1152,7 @@ impl Checker {
                 VarInfo {
                     ty: param_tys[i].clone(),
                     mutable: param_mutable,
+                    value_mutable: param_mutable,
                     span: param_span,
                     from_let: false,
                 },
@@ -1131,6 +1165,13 @@ impl Checker {
         // the return slot (BL-26); `check_block` consumes the hint.
         self.fn_body_tail_hint = Some(ret_ty.clone());
         let body_ty = self.check_expr(&f.body);
+        if is_generic && ret_ty.is_error() && crate::contains_buffer(&body_ty) {
+            self.error(
+                ErrorCode::E0100,
+                "Buffer cannot be returned through an erased generic return type".into(),
+                f.body.span.clone(),
+            );
+        }
         self.fn_body_tail_hint = None;
 
         // Check return type matches.
@@ -1178,6 +1219,7 @@ impl Checker {
 
         self.pop_scope();
         self.in_unsafe_context = prev_unsafe;
+        self.view_forbidden -= usize::from(f.is_async || f.is_unsafe);
     }
 
     /// Check a function body using a different name for looking up its signature (for methods).
@@ -1190,6 +1232,7 @@ impl Checker {
                 return;
             }
         };
+        self.view_forbidden += usize::from(f.is_async || f.is_unsafe);
         self.current_return_type = sig.ret.clone();
 
         self.push_scope();
@@ -1208,6 +1251,7 @@ impl Checker {
                 VarInfo {
                     ty: ty.clone(),
                     mutable: param_mutable,
+                    value_mutable: param_mutable,
                     span: param_span,
                     from_let: false,
                 },
@@ -1261,11 +1305,15 @@ impl Checker {
         }
 
         self.pop_scope();
+        self.view_forbidden -= usize::from(f.is_async || f.is_unsafe);
     }
 
     // === Expression type checking ===
 
     pub(crate) fn check_expr(&mut self, expr: &Spanned<Expr>) -> Ty {
+        let allow_view = std::mem::take(&mut self.allow_view_result);
+        let allow_transfer = std::mem::take(&mut self.allow_buffer_transfer);
+        let allow_owner = std::mem::take(&mut self.allow_borrowed_owner);
         self.expr_depth += 1;
         if self.expr_depth > MAX_EXPR_DEPTH {
             self.error(
@@ -1276,7 +1324,37 @@ impl Checker {
             self.expr_depth -= 1;
             return Ty::Error;
         }
-        let result = self.check_expr_inner(expr);
+        let result = self.check_expr_inner(expr, allow_transfer);
+        if crate::buffer_view::contains_view(&result)
+            && (!allow_view
+                || (result == Ty::MutView && self.edition != Edition::TypeScript2027)
+                || self.view_forbidden > 0
+                || self.in_unsafe_context
+                || !self.capture_contexts.is_empty())
+        {
+            self.error(ErrorCode::E0531, "View may only be used by a direct const initializer or a named read receiver, outside closure/async/unsafe/defer contexts".into(), expr.span.clone());
+        }
+        if result == Ty::Buffer && !allow_owner {
+            if let Expr::Ident(name) = &expr.node {
+                self.reject_borrowed_owner(name, &expr.span);
+            }
+        }
+        if crate::contains_buffer(&result) {
+            if result != Ty::Buffer {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer storage in containers or function values is not supported".into(),
+                    expr.span.clone(),
+                );
+            }
+            if self.in_unsafe_context {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer is not supported in unsafe ABI contexts".into(),
+                    expr.span.clone(),
+                );
+            }
+        }
         self.expr_depth -= 1;
         result
     }
@@ -1293,6 +1371,17 @@ impl Checker {
     /// flowing into a non-array or still-generic slot (e.g. a `[T]` parameter
     /// whose `T` is unbound) keeps the genuine E0115 diagnostic.
     pub(crate) fn check_expr_expecting(&mut self, expr: &Spanned<Expr>, expected: &Ty) -> Ty {
+        if matches!(expr.node, Expr::IntLit(_)) && literal_coerces_to(&expr.node, expected) {
+            return expected.clone();
+        }
+
+        if let (Expr::Closure { .. }, Ty::Fn(param_tys, _)) = (&expr.node, expected) {
+            let previous_hint = self.closure_param_hint.replace(param_tys.clone());
+            let ty = self.check_expr(expr);
+            self.closure_param_hint = previous_hint;
+            return ty;
+        }
+
         if let Expr::ArrayLit(elems) = &expr.node {
             // Only an *empty* literal needs a hint; a non-empty one infers
             // its element type from its first element as usual.

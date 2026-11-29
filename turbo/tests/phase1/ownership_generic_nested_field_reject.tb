@@ -1,0 +1,8 @@
+struct Box<T> {
+    value: T,
+}
+
+fn main() {
+    let mut boxes = [Box { value: "a" }]
+    boxes[0].value = repeat("b", 2)
+}

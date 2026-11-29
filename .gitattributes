@@ -1,0 +1,2 @@
+# Preserve pinned upstream Unicode bytes, including their final blank line.
+turbo/crates/turbo-codegen-cranelift/runtime/unicode/17.0.0/SpecialCasing.txt whitespace=-blank-at-eof

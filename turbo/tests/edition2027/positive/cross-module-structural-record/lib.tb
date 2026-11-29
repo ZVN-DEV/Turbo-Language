@@ -1,0 +1,7 @@
+export type User = {
+  name: string;
+};
+
+export function accept(user: User): string {
+  return user.name;
+}

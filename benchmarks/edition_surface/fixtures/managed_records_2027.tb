@@ -1,0 +1,33 @@
+type Line = {
+  amount: number;
+  paid: boolean;
+};
+
+function summarize(lines: Line[], minimum: number): number {
+  const accepted: number[] = [];
+  let total = 0;
+  for (const line of lines) {
+    if (line.paid && line.amount >= minimum) {
+      accepted.push(line.amount);
+      total += line.amount;
+    }
+  }
+  const doubled = accepted.map((amount) => amount * 2);
+  const first = accepted.length === 0 ? 0 : doubled[0];
+  return total + first + accepted.length;
+}
+
+function main(): void {
+  const lines: Line[] = [
+    Line { amount: 12.5, paid: true },
+    Line { amount: 7, paid: false },
+    Line { amount: 20, paid: true },
+    Line { amount: 5, paid: true },
+    Line { amount: 40, paid: false },
+  ];
+  let checksum = 0;
+  for (let i: u32 = 0; i < 200000; i++) {
+    checksum += summarize(lines, 10);
+  }
+  print(checksum);
+}

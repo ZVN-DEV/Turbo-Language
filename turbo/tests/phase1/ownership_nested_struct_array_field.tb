@@ -1,0 +1,17 @@
+struct Row { cells: [i64], tag: i64 }
+struct Table { rows: [Row] }
+
+fn main() {
+    let mut table = Table { rows: [Row { cells: [1, 2], tag: 5 }] }
+    let table_alias = table
+    let row_alias = table.rows[0]
+    let cells_alias = table.rows[0].cells
+
+    table.rows[0].cells[1] = 20
+
+    print(table.rows[0].cells[1])
+    print(table_alias.rows[0].cells[1])
+    print(row_alias.cells[1])
+    print(cells_alias[1])
+    print(table.rows[0].tag)
+}

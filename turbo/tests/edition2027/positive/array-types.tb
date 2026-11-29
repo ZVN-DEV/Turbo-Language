@@ -1,0 +1,5 @@
+function main(): void {
+  const names: string[] = ["Ava", "Bo"];
+  print(names.length);
+  print(names[1]);
+}

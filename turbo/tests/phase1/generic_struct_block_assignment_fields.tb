@@ -1,0 +1,11 @@
+struct Box<T> {
+    item: T,
+}
+
+fn main() {
+    let mut box = Box { item: "old" + "" }
+    {
+        box = Box { item: 7 }
+    }
+    print(box.item)
+}

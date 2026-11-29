@@ -1,0 +1,6 @@
+function main(): void {
+  const received = args();
+  print(received.length);
+  print(received[0]);
+  print(received[1]);
+}

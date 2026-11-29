@@ -1,0 +1,21 @@
+type Box = {
+  name: string;
+  values: number[];
+};
+
+function main(): void {
+  let i: u32 = 0;
+  let sum = 0;
+  while (i < 1000) {
+    const values = [1, 2];
+    const alias = values;
+    const length = values.push(3);
+    values[0] = 4;
+    const box: Box = { name: "before" + "!", values: values };
+    const other = box;
+    box.name = "after" + "!";
+    sum += alias[0] + length + values[0] + other.values[2];
+    i += 1;
+  }
+  print(sum);
+}

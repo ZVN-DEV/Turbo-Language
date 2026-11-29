@@ -1,0 +1,12 @@
+function helper(): string {
+  return "private helper";
+}
+
+export function local_shadow_value(): string {
+  const helper = "local value";
+  return helper;
+}
+
+export function call_private_helper(): string {
+  return helper();
+}

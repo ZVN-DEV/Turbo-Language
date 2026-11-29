@@ -122,6 +122,9 @@ Every compiler diagnostic includes a unique error code (e.g. `E0100`). Use `turb
 | E0516 | Compiler recursion limit exceeded (parser/codegen) |
 | E0525 | HashMap key type must be `int` or `str` |
 | E0530 | Value is not callable |
+| E0531 | Invalid lexical View use or escape |
+| E0532 | Buffer owner is borrowed by a lexical View |
+| E0533 | Invalid Buffer ownership transfer or transferred binding use |
 
 ## Runtime & Operational Errors (E0600-E0699)
 
@@ -131,7 +134,8 @@ CLI itself (`error[E06NN]: …`), not during type-checking.
 | Code | Description |
 |------|-------------|
 | E0601 | Division by zero |
-| E0602 | Index out of bounds (array or string) |
+| E0602 | Index out of bounds (array, string or buffer) |
 | E0603 | Integer overflow at runtime |
+| E0604 | Invalid Buffer length or capacity |
 | E0610 | Import could not be resolved |
 | E0611 | Source file not found or could not be read |

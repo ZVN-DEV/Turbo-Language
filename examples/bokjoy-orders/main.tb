@@ -1,0 +1,33 @@
+import { readRequest } from "./transport.tb";
+
+import { convertRow } from "./orders.tb";
+
+function main(): void {
+  const cliArgs = args();
+  if (len(cliArgs) !== (1 as i64)) {
+    panic("usage: bokjoy-orders INPUT.ndjson");
+  }
+  const contents = match try_read_file(cliArgs[0 as i64]) {
+    ok(text) => text
+    err(error) => {
+      panic("cannot read input: " + error);
+      ""
+    }
+  }
+  if (len(contents) > (67108864 as i64)) {
+    panic("batch exceeds 64 MiB; split it before running");
+  }
+  if (len(contents) === (0 as i64)) {
+    return;
+  }
+  const lines = split(contents, "\n");
+  let lineNumber: i64 = 0 as i64;
+  for (let line of lines) {
+    lineNumber += 1 as i64;
+    if (lineNumber === len(lines) && line === "") {
+      break;
+    }
+    const request = readRequest(line);
+    print(convertRow(request.raw, request.rates));
+  }
+}

@@ -333,6 +333,11 @@ def load_manifest(path=MANIFEST):
                 or any(not isinstance(v, str) or not v.isascii() or not v.isdecimal()
                        or not 0 < int(v) <= 2**63 - 1 for v in parameters.values())):
             raise ValueError(f"invalid benchmark parameters: {name}")
+        if name == "fib" and case["status"] == "runnable":
+            if (set(parameters) != {"TURBO_BENCH_SIZE", "TURBO_BENCH_STEPS"}
+                    or not 2 <= int(parameters["TURBO_BENCH_SIZE"]) <= 40
+                    or int(parameters["TURBO_BENCH_STEPS"]) > 64):
+                raise ValueError("fib parameters outside batched workload contract")
         if name == "particle_update" and case["status"] == "runnable":
             if (set(parameters) != {"TURBO_BENCH_SIZE", "TURBO_BENCH_STEPS"}
                     or int(parameters["TURBO_BENCH_SIZE"]) > 10000
@@ -374,6 +379,20 @@ def wordcount_oracle(path):
     top = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))[:20]
     return ("".join(f"{word} {count}\n" for word, count in top)
             + f"TOTAL {sum(counts.values())} {len(counts)}\n").encode()
+
+
+def fib_oracle(size, rounds):
+    """Linear dynamic-programming oracle, not the measured recursive kernel."""
+    if not 2 <= size <= 40 or not 1 <= rounds <= 64:
+        raise ValueError("fib parameters outside batched workload contract")
+    values = [0, 1]
+    for _ in range(2, size + 1):
+        values.append(values[-2] + values[-1])
+    checksum = 0
+    for step in range(rounds):
+        n = size - 2 + (checksum + step) % 3
+        checksum = (checksum * 65599 + values[n]) % 1_000_000_007
+    return f"{checksum}\n{rounds}\n{size}\n".encode()
 
 
 def buffer_oracle(size):
@@ -551,6 +570,131 @@ def working_tree_status():
     return tool_output(["git", "status", "--porcelain=v1", "--untracked-files=all"]).splitlines()
 
 
+def git_bytes(*arguments):
+    try:
+        return subprocess.run(["git", *arguments], cwd=ROOT, capture_output=True,
+                              check=True, timeout=30).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise EvaluationError(f"cannot establish source snapshot: {error}") from error
+
+
+def compiler_source_snapshot():
+    """Hash the complete tracked tree, rejecting dirty and extra compiler inputs.
+
+    Untracked evidence is not source. Extra files in compiler/config/data roots
+    are source even if ignored by Git; target directories are not in those roots.
+    """
+    if git_bytes("diff", "HEAD", "--name-only", "-z"):
+        raise EvaluationError("compiler attestation requires a clean tracked source tree")
+    def relevant(name):
+        return (name.startswith(("turbo/crates/", "turbo/benchmarks/", "turbo/.cargo/", ".cargo/", "docs/errors/"))
+                or name in ("turbo/Cargo.toml", "turbo/Cargo.lock", "Cargo.toml", "Cargo.lock",
+                            "rust-toolchain", "rust-toolchain.toml", "turbo/rust-toolchain",
+                            "turbo/rust-toolchain.toml"))
+    for flags in (("--others", "--exclude-standard"), ("--others", "--ignored", "--exclude-standard")):
+        for raw in git_bytes("ls-files", "-z", *flags).split(b"\0"):
+            if raw and relevant(os.fsdecode(raw)):
+                raise EvaluationError(f"untracked compiler input: {os.fsdecode(raw)}")
+    files = {}
+    for raw in git_bytes("ls-files", "-z").split(b"\0"):
+        if not raw:
+            continue
+        name = os.fsdecode(raw)
+        path = ROOT / name
+        # Include the symlink spelling AND its contents; reject external links.
+        if not path.resolve().is_relative_to(ROOT.resolve()) or not path.is_file():
+            raise EvaluationError(f"unsupported source input: {name}")
+        files[name] = file_digest(path)
+        if path.is_symlink():
+            files[name + "#symlink"] = digest(os.fsencode(os.readlink(path)))
+    return dict(revision=git_bytes("rev-parse", "HEAD").decode().strip(), files=files,
+                tree_sha256=digest(json.dumps(files, sort_keys=True).encode()))
+
+
+def compiler_toolchain():
+    result = dict(rust=tool_output(["rustc", "--version", "--verbose"]),
+                  cargo=tool_output(["cargo", "--version", "--verbose"]),
+                  cc=tool_output(["cc", "--version"]))
+    if any(not value or value.startswith("unavailable:") for value in result.values()):
+        raise EvaluationError("compiler build toolchain unavailable")
+    return result
+
+
+def compiler_artifact(stdout):
+    matches = []
+    for line in stdout.splitlines():
+        if not line.startswith("{"):
+            continue
+        message = json.loads(line)
+        if not isinstance(message, dict):
+            continue
+        target = message.get("target", {})
+        if not isinstance(target, dict):
+            continue
+        if (message.get("reason") == "compiler-artifact" and target.get("kind") == ["bin"]
+                and target.get("name") == "turbolang"
+                and isinstance(target.get("src_path"), str)
+                and Path(target.get("src_path", "")).resolve() ==
+                    (ROOT / "turbo/crates/turbo-cli/src/main.rs").resolve()
+                and isinstance(message.get("executable"), str)):
+            matches.append(message)
+    if len(matches) != 1 or not Path(matches[0]["executable"]).is_file():
+        raise EvaluationError("Cargo must report exactly one existing turbolang executable")
+    return matches[0]
+
+
+def build_compiler_attestation(target_dir):
+    source = compiler_source_snapshot()
+    toolchain = compiler_toolchain()
+    target_dir = Path(target_dir).resolve()
+    if target_dir.exists() and (not target_dir.is_dir() or any(target_dir.iterdir())):
+        raise EvaluationError("attestation requires a new/empty target directory; cached binaries are not evidence")
+    command = [shutil.which("cargo") or "cargo", "build", "--release", "--locked",
+               "--manifest-path", str(ROOT / "turbo/Cargo.toml"), "--package", "turbo-cli",
+               "--bin", "turbolang", "--message-format=json", "--target-dir", str(Path(target_dir).resolve())]
+    # Do not let inherited instrumentation/wrappers masquerade as a standard build.
+    overrides = dict(RUSTFLAGS="", CARGO_ENCODED_RUSTFLAGS="", RUSTC_WRAPPER="",
+                     RUSTC_WORKSPACE_WRAPPER="", CARGO_INCREMENTAL="0")
+    built = run_process(command, cwd=ROOT, env=dict(os.environ, **overrides), timeout_s=1800,
+                        max_output_bytes=16_777_216)
+    if built["status"] != "ok":
+        raise EvaluationError(f"compiler attestation build failed: {built['stderr']}")
+    artifact = compiler_artifact(built["stdout"])
+    if artifact.get("fresh") is not False:
+        raise EvaluationError("cached compiler artifact cannot establish build provenance")
+    binary = Path(artifact["executable"]).resolve()
+    receipt = dict(schema_version=1, kind="local_cargo_build_receipt", source=source,
+                   toolchain=toolchain, command=command, environment_overrides=overrides,
+                   artifact=artifact, binary_sha256=file_digest(binary), build=built,
+                   trust_scope="local build observation; not signed, hermetic or remote certification")
+    verify_compiler_attestation(receipt, binary)
+    return receipt
+
+
+def verify_compiler_attestation(receipt, compiler):
+    if (not isinstance(receipt, dict) or receipt.get("schema_version") != 1
+            or receipt.get("kind") != "local_cargo_build_receipt"
+            or not isinstance(receipt.get("toolchain"), dict)
+            or any(not isinstance(receipt["toolchain"].get(key), str) or not receipt["toolchain"][key]
+                   for key in ("rust", "cargo", "cc"))
+            or not isinstance(receipt.get("command"), list)
+            or any(not isinstance(argument, str) for argument in receipt["command"])
+            or "--locked" not in receipt["command"]
+            or not isinstance(receipt.get("build"), dict)
+            or receipt["build"].get("status") != "ok"):
+        raise EvaluationError("invalid compiler build receipt")
+    artifact = compiler_artifact(json.dumps(receipt.get("artifact")))
+    if (artifact.get("fresh") is not False
+            or compiler_artifact(receipt["build"].get("stdout", "")) != artifact):
+        raise EvaluationError("receipt must retain the observed fresh Cargo build artifact")
+    if (Path(artifact["executable"]).resolve() != Path(compiler).resolve()
+            or file_digest(compiler) != receipt.get("binary_sha256")):
+        raise EvaluationError("compiler binary does not match build receipt")
+    if compiler_source_snapshot() != receipt.get("source"):
+        raise EvaluationError("compiler source fingerprint/revision does not match build receipt")
+    return receipt
+
+
 def cargo_example_artifact(stdout, source):
     """Select the executable Cargo actually built, including configured targets."""
     matches = []
@@ -617,8 +761,10 @@ def prepare_case(name, case, work, compiler, emit):
         expected = particle_oracle(int(env["TURBO_BENCH_SIZE"]), int(env["TURBO_BENCH_STEPS"]))
     elif name == "tree_walk":
         expected = tree_oracle(int(env["TURBO_BENCH_SIZE"]), int(env["TURBO_BENCH_STEPS"]))
+    elif name == "fib":
+        expected = fib_oracle(int(env["TURBO_BENCH_SIZE"]), int(env["TURBO_BENCH_STEPS"]))
     else:
-        expected = b"102334155\n"
+        raise EvaluationError(f"no oracle for {name}")
     for language in ("turbo", "rust"):
         binary = work / (name + "-" + language)
         source = source_path(case[language + "_source"])
@@ -692,6 +838,10 @@ def evaluate(args, manifest, emit):
         raise EvaluationError("could not verify compiler build flavor before measurement")
     if "+allocation-profile" in compiler_version:
         raise EvaluationError("instrumented compiler cannot supply timing baselines; use --profile-compiler separately")
+    receipt = None
+    if args.compiler_attestation:
+        receipt = json.loads(args.compiler_attestation.read_text())
+        verify_compiler_attestation(receipt, compiler)
     report = dict(schema_version=1, suite_version=manifest["suite_version"], status="running",
                   scope="initial measurement subset; G2.1 remains incomplete",
                   created_at=datetime.now(timezone.utc).isoformat(),
@@ -706,7 +856,8 @@ def evaluate(args, manifest, emit):
                   tools=dict(turbo=compiler_version,
                              timing_build=dict(flavor="standard", instrumented=False),
                              turbo_binary_sha256=file_digest(compiler),
-                             compiler_source_revision="unverified; supplied binary is fingerprinted",
+                             compiler_source_revision=receipt["source"]["revision"] if receipt else "unverified; supplied binary is fingerprinted",
+                             compiler_build_receipt=receipt,
                              rust=tool_output(["rustc", "--version", "--verbose"]),
                              cc=tool_output([os.environ.get("CC", "cc"), "--version"])),
                   protocol=dict(samples=args.samples, batches=args.batches, warmups=args.warmups,
@@ -724,6 +875,8 @@ def evaluate(args, manifest, emit):
             work = Path(directory)
             for name in args.cases:
                 spec = manifest["cases"][name]
+                if receipt:
+                    verify_compiler_attestation(receipt, compiler)
                 prepared[name] = prepare_case(name, spec, work, str(compiler), emit)
                 report["cases"][name] = {key: value for key, value in prepared[name].items()
                                          if key not in ("env", "expected")}
@@ -767,6 +920,8 @@ def evaluate(args, manifest, emit):
                     report["allocation_metrics"]["profiles"][name] = profile_case(name, manifest["cases"][name],
                         prepared[name], work, profiler, args.profile_samples, args.timeout, emit)
                     report["allocation_metrics"]["status"] = "measured_partial"
+        if receipt:
+            verify_compiler_attestation(receipt, compiler)
         for category in sorted({manifest["cases"][name]["category"] for name in args.cases}):
             group = {name: rows[name] for name in args.cases
                      if manifest["cases"][name]["category"] == category}
@@ -775,7 +930,8 @@ def evaluate(args, manifest, emit):
                     if name not in args.cases or case["status"] != "runnable"]
         blockers += ["controlled profiles pending G3", "allocation coverage incomplete" if args.profile_compiler else "allocation counters not instrumented",
                      "cross-host qualification not established", "host power/load conditions unvalidated"]
-        blockers.append("compiler source provenance not independently attested")
+        if not receipt:
+            blockers.append("compiler source provenance not independently attested")
         for name in args.cases:
             blockers.extend(f"{name}: {reason}" for reason in manifest["cases"][name].get("qualification_blockers", []))
         if args.samples < 20 or args.batches < 3 or args.warmups < 3 or args.bootstrap < 2000:
@@ -803,11 +959,30 @@ def main(argv=None):
     parser.add_argument("--seed", type=int, default=20260906)
     parser.add_argument("--timeout", type=float, default=30)
     parser.add_argument("--compiler", default=str(ROOT / "turbo/target/release/turbolang"))
+    parser.add_argument("--compiler-attestation", type=Path, help="local build receipt; checked against source and exact compiler")
+    parser.add_argument("--build-attestation", type=Path, help="build compiler and write new receipt, without benchmarking")
+    parser.add_argument("--attestation-target-dir", type=Path, help="new/empty Cargo target directory for --build-attestation")
     parser.add_argument("--profile-compiler", help="separate allocation-profile build; never used for timing samples")
     parser.add_argument("--profile-samples", type=int, default=3)
-    parser.add_argument("--output", type=Path, required=True, help="new evidence directory; never overwritten")
+    parser.add_argument("--output", type=Path, help="new evidence directory; never overwritten")
     parser.add_argument("--check", action="store_true", help="require full plan qualification (currently incomplete)")
     args = parser.parse_args(argv)
+    if args.build_attestation:
+        if not args.attestation_target_dir or args.output or args.compiler_attestation:
+            parser.error("--build-attestation requires --attestation-target-dir and no measurement output/receipt")
+        try:
+            # Reserve the evidence destination before doing expensive work.
+            with args.build_attestation.open("x") as stream:
+                receipt = build_compiler_attestation(args.attestation_target_dir)
+                json.dump(receipt, stream, indent=2, allow_nan=False)
+                stream.write("\n")
+            print(receipt["artifact"]["executable"])
+            return 0
+        except (EvaluationError, OSError, ValueError) as error:
+            print(f"compiler attestation failed: {error}", file=sys.stderr)
+            return 2
+    if not args.output or args.attestation_target_dir:
+        parser.error("measurement requires --output; --attestation-target-dir is build-only")
     if min(args.samples, args.batches, args.warmups, args.bootstrap, args.profile_samples) < 1:
         parser.error("sample/batch/warmup/bootstrap counts must be positive")
     if not math.isfinite(args.timeout) or args.timeout <= 0:

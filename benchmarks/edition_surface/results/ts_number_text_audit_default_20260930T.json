@@ -1,0 +1,65 @@
+{
+  "category_counts": {
+    "exponential_threshold": 9438,
+    "finite": 378,
+    "infinite": 2,
+    "nan": 8,
+    "safe_integer_edge": 48,
+    "subnormal": 124,
+    "zero": 2
+  },
+  "commands": {
+    "cc": [
+      "cc",
+      "-std=c11",
+      "-O2",
+      "-DRT_TEST_BUILD",
+      "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-ts-number-text-nvd9yk0a/ts_number_text_harness.c",
+      "-o",
+      "/var/folders/qd/40lr_64x54j6f8fgjjndwf000000gn/T/turbo-ts-number-text-nvd9yk0a/ts_number_text_harness",
+      "-lm",
+      "-pthread"
+    ],
+    "node": [
+      "/Users/macbookpro-kirby/.local/bin/node",
+      "-e",
+      "const fs = require('fs');\nconst input = fs.readFileSync(0, 'utf8').trimEnd();\nif (input.length === 0) process.exit(0);\nfor (const line of input.split(/\\n/)) {\n  const buf = Buffer.allocUnsafe(8);\n  buf.writeBigUInt64LE(BigInt('0x' + line.trim()));\n  const n = buf.readDoubleLE(0);\n  process.stdout.write(String(n) + '\\n');\n}"
+    ]
+  },
+  "corpus_count": 10000,
+  "corpus_sha256": "09350f1662b460317a16b199ae5a8b82e8f999b3e6f40d675821bd1418d7ae16",
+  "created_at": "2026-10-01T03:46:37Z",
+  "git_diff_sha256": "3f365014e4e286f060ddd2848a8def2f142d1c9016521094aa5878a75e9d4076",
+  "git_head": "a9e0a807cce11739d9a384552902d6e520c8f818",
+  "harness_source_sha256": "288f1a36a8e05de973c5e01fdb41263b775ea367114e4b650a062942bdf0e154",
+  "host": {
+    "cpu_count": 18,
+    "machine": "arm64",
+    "platform": "macOS-26.5.1-arm64-arm-64bit",
+    "processor": "arm",
+    "python": "3.10.3 (main, Aug 17 2022, 11:03:52) [Clang 12.0.5 (clang-1205.0.22.9)]"
+  },
+  "locale_probe": {
+    "locale": "fr_FR.UTF-8",
+    "matches_c_locale_output": true,
+    "output_sha256": "320619dbe7677005a82a26026b92e391f5a1092569fec73943d3102f0e1a3762"
+  },
+  "mismatch_count": 0,
+  "mismatches": [],
+  "node_output_sha256": "320619dbe7677005a82a26026b92e391f5a1092569fec73943d3102f0e1a3762",
+  "repo": "/Users/macbookpro-kirby/Desktop/Coding/ZVN/TurboLang",
+  "runtime_output_sha256": "320619dbe7677005a82a26026b92e391f5a1092569fec73943d3102f0e1a3762",
+  "runtime_source": "/Users/macbookpro-kirby/Desktop/Coding/ZVN/TurboLang/turbo/crates/turbo-codegen-cranelift/runtime/turbo_rt.c",
+  "runtime_source_sha256": "d994d9bdd982c573433989db5f378e0af82eca7082aeb2cace4a8ecd47857b87",
+  "temp_dir": null,
+  "tool_source": "/Users/macbookpro-kirby/Desktop/Coding/ZVN/TurboLang/scripts/check_ts_number_text.py",
+  "tool_source_sha256": "aac59694f354b1fa41722753951887181f84c2655383088f3b6a476ff8674f57",
+  "tools": {
+    "cc_version": [
+      "Apple clang version 21.0.0 (clang-2100.1.1.101)",
+      "Target: arm64-apple-darwin25.5.0",
+      "Thread model: posix"
+    ],
+    "node_version": "v26.8.1"
+  }
+}

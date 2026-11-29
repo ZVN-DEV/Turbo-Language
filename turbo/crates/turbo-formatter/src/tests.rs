@@ -1,4 +1,5 @@
 use super::*;
+use turbo_ast::Edition;
 
 /// Corpus of small Turbo programs exercising a broad slice of the grammar.
 /// Used to assert idempotency and parse-stability invariants in bulk.
@@ -380,4 +381,184 @@ fn test_raw_string_is_parse_stable() {
         ast_equivalent(input, &output),
         "parse(format(x)) != parse(x) for raw string, got:\n{output}"
     );
+}
+
+#[test]
+fn typescript_edition_formats_core_surface() {
+    let input = "function main( ):void {const names:string[]=[\"Ada\",\"Grace\"];\nfor (const name of names){if (name===\"Ada\"){print(name);}}}\n";
+    let output = format_source_with_edition(input, Edition::TypeScript2027);
+    let expected = "function main(): void {\n  const names: string[] = [\"Ada\", \"Grace\"];\n  for (const name of names) {\n    if (name === \"Ada\") {\n      print(name);\n    }\n  }\n}\n";
+    assert_eq!(output, expected);
+    assert_eq!(
+        format_source_with_edition(&output, Edition::TypeScript2027),
+        output
+    );
+    assert!(ast_equivalent_with_edition(
+        input,
+        &output,
+        Edition::TypeScript2027
+    ));
+}
+
+#[test]
+fn typescript_edition_does_not_reverse_legacy_cow_assignments() {
+    let input = "function main(): void {\n  let xs = [1, 2];\n  xs = push(xs, 3);\n}\n";
+    let output = format_source_with_edition(input, Edition::TypeScript2027);
+    assert!(
+        output.contains("xs = push(xs, 3);"),
+        "2027 formatter must preserve explicit assignment intent, got:\n{output}"
+    );
+    assert!(
+        !output.contains("xs.push(3);"),
+        "2027 formatter must not reverse legacy COW rewrites, got:\n{output}"
+    );
+}
+
+#[test]
+fn checked_outcome_distinguishes_refusal_from_canonical_source() {
+    let input = "function main(): void {\n  /* block */\n  print(\"hello\");\n}\n";
+    let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+    assert_eq!(outcome.output(), input);
+    assert!(matches!(
+        outcome,
+        FormatOutcome::Refused {
+            reason: FormatRefusalReason::BlockCommentsUnsupported,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn typescript_edition_formats_record_arrays_without_ast_drift() {
+    let input = "type Invoice = {customer:string; amount:number; paid:boolean;};\nfunction main(): void {\nreport(\"base\", [\n  Invoice { customer: \"Ada\", amount: 12.5, paid: true },\n  Invoice { customer: \"Bea\", amount: 7, paid: false },\n], 10);\n}\n";
+    let expected = "type Invoice = {\n  customer: string;\n  amount: number;\n  paid: boolean;\n};\n\nfunction main(): void {\n  report(\n    \"base\",\n    [\n      Invoice { customer: \"Ada\", amount: 12.5, paid: true },\n      Invoice { customer: \"Bea\", amount: 7, paid: false },\n    ],\n    10\n  );\n}\n";
+    let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+    assert_eq!(
+        outcome,
+        FormatOutcome::Changed {
+            formatted: expected.to_string()
+        }
+    );
+    assert!(ast_equivalent_with_edition(
+        input,
+        outcome.output(),
+        Edition::TypeScript2027
+    ));
+    assert_eq!(
+        format_source_checked_with_edition(outcome.output(), Edition::TypeScript2027),
+        FormatOutcome::Canonical {
+            formatted: expected.to_string()
+        }
+    );
+}
+
+#[test]
+fn typescript_edition_preserves_ternary_value_expressions() {
+    let input =
+        "function main(): void {\n  const count = 0;\n  const first = count === 0 ? 0 : 1;\n}\n";
+    let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+    assert_eq!(
+        outcome,
+        FormatOutcome::Canonical {
+            formatted: input.to_string()
+        }
+    );
+}
+
+#[test]
+fn render_module_uses_exports_and_record_metadata() {
+    let input = "export type User = {name:string; active:boolean;};\nexport function greet(user:User): string {return user.name;}\n";
+    let (tokens, lex_errors) = tokenize(input);
+    assert!(lex_errors.is_empty());
+    let (module, parse_errors) = turbo_parser::parse_with_edition(tokens, Edition::TypeScript2027);
+    assert!(parse_errors.is_empty(), "{parse_errors:?}");
+
+    let output = render_module(&module, input, Edition::TypeScript2027);
+    let expected = "export type User = {\n  name: string;\n  active: boolean;\n};\n\nexport function greet(user: User): string {\n  return user.name;\n}\n";
+    assert_eq!(output, expected);
+}
+
+#[test]
+fn casts_keep_grouping_under_unary_operators() {
+    for (edition, input) in [
+        (
+            Edition::Legacy2026,
+            "fn negative() -> i64 { -(1 as i64) }\n",
+        ),
+        (
+            Edition::TypeScript2027,
+            "function negative(): i64 { return -(1 as i64); }\n",
+        ),
+    ] {
+        let outcome = format_source_checked_with_edition(input, edition);
+        assert!(
+            !matches!(outcome, FormatOutcome::Refused { .. }),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.output().contains("-(1 as i64)"),
+            "{}",
+            outcome.output()
+        );
+        assert!(ast_equivalent_with_edition(
+            input,
+            outcome.output(),
+            edition
+        ));
+        assert_eq!(
+            format_source_with_edition(outcome.output(), edition),
+            outcome.output()
+        );
+    }
+}
+
+#[test]
+fn casts_remain_unambiguous_before_comparison_operators() {
+    for (edition, input) in [
+        (
+            Edition::Legacy2026,
+            "fn less(value: i64) -> bool { (1 as i64) < value }\n",
+        ),
+        (
+            Edition::TypeScript2027,
+            "function less(value: i64): boolean { return (1 as i64) < value; }\n",
+        ),
+        (
+            Edition::TypeScript2027,
+            "function less(value: i64): boolean { return value + (1 as i64) < (3 as i64); }\n",
+        ),
+    ] {
+        let outcome = format_source_checked_with_edition(input, edition);
+        assert!(
+            !matches!(outcome, FormatOutcome::Refused { .. }),
+            "{outcome:?}"
+        );
+        assert!(
+            outcome.output().contains("(1 as i64)"),
+            "{}",
+            outcome.output()
+        );
+        assert!(ast_equivalent_with_edition(
+            input,
+            outcome.output(),
+            edition
+        ));
+        assert_eq!(
+            format_source_with_edition(outcome.output(), edition),
+            outcome.output()
+        );
+    }
+}
+
+#[test]
+fn typescript_block_tail_values_do_not_gain_statement_semicolons() {
+    for input in [
+        "function value(): string { \"value\" }\n",
+        "function main(): void { const text = match try_read_file(\"input\") { ok(value) => value err(error) => { panic(error); \"\" } }; print(text); }\n",
+    ] {
+        let outcome = format_source_checked_with_edition(input, Edition::TypeScript2027);
+        assert!(!matches!(outcome, FormatOutcome::Refused { .. }), "{outcome:?}");
+        assert!(ast_equivalent_with_edition(input, outcome.output(), Edition::TypeScript2027));
+        assert_eq!(format_source_with_edition(outcome.output(), Edition::TypeScript2027), outcome.output());
+    }
 }

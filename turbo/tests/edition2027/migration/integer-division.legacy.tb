@@ -1,0 +1,4 @@
+fn main() {
+    let value = 7 / 2
+    print(value)
+}

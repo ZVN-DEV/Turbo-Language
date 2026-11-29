@@ -596,7 +596,7 @@ pub(crate) fn convert_to_str<M: Module>(
         | TurboTy::U32
         | TurboTy::U64 => {
             let val = value_to_slot(cx, val, tty);
-            let name = if *tty == TurboTy::U64 {
+            let name = if matches!(tty, TurboTy::U32 | TurboTy::U64) {
                 "rt_u64_to_str"
             } else {
                 "rt_i64_to_str"
@@ -693,6 +693,11 @@ pub(crate) fn convert_to_str<M: Module>(
         }
         TurboTy::Future(_) => cx.create_string("[future]"),
         TurboTy::HashMap(_, _) => cx.create_string("[hashmap]"),
+        TurboTy::Buffer => cx.create_string("[Buffer<u8>]"),
+        TurboTy::View | TurboTy::MutView => Err(CodegenError {
+            code: ErrorCode::E0403,
+            message: "View cannot be converted to string".into(),
+        }),
     }
 }
 

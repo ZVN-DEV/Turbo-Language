@@ -1,0 +1,18 @@
+fn mix(value: float, round: float) -> float {
+    let next = value * 1.000000119 + round * 0.000000013
+    if next > 1000000.0 {
+        next / 2.0
+    } else {
+        next + 0.25
+    }
+}
+
+fn main() {
+    let mut acc = 1.0
+    let mut i = 0.0
+    while i < 25000000.0 {
+        acc = mix(acc, i)
+        i += 1.0
+    }
+    print(acc as i64)
+}

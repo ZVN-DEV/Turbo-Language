@@ -1,0 +1,16 @@
+type A = { a: number; };
+type B = { b: number; };
+function dispatchPoint(value: A): void {
+  print(value.a);
+}
+function invoke(dispatchPoint: (value: B) => void): void {
+  dispatchPoint({ b: 1 });
+}
+function identity(value: B): B {
+  return value;
+}
+function main(): void {
+  invoke((value: B) => { print(value.b); });
+  const value: B = { b: 2 };
+  print(identity(value).b);
+}

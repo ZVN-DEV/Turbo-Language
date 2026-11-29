@@ -1,0 +1,5 @@
+import { consume } from "./lib.tb";
+
+function main(): void {
+  consume([{ x: 8 }]);
+}

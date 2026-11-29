@@ -38,6 +38,10 @@ pub(crate) enum TurboTy {
     Str,
     Unit,
     Array(Box<TurboTy>),
+    Buffer,
+    /// Pointer to immutable two-word stack metadata, not an ARC allocation.
+    View,
+    MutView,
     Struct(String),
     /// Enum type: name of the enum. Unit-only enums are i64 tags; data enums are heap pointers.
     Enum(String),
@@ -105,6 +109,9 @@ pub(crate) fn turbo_ty_from_type_expr_with_params(
             }
         }
         TypeExpr::Unit => TurboTy::Unit,
+        TypeExpr::Buffer(_) => TurboTy::Buffer,
+        TypeExpr::View(_) => TurboTy::View,
+        TypeExpr::MutView(_) => TurboTy::MutView,
         TypeExpr::Array(inner) => {
             // Thread type_params so the element of a generic array like `[T]`
             // resolves to `Int` (the uniform type-param representation) rather
@@ -155,3 +162,110 @@ pub(crate) fn turbo_ty_from_type_expr_with_params(
 pub(crate) type Typed = (Value, TurboTy);
 /// Optional compiled value (None = unit).
 pub(crate) type MaybeTyped = Option<Typed>;
+
+#[cfg(test)]
+mod layout_contract_tests {
+    use super::*;
+    use crate::layout::{ArrayLayout, FixedSlots, LayoutError, PrimitiveArraySlot, TypeKnowledge};
+
+    #[test]
+    fn layout_rejects_wrong_stride_alignment_and_overflow() {
+        assert_eq!(ArrayLayout::new(1, 8), Err(LayoutError::Stride));
+        assert_eq!(ArrayLayout::new(8, 4), Err(LayoutError::Alignment));
+        let layout = ArrayLayout::new(8, 8).unwrap();
+        assert_eq!(
+            layout.element_offset(usize::MAX),
+            Err(LayoutError::Overflow)
+        );
+        assert_eq!(
+            layout.allocation_bytes(usize::MAX / 8),
+            Err(LayoutError::Overflow)
+        );
+        assert_eq!(FixedSlots::new(usize::MAX), Err(LayoutError::Overflow));
+        assert_eq!(
+            FixedSlots::new(2).unwrap().field_offset(2),
+            Err(LayoutError::Field)
+        );
+        let large = FixedSlots::new(i32::MAX as usize / 8 + 2).unwrap();
+        assert_eq!(
+            large.field_offset(i32::MAX as usize / 8 + 1),
+            Err(LayoutError::Overflow)
+        );
+    }
+
+    #[test]
+    fn layout_offsets_match_actual_runtime_storage() {
+        let layout = ArrayLayout::new(8, 8).unwrap();
+        assert_eq!(layout.element_offset(3).unwrap(), 32);
+        assert_eq!(layout.allocation_bytes(3).unwrap(), 48);
+        let array = crate::runtime::rt_array_alloc(3);
+        unsafe {
+            assert_eq!(
+                *(array.offset(layout.capacity_offset() as isize) as *const i64),
+                3
+            );
+            assert_eq!(
+                *(array.offset(layout.refcount_offset() as isize) as *const i64),
+                1
+            );
+            assert_eq!(
+                *(array.offset(layout.length_offset() as isize) as *const i64),
+                3
+            );
+            *(array.add(layout.element_offset(2).unwrap() as usize) as *mut i64) = 73;
+        }
+        assert_eq!(crate::runtime::rt_array_get(array, 2), 73);
+        crate::runtime::rt_retain(array);
+        let private = crate::runtime::rt_array_set(array, 2, 74);
+        assert_ne!(private, array);
+        assert_eq!(crate::runtime::rt_array_get(array, 2), 73);
+        assert_eq!(crate::runtime::rt_array_get(private, 2), 74);
+        crate::runtime::rt_release(private);
+        crate::runtime::rt_release(array);
+        assert_eq!(FixedSlots::new(0).unwrap().payload_bytes(), 8);
+        assert_eq!(FixedSlots::new(3).unwrap().payload_bytes(), 24);
+        assert_eq!(FixedSlots::new(3).unwrap().field_offset(2).unwrap(), 16);
+    }
+
+    #[test]
+    fn typed_slots_reject_managed_nested_and_erased_elements() {
+        for ty in [
+            TurboTy::Str,
+            TurboTy::Array(Box::new(TurboTy::U8)),
+            TurboTy::Struct("Recursive".into()),
+            TurboTy::Fn(vec![], Box::new(TurboTy::Unit)),
+        ] {
+            assert!(PrimitiveArraySlot::new(ty, 12..18, TypeKnowledge::Concrete).is_err());
+        }
+        assert!(matches!(
+            PrimitiveArraySlot::new(TurboTy::Int, 12..18, TypeKnowledge::Erased),
+            Err(LayoutError::Erased)
+        ));
+        let slot = PrimitiveArraySlot::new(TurboTy::U8, 12..18, TypeKnowledge::Concrete).unwrap();
+        assert_eq!(slot.ty(), &TurboTy::U8);
+        assert_eq!(slot.span(), &(12..18));
+    }
+
+    #[test]
+    fn tagged_objects_keep_distinct_option_and_result_tag_meanings() {
+        let layout = FixedSlots::new(2).unwrap();
+        for (value, tag, payload) in [
+            (crate::runtime::rt_option_none(), 0, 0),
+            (crate::runtime::rt_option_some(41), 1, 41),
+            (crate::runtime::rt_result_ok(42), 0, 42),
+            (crate::runtime::rt_result_err(43), 1, 43),
+        ] {
+            unsafe {
+                assert_eq!(
+                    *(value.add(layout.field_offset(0).unwrap() as usize) as *const i64),
+                    tag
+                );
+                assert_eq!(
+                    *(value.add(layout.field_offset(1).unwrap() as usize) as *const i64),
+                    payload
+                );
+            }
+            crate::runtime::rt_release(value);
+        }
+    }
+}

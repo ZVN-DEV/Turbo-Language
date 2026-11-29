@@ -1,0 +1,11 @@
+function range_limit(): i64 {
+  print("upper");
+  return 3 as i64;
+}
+
+function main(): void {
+  const __range_end: i64 = range_limit();
+  for (let i: i64 = 0; i < __range_end; i++) {
+    print(i)
+  }
+}

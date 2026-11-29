@@ -1,0 +1,3 @@
+[package]
+name = "captured-update"
+edition = "2027"

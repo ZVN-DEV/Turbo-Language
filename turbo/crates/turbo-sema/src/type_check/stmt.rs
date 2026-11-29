@@ -50,16 +50,38 @@ impl Checker {
     /// A key that cannot be resolved (an unknown/generic type parameter) is left
     /// alone — it is caught, if wrong, when the generic is instantiated.
     fn validate_type_expr_hashmap_keys(&mut self, te: &Spanned<TypeExpr>) {
+        self.reject_view_annotation(te);
         if let Some(ty) = resolve_type_expr(&te.node, Some(&self.structs), Some(&self.enums)) {
+            if ty != Ty::Buffer && crate::contains_buffer(&ty) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer storage in containers or function values is not supported".into(),
+                    te.span.clone(),
+                );
+            }
             self.report_bad_hashmap_keys(&ty, &te.span);
         }
     }
 
     fn validate_fn_hashmap_annotations(&mut self, f: &FnDef) {
         for p in &f.params {
+            if (f.is_unsafe || f.is_async) && matches!(p.ty.node, TypeExpr::Buffer(_)) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer cannot cross an unsafe or async ABI boundary".into(),
+                    p.ty.span.clone(),
+                );
+            }
             self.validate_type_expr_hashmap_keys(&p.ty);
         }
         if let Some(rt) = &f.return_type {
+            if (f.is_unsafe || f.is_async) && matches!(rt.node, TypeExpr::Buffer(_)) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer cannot cross an unsafe or async ABI boundary".into(),
+                    rt.span.clone(),
+                );
+            }
             self.validate_type_expr_hashmap_keys(rt);
         }
     }
@@ -73,12 +95,34 @@ impl Checker {
                 Item::Function(f) => self.validate_fn_hashmap_annotations(f),
                 Item::Struct(s) => {
                     for field in &s.fields {
+                        if resolve_type_expr(&field.ty.node, Some(&self.structs), Some(&self.enums))
+                            .is_some_and(|ty| crate::contains_buffer(&ty))
+                        {
+                            self.error(
+                                ErrorCode::E0100,
+                                "Buffer storage in struct fields is not supported".into(),
+                                field.ty.span.clone(),
+                            );
+                        }
                         self.validate_type_expr_hashmap_keys(&field.ty);
                     }
                 }
                 Item::Enum(e) => {
                     for variant in &e.variants {
                         for field_ty in &variant.fields {
+                            if resolve_type_expr(
+                                &field_ty.node,
+                                Some(&self.structs),
+                                Some(&self.enums),
+                            )
+                            .is_some_and(|ty| crate::contains_buffer(&ty))
+                            {
+                                self.error(
+                                    ErrorCode::E0100,
+                                    "Buffer storage in enum payloads is not supported".into(),
+                                    field_ty.span.clone(),
+                                );
+                            }
                             self.validate_type_expr_hashmap_keys(field_ty);
                         }
                     }
@@ -103,6 +147,16 @@ impl Checker {
                         self.validate_type_expr_hashmap_keys(ty);
                     }
                 }
+                Item::Extern(ext) => {
+                    for f in &ext.functions {
+                        for p in &f.node.params {
+                            self.reject_view_annotation(&p.ty);
+                        }
+                        if let Some(ret) = &f.node.return_type {
+                            self.reject_view_annotation(ret);
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -112,10 +166,31 @@ impl Checker {
         match &stmt.node {
             Stmt::Let {
                 mutable,
+                value_mutable,
                 name,
                 ty,
                 value,
             } => {
+                let errors_before = self.errors.len();
+                let transfer_source = self.transfer_initializer_binding(value);
+                let view_root = self.view_initializer_root(value);
+                if let Some((root, kind)) = view_root {
+                    if *mutable || self.scopes.last().is_some_and(|s| s.has_defer) {
+                        self.error(
+                            ErrorCode::E0531,
+                            "View requires a const binding in a scope without defer".into(),
+                            stmt.span.clone(),
+                        );
+                    }
+                    // Freeze before evaluating either bound; shadowing the
+                    // receiver during argument evaluation cannot retarget it.
+                    self.reserve_view_loan(root, kind, &stmt.span);
+                }
+                if let Some(annotation) = ty {
+                    if !matches!(annotation.node, TypeExpr::View(_) | TypeExpr::MutView(_)) {
+                        self.reject_view_annotation(annotation);
+                    }
+                }
                 // Special case: empty array literal `[]` with a declared array type.
                 // Normally check_expr on an empty ArrayLit emits E0115 ("cannot infer
                 // type of empty array"). When the Let binding has an explicit array
@@ -133,7 +208,12 @@ impl Checker {
                     resolve_type_expr(&ty_expr.node, Some(&self.structs), Some(&self.enums))
                         .unwrap_or(Ty::Error)
                 } else {
-                    self.check_expr(value)
+                    if view_root.is_some() {
+                        self.check_view_initializer(value)
+                    } else {
+                        self.allow_buffer_transfer = transfer_source.is_some();
+                        self.check_expr(value)
+                    }
                 };
 
                 let declared_ty = if let Some(ty_expr) = ty {
@@ -201,16 +281,44 @@ impl Checker {
                     val_ty
                 };
 
+                // Invalid transfers do not poison availability. The old binding
+                // identity remains tracked even when the target shadows its name.
+                if self.errors.len() == errors_before && declared_ty == Ty::Buffer {
+                    if let Some(source) = transfer_source {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            scope.moved_bindings.insert(source);
+                        }
+                    }
+                }
                 self.define_var(
                     name,
                     VarInfo {
                         ty: declared_ty,
                         mutable: *mutable,
+                        value_mutable: *value_mutable,
                         span: 0..0,
                         from_let: true,
                     },
                     &stmt.span,
                 );
+                if let Some((root, kind)) = view_root {
+                    if let Some(id) = self.binding_id(name) {
+                        if let Some(scope) = self.scopes.last_mut() {
+                            if kind == crate::buffer_view::LoanKind::Shared {
+                                scope.view_roots.insert(id, root);
+                            } else if let Some(loan) =
+                                scope.loans.iter_mut().rev().find(|loan| loan.root == root)
+                            {
+                                loan.kind = crate::buffer_view::LoanKind::Exclusive;
+                            }
+                        }
+                    }
+                }
+                let array_len = match &value.node {
+                    Expr::ArrayLit(elems) => Some(elems.len()),
+                    _ => None,
+                };
+                self.set_array_len(name, array_len);
             }
             Stmt::Expr(e) => {
                 let ty = self.check_expr(e);
@@ -277,6 +385,13 @@ impl Checker {
                 } else {
                     Ty::Unit
                 };
+                if crate::contains_buffer(&ret_ty) && self.current_return_type.is_error() {
+                    self.error(
+                        ErrorCode::E0100,
+                        "Buffer cannot be returned through an erased generic return type".into(),
+                        stmt.span.clone(),
+                    );
+                }
 
                 if !ret_ty.contains_error()
                     && !self.current_return_type.contains_error()
@@ -309,11 +424,14 @@ impl Checker {
                 }
             }
             Stmt::Defer(expr) => {
+                self.view_forbidden += 1;
                 // Type-check the deferred expression (it should be a valid expression, typically a call)
                 self.check_expr(expr);
+                self.view_forbidden -= 1;
             }
             Stmt::LetDestructure {
                 mutable,
+                value_mutable,
                 fields,
                 value,
             } => {
@@ -330,6 +448,7 @@ impl Checker {
                                         VarInfo {
                                             ty: field_ty.clone(),
                                             mutable: *mutable,
+                                            value_mutable: *value_mutable,
                                             span: 0..0,
                                             from_let: true,
                                         },
@@ -361,6 +480,7 @@ impl Checker {
                                 VarInfo {
                                     ty: Ty::Error,
                                     mutable: *mutable,
+                                    value_mutable: *value_mutable,
                                     span: 0..0,
                                     from_let: true,
                                 },

@@ -5,7 +5,10 @@ use cranelift_module::Module;
 use turbo_ast::*;
 
 use crate::turbo_types::{CodegenError, MaybeTyped, TurboTy};
-use crate::{compile_expr, Ctx};
+use crate::{
+    compile_expr, expr_produces_owned_rc_temp_or_fn_value, release_expr_temp_if_needed,
+    release_if_needed, Ctx,
+};
 
 use super::*;
 
@@ -89,12 +92,12 @@ pub(crate) fn compile_builtin_json_get<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
 ) -> Result<MaybeTyped, CodegenError> {
-    let (json_val, _) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
+    let (json_val, json_tty) = compile_expr(cx, &args[0])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_builtin_json_get: `&args[0]` produced no value during code generation"
             .to_string(),
     })?;
-    let (key_val, _) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
+    let (key_val, key_tty) = compile_expr(cx, &args[1])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_builtin_json_get: `&args[1]` produced no value during code generation"
             .to_string(),
@@ -103,6 +106,8 @@ pub(crate) fn compile_builtin_json_get<M: Module>(
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     let call = cx.builder.ins().call(fref, &[json_val, key_val]);
     let result = cx.builder.inst_results(call)[0];
+    release_expr_temp_if_needed(cx, json_val, &json_tty, &args[0]);
+    release_expr_temp_if_needed(cx, key_val, &key_tty, &args[1]);
     Ok(Some((result, TurboTy::Str)))
 }
 
@@ -178,7 +183,9 @@ pub(crate) fn compile_builtin_http_server_public<M: Module>(
 }
 
 /// route(server_id, method, path, handler_closure)
-/// Extracts fn_ptr and env_ptr from the closure pair and passes to rt_http_route.
+/// Passes the full closure record to rt_http_route. The HTTP runtime retains
+/// that record for the server route lifetime and loads fn/env at dispatch time,
+/// so handlers captured in helper scopes keep their environments alive.
 pub(crate) fn compile_builtin_route<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],
@@ -198,27 +205,20 @@ pub(crate) fn compile_builtin_route<M: Module>(
         message: "compile_builtin_route: `&args[2]` produced no value during code generation"
             .to_string(),
     })?;
-    let (closure_ptr, _) = compile_expr(cx, &args[3])?.ok_or_else(|| CodegenError {
+    let (closure_ptr, closure_tty) = compile_expr(cx, &args[3])?.ok_or_else(|| CodegenError {
         code: ErrorCode::E0400,
         message: "compile_builtin_route: `&args[3]` produced no value during code generation"
             .to_string(),
     })?;
 
-    // Extract fn_ptr and env_ptr from the closure pair struct (offset 0 = fn_ptr, offset 8 = env_ptr)
-    let fn_ptr = cx
-        .builder
-        .ins()
-        .load(cx.ptr_type, MemFlags::new(), closure_ptr, 0);
-    let env_ptr = cx
-        .builder
-        .ins()
-        .load(cx.ptr_type, MemFlags::new(), closure_ptr, 8);
-
     let fid = cx.rt_fns["rt_http_route"];
     let fref = cx.module.declare_func_in_func(fid, cx.builder.func);
     cx.builder
         .ins()
-        .call(fref, &[server_val, method_val, path_val, fn_ptr, env_ptr]);
+        .call(fref, &[server_val, method_val, path_val, closure_ptr]);
+    if expr_produces_owned_rc_temp_or_fn_value(cx, &args[3]) {
+        release_if_needed(cx, closure_ptr, &closure_tty);
+    }
     Ok(None)
 }
 

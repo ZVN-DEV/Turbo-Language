@@ -1,0 +1,225 @@
+export type Request = {
+  raw: string;
+  rates: string;
+};
+
+function scalarCount(chars: string[]): i64 {
+  return len(chars) - 2;
+}
+
+function at(chars: string[], index: i64): string {
+  return chars[index + 1];
+}
+
+function whitespace(c: string): boolean {
+  return c === " " || c === "\t" || c === "\r" || c === "\n";
+}
+
+function skipSpace(chars: string[], start: i64): i64 {
+  let index: i64 = start;
+  const count = scalarCount(chars);
+  while (index < count && whitespace(at(chars, index))) {
+    index = index + 1;
+  }
+  return index;
+}
+
+function stringEnd(chars: string[], start: i64): i64 {
+  const count = scalarCount(chars);
+  let index: i64 = start + 1;
+  while (index < count) {
+    const c = at(chars, index);
+    if (c === "\"") {
+      return index + 1;
+    }
+    if (c === "\\") {
+      if (index + 5 < count && at(chars, index + 1) === "u" && at(chars, index + 2) === "0" && at(chars, index + 3) === "0" && at(chars, index + 4) === "0" && at(chars, index + 5) === "0") {
+        panic("request strings and keys cannot contain NUL");
+      }
+      index = index + 2;
+    } else {
+      index = index + 1;
+    }
+  }
+  panic("unterminated JSON string");
+  return count;
+}
+
+// Locates raw token boundaries only. The runtime JSON parser validates syntax.
+// split's empty-separator elements use scalar indices, as substring does.
+function tokenEnd(chars: string[], start: i64): i64 {
+  const count = scalarCount(chars);
+  if (start >= count) {
+    panic("missing JSON value");
+    return count;
+  }
+  const first = at(chars, start);
+  if (first === "\"") {
+    return stringEnd(chars, start);
+  }
+  if (first === "\{" || first === "[") {
+    let depth: i64 = 0;
+    let index: i64 = start;
+    while (index < count) {
+      const c = at(chars, index);
+      if (c === "\"") {
+        index = stringEnd(chars, index);
+      } else {
+        if (c === "\{" || c === "[") {
+          depth = depth + 1;
+          if (depth > 32) {
+            panic("request nesting exceeds 32 containers");
+          }
+        }
+        if (c === "\}" || c === "]") {
+          depth = depth - 1;
+          if (depth === 0) {
+            return index + 1;
+          }
+        }
+        index = index + 1;
+      }
+    }
+    panic("unterminated JSON container");
+    return count;
+  }
+  let index: i64 = start;
+  while (index < count) {
+    const c = at(chars, index);
+    if (whitespace(c) || c === "," || c === "\}" || c === "]") {
+      return index;
+    }
+    index = index + 1;
+  }
+  return index;
+}
+
+function decodeString(token: string): string {
+  return json_get("\{\"value\":" + token + "\}", "value");
+}
+
+// Call on an already validated JSON object. A missing field returns "";
+// present null, string and numeric values retain their distinct raw spellings.
+export function rawToken(doc: string, key: string): string {
+  const chars = split(doc, "");
+  const count = scalarCount(chars);
+  let index: i64 = skipSpace(chars, 0);
+  if (index >= count || at(chars, index) !== "\{") {
+    panic("expected a JSON object");
+    return "";
+  }
+  index = skipSpace(chars, index + 1);
+  let selected = "";
+  while (index < count && at(chars, index) !== "\}") {
+    const keyStart = index;
+    const keyEnd = stringEnd(chars, keyStart);
+    const name = decodeString(substring(doc, keyStart, keyEnd));
+    index = skipSpace(chars, keyEnd);
+    index = skipSpace(chars, index + 1);
+    const end = tokenEnd(chars, index);
+    if (name === key) {
+      selected = substring(doc, index, end);
+    }
+    index = skipSpace(chars, end);
+    if (index < count && at(chars, index) === ",") {
+      index = skipSpace(chars, index + 1);
+    }
+  }
+  return selected;
+}
+
+export function nullableText(raw: string, key: string): string {
+  const token = rawToken(raw, key);
+  if (token === "" || token === "null") {
+    return "";
+  }
+  if (!starts_with(token, "\"")) {
+    panic("raw field must be a string, null or absent: " + key);
+    return "";
+  }
+  return decodeString(token);
+}
+
+function numberValue(token: string): number {
+  if (token === "" || starts_with(token, "\"") || token === "null" || token === "true" || token === "false" || starts_with(token, "\{") || starts_with(token, "[")) {
+    panic("expected a JSON number");
+    return 0;
+  }
+  match str_to_float(token) {
+    ok(value) => {
+      return value;
+    }
+    err(message) => {
+      panic("invalid JSON number: " + message);
+    }
+  }
+  return 0;
+}
+
+function validateRates(rates: string): void {
+  const chars = split(rates, "");
+  const count = scalarCount(chars);
+  if (count === 0 || at(chars, 0) !== "\{") {
+    panic("rates must be a JSON object");
+  }
+  // Preserve JSON's last-duplicate-key semantics before checking value types.
+  const entries: HashMap<string, string> = hashmap();
+  let index: i64 = skipSpace(chars, 1);
+  while (index < count && at(chars, index) !== "\}") {
+    const keyStart = index;
+    const keyEnd = stringEnd(chars, keyStart);
+    const key = decodeString(substring(rates, keyStart, keyEnd));
+    index = skipSpace(chars, keyEnd);
+    index = skipSpace(chars, index + 1);
+    const end = tokenEnd(chars, index);
+    hashmap_set(entries, key, substring(rates, index, end));
+    index = skipSpace(chars, end);
+    if (index < count && at(chars, index) === ",") {
+      index = skipSpace(chars, index + 1);
+    }
+  }
+  for (let key of hashmap_keys(entries)) {
+    const value = numberValue(hashmap_get(entries, key) ?? "");
+    if (!(value >= 0 && value <= 1000)) {
+      panic("rates must contain finite numbers between 0 and 1000");
+    }
+  }
+}
+
+export function readRequest(line: string): Request {
+  const maxBytes: i64 = 65536;
+  if (len(line) > maxBytes) {
+    panic("request exceeds 65536 bytes");
+  }
+  const chars = split(line, "");
+  const count = scalarCount(chars);
+  const start = skipSpace(chars, 0);
+  if (start >= count || at(chars, start) !== "\{") {
+    panic("request must be a JSON object");
+  }
+  const end = tokenEnd(chars, start);
+  if (skipSpace(chars, end) !== count) {
+    panic("request must contain exactly one JSON value");
+  }
+  if (json_get("\{\"payload\":" + line + ",\"valid\":\"ok\"\}", "valid") !== "ok") {
+    panic("invalid request JSON");
+  }
+  const raw = rawToken(line, "raw");
+  if (!starts_with(raw, "\{")) {
+    panic("raw must be a JSON object");
+  }
+  const id = numberValue(rawToken(raw, "id"));
+  if (!(id > 0 && id <= 9007199254740991 && id % 1 === 0)) {
+    panic("raw.id must be a positive safe integer");
+  }
+  const fields = ["ordered_at", "store", "sku", "qty", "amount", "currency"];
+  for (let field of fields) {
+    nullableText(raw, field);
+  }
+  let rates = rawToken(line, "rates");
+  if (rates === "") {
+    rates = "\{\"USD\":1,\"EUR\":1.08,\"GBP\":1.27\}";
+  }
+  validateRates(rates);
+  return { raw: raw, rates: rates };
+}

@@ -1,0 +1,12 @@
+function early_for_return(): i64 {
+    for (let i: i64 = 0; i < 1; i++) {
+        return 7;
+    }
+    return 9;
+}
+
+function main(): void {
+    const x = early_for_return();
+    print(1);
+    print(x);
+}

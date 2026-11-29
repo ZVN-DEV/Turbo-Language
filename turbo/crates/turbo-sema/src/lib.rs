@@ -26,11 +26,19 @@ use std::collections::{HashMap, HashSet};
 use turbo_ast::*;
 
 mod exhaustiveness;
+mod prepare;
 mod scope;
 mod suggest;
 mod type_check;
 
 use scope::Scope;
+
+/// Whether a name is reserved by Turbo's builtin function registry.
+/// Source importers use the same membership check as semantic analysis rather
+/// than maintaining a second, incomplete list of native callable names.
+pub fn is_builtin_function(name: &str) -> bool {
+    Checker::is_builtin_function(name)
+}
 
 #[derive(Debug, Clone)]
 pub struct SemaError {
@@ -102,6 +110,10 @@ pub enum Ty {
     Unit,
     /// Array of a given element type
     Array(Box<Ty>),
+    /// Native ARC/COW-managed compact bytes; not an ordinary slot array.
+    Buffer,
+    View,
+    MutView,
     /// Struct type (by name)
     Struct(String),
     /// Enum type (by name)
@@ -126,6 +138,30 @@ pub enum Ty {
     Error,
 }
 
+mod buffer_safety;
+mod buffer_transfer;
+mod buffer_view;
+
+pub(crate) fn contains_buffer(ty: &Ty) -> bool {
+    match ty {
+        Ty::Buffer => true,
+        Ty::Array(t) | Ty::Optional(t) | Ty::Future(t) => contains_buffer(t),
+        Ty::Result(a, b) | Ty::HashMap(a, b) => contains_buffer(a) || contains_buffer(b),
+        Ty::Fn(args, ret) => args.iter().any(contains_buffer) || contains_buffer(ret),
+        _ => false,
+    }
+}
+
+pub(crate) fn contains_type_param(ty: &Ty) -> bool {
+    match ty {
+        Ty::TypeParam(_) => true,
+        Ty::Array(t) | Ty::Optional(t) | Ty::Future(t) => contains_type_param(t),
+        Ty::Result(a, b) | Ty::HashMap(a, b) => contains_type_param(a) || contains_type_param(b),
+        Ty::Fn(args, ret) => args.iter().any(contains_type_param) || contains_type_param(ret),
+        _ => false,
+    }
+}
+
 impl std::fmt::Display for Ty {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -143,6 +179,9 @@ impl std::fmt::Display for Ty {
             Ty::Str => write!(f, "str"),
             Ty::Unit => write!(f, "()"),
             Ty::Array(inner) => write!(f, "[{}]", inner),
+            Ty::Buffer => write!(f, "Buffer<u8>"),
+            Ty::View => write!(f, "View<u8>"),
+            Ty::MutView => write!(f, "MutView<u8>"),
             Ty::Struct(name) => write!(f, "{}", name),
             Ty::Enum(name) => write!(f, "{}", name),
             Ty::Fn(params, ret) => {
@@ -340,7 +379,7 @@ pub(crate) fn int_literal_fits_in_type(n: i64, target: &Ty) -> bool {
 /// This is the single rule behind annotated-literal coercion, shared by `let`
 /// bindings, `return` values, struct-field initialisers, array literals, and
 /// literal-operand arithmetic:
-///   * an integer literal coerces into any integer type it numerically fits in
+///   * an integer literal coerces into any integer type it fits in
 ///     (`let x: u8 = 30`, `n + 1` where `n: i32`),
 ///   * a float literal coerces into `f32`/`f64`.
 ///
@@ -398,6 +437,7 @@ pub(crate) fn types_compatible(expected: &Ty, actual: &Ty) -> bool {
         (Ty::Optional(inner1), Ty::Optional(inner2)) => {
             inner1.is_error() || inner2.is_error() || inner1 == inner2
         }
+        (Ty::Optional(inner), actual) => inner.is_error() || inner.as_ref() == actual,
         // An opaque handle (hashmap / mutex / http server) is an `i64` at
         // runtime, so it may flow *into* an integer slot — passed to an `i64`
         // parameter or returned from an `i64` function. The reverse direction
@@ -512,6 +552,18 @@ pub(crate) fn resolve_type_expr_with_params(
             }
         }
         TypeExpr::Unit => Some(Ty::Unit),
+        TypeExpr::Buffer(inner) if matches!(&inner.node, TypeExpr::Named(name) if name == "u8") => {
+            Some(Ty::Buffer)
+        }
+        TypeExpr::Buffer(_) => None,
+        TypeExpr::View(inner) if matches!(&inner.node, TypeExpr::Named(name) if name == "u8") => {
+            Some(Ty::View)
+        }
+        TypeExpr::View(_) => None,
+        TypeExpr::MutView(inner) if matches!(&inner.node, TypeExpr::Named(name) if name == "u8") => {
+            Some(Ty::MutView)
+        }
+        TypeExpr::MutView(_) => None,
         TypeExpr::Array(inner) => {
             resolve_type_expr_with_params(&inner.node, structs, enums, type_params)
                 .map(|t| Ty::Array(Box::new(t)))
@@ -626,6 +678,7 @@ pub(crate) struct TraitMethodInfo {
 /// Type checker
 #[allow(dead_code)]
 pub(crate) struct Checker {
+    pub(crate) edition: Edition,
     pub(crate) errors: Vec<SemaError>,
     pub(crate) warnings: Vec<SemaWarning>,
     pub(crate) functions: HashMap<String, FnSig>,
@@ -644,7 +697,18 @@ pub(crate) struct Checker {
     pub(crate) trait_impls: HashMap<String, Vec<String>>,
     /// Module-level constants: name -> type
     pub(crate) constants: HashMap<String, Ty>,
+    /// Statically known lengths for module-level array constants.
+    pub(crate) constant_array_lengths: HashMap<String, usize>,
     pub(crate) scopes: Vec<Scope>,
+    pub(crate) next_binding_id: usize,
+    pub(crate) allow_view_result: bool,
+    pub(crate) allow_buffer_transfer: bool,
+    pub(crate) allow_borrowed_owner: bool,
+    pub(crate) view_forbidden: usize,
+    /// Statically known array lengths for simple local bindings. This is used
+    /// only for compile-time index diagnostics; dynamic bounds checks remain in
+    /// codegen.
+    pub(crate) array_lengths: Vec<HashMap<String, usize>>,
     /// Return type of the current function being checked
     pub(crate) current_return_type: Ty,
     /// Hint for closure parameter types when checking closures passed to map/filter/reduce
@@ -664,6 +728,15 @@ pub(crate) struct Checker {
     pub(crate) loop_depth: usize,
     /// Current recursion depth for expression checking (prevents stack overflow)
     pub(crate) expr_depth: usize,
+    /// Stack of closure capture contexts. Captured outer bindings are immutable
+    /// snapshots; local bindings introduced inside the closure may shadow them.
+    pub(crate) capture_contexts: Vec<CaptureContext>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct CaptureContext {
+    pub(crate) names: HashSet<String>,
+    pub(crate) outer_scope_depth: usize,
 }
 
 /// Maximum recursion depth for expression/statement checking.
@@ -687,6 +760,7 @@ impl Checker {
         );
 
         Self {
+            edition: Edition::Legacy2026,
             errors: Vec::new(),
             warnings: Vec::new(),
             functions: HashMap::new(),
@@ -697,7 +771,14 @@ impl Checker {
             traits,
             trait_impls: HashMap::new(),
             constants: HashMap::new(),
+            constant_array_lengths: HashMap::new(),
             scopes: Vec::new(),
+            next_binding_id: 0,
+            allow_view_result: false,
+            allow_buffer_transfer: false,
+            allow_borrowed_owner: false,
+            view_forbidden: 0,
+            array_lengths: Vec::new(),
             current_return_type: Ty::Unit,
             closure_param_hint: None,
             fn_body_tail_hint: None,
@@ -705,6 +786,7 @@ impl Checker {
             require_main: true,
             loop_depth: 0,
             expr_depth: 0,
+            capture_contexts: Vec::new(),
         }
     }
 
@@ -742,6 +824,13 @@ pub fn check_test(module: &Module) -> SemaResult {
 /// the normal type and semantic checks.
 pub fn check_library(module: &Module) -> SemaResult {
     check_with_main_requirement(module, false)
+}
+
+/// Produce a semantically checked, normalized clone for codegen/frontend
+/// lowering. Source-facing callers (formatter/migration) should keep using the
+/// original parser AST.
+pub fn prepare(module: &Module, library: bool) -> (Module, SemaResult) {
+    prepare::prepare(module, library)
 }
 
 fn check_with_main_requirement(module: &Module, require_main: bool) -> SemaResult {

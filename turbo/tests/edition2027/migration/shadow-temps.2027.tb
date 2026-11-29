@@ -1,0 +1,9 @@
+function main(): void {
+  const upper: i64 = 2 as i64;
+  const __range_end: i64 = upper;
+  for (let i: i64 = 0; i < __range_end; i++) {
+    const upper = i;
+    print(upper)
+  }
+  print(upper);
+}

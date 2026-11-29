@@ -1,0 +1,6 @@
+// Leading program comment.
+function main(): void {
+  print((7 as i64) / (2 as i64));
+  // Preserve the integer meaning, not only whitespace.
+  // trailing division comment
+}

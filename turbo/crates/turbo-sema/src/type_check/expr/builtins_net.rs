@@ -100,7 +100,14 @@ impl Checker {
                 );
                 return Some(Ty::Error);
             }
-            let _val_ty = self.check_expr(&args[0]);
+            let val_ty = self.check_expr(&args[0]);
+            if crate::contains_buffer(&val_ty) {
+                self.error(
+                    ErrorCode::E0100,
+                    "Buffer JSON serialization is not supported".into(),
+                    args[0].span.clone(),
+                );
+            }
             return Some(Ty::Str);
         }
         // to_json_array(arr: [any]) -> str

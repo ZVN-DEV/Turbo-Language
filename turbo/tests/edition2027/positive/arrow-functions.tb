@@ -1,0 +1,4 @@
+function main(): void {
+  const double = (x: number) => x * 2;
+  print(double(3));
+}

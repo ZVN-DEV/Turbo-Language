@@ -1,0 +1,6 @@
+function main(): void {
+  const name: string = "Ava";
+  const ready: boolean = true;
+  print(name);
+  print(ready);
+}

@@ -1,0 +1,9 @@
+function apply(callback: (value: number) => number, value: number): number {
+  return callback(value);
+}
+
+function main(): void {
+  const offset = 1.5;
+  const add_offset = (x: number) => x + offset;
+  print(apply(add_offset, 2));
+}

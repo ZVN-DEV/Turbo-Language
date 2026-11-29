@@ -1,0 +1,15 @@
+fn make_row() -> [i64] {
+    return [2]
+}
+
+fn main() {
+    let mut grid = [[1], [3]]
+    let replacement = [[9], [10]]
+
+    grid[0] = {
+        grid = replacement
+        make_row()
+    }
+
+    print(grid[0][0])
+}

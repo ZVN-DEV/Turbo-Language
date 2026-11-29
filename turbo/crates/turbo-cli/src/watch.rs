@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
+use turbo_frontend::Edition;
 
 /// Entry point for watch mode. Never returns (runs until Ctrl+C).
-pub fn run_watch(entry_file: &Path, verbose: bool) -> ! {
+pub fn run_watch(entry_file: &Path, verbose: bool, edition: Option<Edition>) -> ! {
     let entry_abs = entry_file.canonicalize().unwrap_or_else(|_| {
         eprintln!(
             "\x1b[1;31merror\x1b[0m: could not resolve file `{}`",
@@ -60,7 +61,7 @@ pub fn run_watch(entry_file: &Path, verbose: bool) -> ! {
     // Initial run
     clear_screen();
     let start = std::time::Instant::now();
-    let mut child = spawn_run(&entry_abs, verbose);
+    let mut child = spawn_run(&entry_abs, verbose, edition);
     print_banner(&entry_abs, &watch_root, start.elapsed());
 
     // Event loop: wait for file changes or Ctrl+C
@@ -90,7 +91,7 @@ pub fn run_watch(entry_file: &Path, verbose: bool) -> ! {
                 print_change(&changed_path, &watch_root);
 
                 let start = std::time::Instant::now();
-                child = spawn_run(&entry_abs, verbose);
+                child = spawn_run(&entry_abs, verbose, edition);
                 print_banner(&entry_abs, &watch_root, start.elapsed());
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -163,7 +164,7 @@ fn should_ignore(path: &Path) -> bool {
 
 /// Spawn `turbolang run <file>` as a child process.
 /// Returns the Child handle for later termination.
-fn spawn_run(entry_file: &Path, verbose: bool) -> Option<Child> {
+fn spawn_run(entry_file: &Path, verbose: bool, edition: Option<Edition>) -> Option<Child> {
     let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("turbolang"));
 
     let mut cmd = Command::new(&exe);
@@ -171,6 +172,9 @@ fn spawn_run(entry_file: &Path, verbose: bool) -> Option<Child> {
     cmd.arg(entry_file);
     if verbose {
         cmd.arg("--verbose");
+    }
+    if let Some(edition) = edition {
+        cmd.arg("--edition").arg(edition.as_str());
     }
     cmd.stdout(Stdio::inherit());
     cmd.stderr(Stdio::inherit());

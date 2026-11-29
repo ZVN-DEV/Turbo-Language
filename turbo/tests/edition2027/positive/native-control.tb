@@ -1,0 +1,7 @@
+function half(value: u32): u32 {
+  return value / 2;
+}
+
+function main(): void {
+  print(half(7 as u32));
+}

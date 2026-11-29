@@ -1,0 +1,10 @@
+function main(): void {
+  const values = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5];
+  const evens = values.filter((x: number) => x % 2 === 0);
+  const remainders = values.map((x: number) => x % 2);
+  print((-5) % 2);
+  print(evens[0]);
+  print(evens[4]);
+  print(remainders[0]);
+  print(remainders[10]);
+}
