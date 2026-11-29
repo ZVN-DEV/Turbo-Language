@@ -285,9 +285,13 @@ Converts all characters in a string to lowercase.
 ```turbo
 let parts = "a,b,c".split(",")    // ["a", "b", "c"]
 let words = split("hello world", " ")
+let letters = "A🍋".split("")     // ["", "A", "🍋", ""] on native targets
 ```
 
-Splits a string by a separator and returns an array of substrings.
+Splits a string by a separator and returns an array of substrings. In native
+Turbo, an empty separator splits at Unicode scalar boundaries and keeps an
+empty string at each end. An empty input with an empty separator yields
+`["", ""]`.
 
 ### contains
 
@@ -337,11 +341,13 @@ Returns the byte index of the first occurrence of a substring, or `-1` if not fo
 ### char_at
 
 ```turbo
-let ch = "hello".char_at(0)    // "h"
-let ch = "hello".char_at(4)    // "o"
+let fruit = "A🍋B".char_at(1)    // "🍋"
+let last = "A🍋B".char_at(2)     // "B"
 ```
 
-Returns the character at the given byte index as a single-character string.
+In native Turbo, `char_at` indexes Unicode scalars starting at zero. The emoji
+above occupies one scalar, four UTF-8 bytes, and two JavaScript UTF-16 code
+units. A negative or out-of-range index raises a runtime error.
 
 ### repeat
 

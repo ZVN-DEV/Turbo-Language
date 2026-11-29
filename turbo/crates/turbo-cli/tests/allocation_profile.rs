@@ -121,3 +121,118 @@ fn edition2027_managed_mutation_balances_jit_and_aot_allocations() {
         }
     }
 }
+
+fn check_native_string_allocations(source: &str, expected: &str, allocations: u64) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scalars.tb");
+    let binary = dir.path().join("scalars.exe");
+    std::fs::write(&path, source).unwrap();
+    let built = compiler()
+        .arg("build")
+        .arg(&path)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .unwrap();
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    let mut jit = compiler();
+    jit.arg("run").arg(&path);
+    for mut command in [jit, Command::new(binary)] {
+        let output = command.env("TURBO_ALLOC_PROFILE", "1").output().unwrap();
+        assert!(
+            output.status.success(),
+            "{command:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(output.stdout, expected.as_bytes(), "{command:?}");
+        if turbo_codegen_cranelift::ALLOCATION_PROFILE_BUILD {
+            let stderr = String::from_utf8(output.stderr).unwrap();
+            let encoded = stderr.strip_prefix("TURBO_ALLOC_PROFILE ").unwrap();
+            let profile: serde_json::Value = serde_json::from_str(encoded.trim()).unwrap();
+            assert_eq!(profile["valid"], true, "{command:?}: {profile}");
+            for key in ["allocations", "heap_frees"] {
+                assert_eq!(profile[key], allocations, "{command:?}: {key}: {profile}");
+            }
+            for key in [
+                "errors",
+                "unknown_frees",
+                "live_allocations",
+                "live_data_bytes",
+            ] {
+                assert_eq!(profile[key], 0, "{command:?}: {key}: {profile}");
+            }
+        } else {
+            assert!(output.stderr.is_empty());
+        }
+    }
+}
+
+#[test]
+fn split_ascii_scalars_avoid_allocations_across_source_drop_and_cow() {
+    check_native_string_allocations(
+        r#"
+fn scalar_parts(source: str) -> [str] {
+    let owned = repeat(source, 2)
+    return split(owned, "")
+}
+
+fn main() {
+    let mut changed = scalar_parts("aaé𐐀é\t")
+    let original = changed
+    changed[1] = "replacement"
+    print(changed[1])
+    for piece in original { print(piece) }
+    let empty = split("", "")
+    print(len(empty))
+    print(empty[0])
+    print(empty[1])
+}
+"#,
+        "replacement\n\na\na\né\n𐐀\ne\ń\n\t\na\na\né\n𐐀\ne\ń\n\t\n\n2\n\n\n",
+        // One input, two split arrays, one COW array, six non-ASCII scalars.
+        10,
+    );
+}
+
+#[test]
+fn split_literal_separator_reuses_empty_and_one_byte_fields() {
+    check_native_string_allocations(
+        r#"
+fn literal_parts() -> [str] {
+    let owned = repeat("|a|aa|é|𐐀|", 2)
+    return split(owned, "|")
+}
+
+fn main() {
+    let parts = literal_parts()
+    for piece in parts { print(piece) }
+}
+"#,
+        "\na\naa\né\n𐐀\n\na\naa\né\n𐐀\n\n",
+        // One input, one split array, six fields wider than one byte.
+        8,
+    );
+}
+
+#[test]
+fn char_at_ascii_scalars_avoid_allocations_and_survive_source_drops() {
+    check_native_string_allocations(
+        r#"
+fn scalar_at(index: i64) -> str {
+    let owned = repeat("ézz𐐀", 2)
+    return char_at(owned, index)
+}
+
+fn main() {
+    for index in 0..8 { print(scalar_at(index)) }
+}
+"#,
+        "é\nz\nz\n𐐀\né\nz\nz\n𐐀\n",
+        // Eight inputs, four non-ASCII scalars.
+        12,
+    );
+}

@@ -1,0 +1,28 @@
+// Audit catalog labels against an import limit measured in Unicode scalars.
+function audit(label: string): string {
+  // Turbo includes an empty entry at each end of a scalar split.
+  const scalars: string[] = label.split("");
+  const length = scalars.length - 2;
+  if (length === 0) {
+    return "empty\t0\t\t";
+  }
+
+  const status = length > 48 ? "too_long" : "ok";
+  const first = scalars[1];
+  const last = scalars[length];
+  return status + "\t" + to_str(length as i64) + "\t" + first + "\t" + last;
+}
+
+function main(): void {
+  const cliArgs: string[] = args();
+  if (cliArgs.length !== 1) {
+    panic("usage: label-audit LABELS.txt");
+  }
+
+  const labels: string[] = read_file(cliArgs[0]).split("\n");
+  const last = labels.length - 1;
+  const count = labels[last] === "" ? last : labels.length;
+  for (let i = 0; i < count; i++) {
+    print(audit(labels[i]));
+  }
+}

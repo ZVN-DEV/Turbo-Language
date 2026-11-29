@@ -14,6 +14,7 @@ extern const char *rt_str_lower(const char *);
 extern const char *rt_str_trim(const char *);
 extern const char *rt_str_char_at(const char *, long long);
 extern void *rt_str_split(const char *, const char *);
+extern void rt_retain(void *);
 extern void rt_release(void *);
 extern void rt_arena_begin(void);
 extern void rt_arena_end(void);
@@ -51,6 +52,60 @@ static void native_operations(void) {
     assert(strlen(expanded) == 8192);
     for (size_t i = 0; i < 8192; i++) assert(expanded[i] == 'S');
     rt_release((void *)expanded);
+}
+
+static void ascii_scalars_survive_arena_reset(void) {
+    char ascii[128];
+    for (size_t i = 1; i < sizeof(ascii); i++) ascii[i - 1] = (char)i;
+    ascii[sizeof(ascii) - 1] = '\0';
+
+    assert(turbo_profile_begin());
+    rt_arena_begin();
+    long long *parts = rt_str_split(ascii, "");
+    assert(parts[0] == (long long)(sizeof(ascii) + 1));
+    const char *last = (const char *)(uintptr_t)parts[sizeof(ascii)];
+    rt_retain((void *)last);
+    for (size_t i = 0; i < sizeof(ascii) - 1; i++) {
+        const char *from_split = (const char *)(uintptr_t)parts[i + 2];
+        const char *from_index = rt_str_char_at(ascii, (long long)i);
+        assert(from_split == from_index);
+        assert(from_split[0] == ascii[i] && from_split[1] == '\0');
+        rt_release((void *)from_index);
+        rt_release((void *)from_split);
+    }
+    check_string((const char *)(uintptr_t)parts[1], "");
+    check_string((const char *)(uintptr_t)parts[sizeof(ascii) + 1], "");
+    rt_release(parts);
+    rt_arena_end();
+    check_string(last, "\x7f");
+
+    TurboAllocationProfile profile;
+    turbo_profile_end(&profile);
+    assert(profile.valid && profile.errors == 0 && profile.unknown_frees == 0);
+    assert(profile.allocations == 1 && profile.arena_reclaims == 1);
+    assert(profile.live_allocations == 0 && profile.live_data_bytes == 0);
+    assert(profile.retain_ops == 0 && profile.release_ops == 0);
+}
+
+static void validate_ascii_runs(void) {
+    /* Include unaligned starts, exact-size ends, and scalars crossing a word. */
+    unsigned char bytes[48];
+    size_t count;
+    for (size_t start = 0; start < 8; start++) {
+        unsigned char *s = bytes + start;
+        size_t n = sizeof(bytes) - start;
+        memset(s, 0x7f, n);
+        assert(tu_validate(s, n, &count) == TU_OK && count == n);
+        for (size_t i = 0; i < n; i++) {
+            s[i] = 0;
+            assert(tu_validate(s, n, &count) == TU_INVALID);
+            s[i] = 0x80;
+            assert(tu_validate(s, n, &count) == TU_INVALID);
+            s[i] = 0x7f;
+        }
+        memcpy(s + 7, "🍋", 4);
+        assert(tu_validate(s, n, &count) == TU_OK && count == n - 3);
+    }
 }
 
 static void invalid_and_overflow(void) {
@@ -105,8 +160,10 @@ static void native_rejects_malformed(void) {
 }
 
 int main(void) {
+    validate_ascii_runs();
     invalid_and_overflow();
     native_rejects_malformed();
+    ascii_scalars_survive_arena_reset();
     assert(turbo_profile_begin());
     for (int i = 0; i < 128; i++) native_operations();
     for (int i = 0; i < 16; i++) {

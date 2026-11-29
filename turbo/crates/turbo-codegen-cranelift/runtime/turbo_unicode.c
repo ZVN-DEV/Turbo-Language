@@ -1,5 +1,8 @@
 /* Small JIT FFI bridge. AOT includes the exact same allocation-neutral engine. */
 #include "turbo_unicode.h"
+const char *turbo_ascii_string(unsigned char ascii) {
+    return tu_ascii_string(ascii);
+}
 int turbo_unicode_case(const unsigned char *s, size_t n, int upper,
                        unsigned char *out, size_t capacity, size_t *length) {
     return tu_case(s, n, upper, out, capacity, length);

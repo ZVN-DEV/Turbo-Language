@@ -319,12 +319,17 @@ thread_local! {
 
 /// Copy a CString into the shared ARC string layout. Returns the data pointer.
 fn arena_str(cs: std::ffi::CString) -> *const u8 {
-    let bytes = cs.as_bytes_with_nul();
-    let ptr = rc_alloc(bytes.len(), 0);
+    copy_string_bytes(cs.as_bytes())
+}
+
+/// Copy a string payload without interior NULs directly into its ARC allocation.
+fn copy_string_bytes(bytes: &[u8]) -> *const u8 {
+    let ptr = rc_alloc(bytes.len() + 1, 0);
     unsafe {
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
+        *ptr.add(bytes.len()) = 0;
     }
-    ptr as *const u8
+    ptr
 }
 
 /// Number of strings currently held in the per-thread arena. The HTTP
@@ -1265,6 +1270,7 @@ pub(crate) extern "C" fn rt_option_value(opt: *const u8) -> i64 {
 // ── Standard library runtime functions ──────────────────────────────
 
 extern "C" {
+    fn turbo_ascii_string(ascii: u8) -> *const u8;
     fn turbo_unicode_case(
         s: *const u8,
         n: usize,
@@ -1294,44 +1300,36 @@ fn unicode_check(status: std::ffi::c_int) {
     }
 }
 
-fn unicode_text(input: &std::ffi::CStr) -> &str {
+fn unicode_text(input: &std::ffi::CStr) -> (&str, usize) {
     let bytes = input.to_bytes();
     let mut count = 0;
     unicode_check(unsafe { turbo_unicode_validate(bytes.as_ptr(), bytes.len(), &mut count) });
-    std::str::from_utf8(bytes).expect("shared engine validated UTF-8")
+    // SAFETY: the shared validator checked the complete byte slice for UTF-8.
+    (unsafe { std::str::from_utf8_unchecked(bytes) }, count)
+}
+
+fn string_fragment(part: &str) -> *const u8 {
+    match part.as_bytes() {
+        [] => unsafe { turbo_ascii_string(0) },
+        // A one-byte UTF-8 string is always ASCII.
+        [ascii] => unsafe { turbo_ascii_string(*ascii) },
+        _ => copy_string_bytes(part.as_bytes()),
+    }
 }
 
 pub(crate) extern "C" fn rt_str_split(s: *const u8, sep: *const u8) -> *mut u8 {
-    let s = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
-    let sep = unicode_text(unsafe { std::ffi::CStr::from_ptr(sep.cast()) });
-    let parts: Vec<&str> = s.split(sep).collect();
-    let len = parts.len() as i64;
-    let layout = match checked_array_layout(len as usize) {
-        Some(l) => l,
-        None => {
-            eprintln!("runtime error: split result too large");
-            std::process::exit(1);
-        }
+    let (s, scalars) = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
+    let (sep, _) = unicode_text(unsafe { std::ffi::CStr::from_ptr(sep.cast()) });
+    let parts = s.split(sep);
+    let len = if sep.is_empty() {
+        scalars + 2 // one part for each scalar and the two empty boundaries
+    } else {
+        parts.clone().count()
     };
-    let ptr = unsafe { std::alloc::alloc_zeroed(layout) };
-    if ptr.is_null() {
-        eprintln!("turbo: fatal: memory allocation failed");
-        std::process::exit(1);
-    }
-    register_alloc(ptr, layout);
-    unsafe {
-        *(ptr as *mut i64) = len; // cap
-        *(ptr.add(8) as *mut i64) = 1; // refcount
-    }
-    let data_ptr = unsafe { ptr.add(16) };
-    unsafe {
-        *(data_ptr as *mut i64) = len;
-    }
-    for (i, part) in parts.iter().enumerate() {
-        let cs = cstring_or_empty(*part);
-        let p = arena_str(cs) as i64;
+    let data_ptr = rt_array_alloc(len as i64);
+    for (i, part) in parts.enumerate() {
         unsafe {
-            *((data_ptr as *mut i64).add(1 + i)) = p;
+            *((data_ptr as *mut i64).add(1 + i)) = string_fragment(part) as i64;
         }
     }
     data_ptr
@@ -1487,15 +1485,18 @@ pub(crate) extern "C" fn rt_str_replace(s: *const u8, from: *const u8, to: *cons
 }
 
 pub(crate) extern "C" fn rt_str_char_at(s: *const u8, index: i64) -> *const u8 {
-    let s = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
-    if index < 0 {
-        str_index_oob(index, s.chars().count());
+    let (s, scalars) = unicode_text(unsafe { std::ffi::CStr::from_ptr(s.cast()) });
+    if index < 0 || index as u64 >= scalars as u64 {
+        str_index_oob(index, scalars);
     }
-    if let Some(c) = s.chars().nth(index as usize) {
-        arena_str(cstring_or_empty(c.to_string()))
-    } else {
-        str_index_oob(index, s.chars().count());
+    if scalars == s.len() {
+        return unsafe { turbo_ascii_string(s.as_bytes()[index as usize]) };
     }
+    let c = s
+        .chars()
+        .nth(index as usize)
+        .expect("validated scalar index");
+    string_fragment(c.encode_utf8(&mut [0; 4]))
 }
 
 /// contains(s, sub) -> bool — returns true if s contains sub
@@ -1918,15 +1919,25 @@ pub(crate) extern "C" fn rt_substring(s: *const u8, start: i64, end: i64) -> *co
     // `&str` at raw byte offsets would panic if an index landed inside a
     // multi-byte UTF-8 sequence — and because this is `extern "C"`, that panic
     // becomes a non-unwinding process abort straight through the JIT frames.
-    let chars: Vec<char> = s_str.chars().collect();
-    let clen = chars.len() as i64;
-    let start = start.max(0).min(clen) as usize;
-    let end = end.max(0).min(clen) as usize;
-    if start >= end {
-        return arena_str(cstring_or_empty(""));
-    }
-    let sub: String = chars[start..end].iter().collect();
-    arena_str(cstring_or_empty(sub))
+    let start = start.max(0) as usize;
+    let end = end.max(0) as usize;
+    let slice = if start >= end {
+        ""
+    } else if s_str.is_ascii() {
+        &s_str[start.min(s_str.len())..end.min(s_str.len())]
+    } else {
+        let mut boundaries = s_str.char_indices();
+        match boundaries.nth(start) {
+            Some((first, _)) => {
+                let last = boundaries
+                    .nth(end - start - 1)
+                    .map_or(s_str.len(), |(offset, _)| offset);
+                &s_str[first..last]
+            }
+            None => "",
+        }
+    };
+    copy_string_bytes(slice.as_bytes())
 }
 
 pub(crate) extern "C" fn rt_pad_left(s: *const u8, width: i64, pad_char: *const u8) -> *const u8 {
@@ -4100,6 +4111,10 @@ pub(crate) extern "C" fn rt_hashmap_gkeys(map_ptr: *const u8) -> *mut u8 {
 
 // ── ARC (Automatic Reference Counting) runtime functions ────────────
 
+// Immortal strings can reside on read-only pages. On the supported 64-bit
+// targets, Rust guarantees a read-only AtomicI64 load for Relaxed ordering.
+// The marker never changes; ownership synchronization uses the RMWs below.
+
 /// Increment the reference count of a heap-allocated object.
 /// The refcount lives at data_ptr - 8 (the header before the data).
 pub(crate) extern "C" fn rt_retain(data_ptr: *mut u8) {
@@ -4110,7 +4125,7 @@ pub(crate) extern "C" fn rt_retain(data_ptr: *mut u8) {
     }
     let header = unsafe { data_ptr.sub(8) as *mut std::sync::atomic::AtomicI64 };
     unsafe {
-        if (*header).load(std::sync::atomic::Ordering::Acquire) == RT_RC_IMMORTAL {
+        if (*header).load(Ordering::Relaxed) == RT_RC_IMMORTAL {
             return;
         }
         (*header).fetch_add(1, std::sync::atomic::Ordering::AcqRel);
@@ -4130,7 +4145,7 @@ pub(crate) extern "C" fn rt_release(data_ptr: *mut u8) {
     }
     let header = unsafe { data_ptr.sub(8) as *mut std::sync::atomic::AtomicI64 };
     unsafe {
-        if (*header).load(std::sync::atomic::Ordering::Acquire) == RT_RC_IMMORTAL {
+        if (*header).load(Ordering::Relaxed) == RT_RC_IMMORTAL {
             return;
         }
     }
@@ -4165,7 +4180,7 @@ pub(crate) extern "C" fn rt_release_claim(data_ptr: *mut u8) -> i64 {
     }
     let header = unsafe { data_ptr.sub(8) as *mut std::sync::atomic::AtomicI64 };
     unsafe {
-        if (*header).load(std::sync::atomic::Ordering::Acquire) == RT_RC_IMMORTAL {
+        if (*header).load(Ordering::Relaxed) == RT_RC_IMMORTAL {
             return 0;
         }
     }

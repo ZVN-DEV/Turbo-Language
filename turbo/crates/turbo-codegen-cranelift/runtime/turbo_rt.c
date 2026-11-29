@@ -1234,14 +1234,21 @@ static void rt_unicode_check(int status) {
     }
 }
 
+/* s[0..len] is a validated UTF-8 fragment. A one-byte fragment is ASCII. */
+static const char *rt_str_fragment(const char *s, size_t len) {
+    if (len == 0) return tu_ascii_string(0);
+    if (len == 1) return tu_ascii_string((unsigned char)s[0]);
+    return rt_str_copy_len(s, len);
+}
+
 void* rt_str_split(const char *s, const char *sep) {
     if (!s) s = "";
     if (!sep) sep = "";
     size_t scalars, ignored;
     size_t slen = strlen(s);
     rt_unicode_check(tu_validate((const unsigned char *)s, slen, &scalars));
-    rt_unicode_check(tu_validate((const unsigned char *)sep, strlen(sep), &ignored));
     size_t sep_len = strlen(sep);
+    rt_unicode_check(tu_validate((const unsigned char *)sep, sep_len, &ignored));
     size_t count = 1;
     const char *p = s;
     if (sep_len > 0) {
@@ -1264,38 +1271,33 @@ void* rt_str_split(const char *s, const char *sep) {
     arr[0] = (long long)count;
 
     if (sep_len == 0) {
-        arr[1] = (long long)(size_t)rt_str_empty();
+        arr[1] = (long long)(uintptr_t)tu_ascii_string(0);
         size_t offset = 0, index = 2;
         while (offset < slen) {
+            unsigned char byte = (unsigned char)s[offset];
+            if (byte < 128) {
+                arr[index++] = (long long)(uintptr_t)tu_ascii_string(byte);
+                offset++;
+                continue;
+            }
             size_t start = offset;
             uint32_t cp;
             rt_unicode_check(tu_next((const unsigned char *)s, slen, &offset, &cp));
-            size_t len = offset - start;
-            char *part = rt_str_alloc(len);
-            memcpy(part, s + start, len);
-            part[len] = '\0';
-            arr[index++] = (long long)(size_t)part;
+            arr[index++] = (long long)(uintptr_t)rt_str_copy_len(s + start, offset - start);
         }
-        arr[index] = (long long)(size_t)rt_str_empty();
+        arr[index] = arr[1];
     } else {
         p = s;
         size_t idx = 0;
         const char *next;
         while ((next = strstr(p, sep)) != NULL) {
             size_t len = (size_t)(next - p);
-            char *part = rt_str_alloc(len);
-            memcpy(part, p, len);
-            part[len] = '\0';
-            arr[1 + idx] = (long long)(size_t)part;
+            arr[1 + idx] = (long long)(uintptr_t)rt_str_fragment(p, len);
             idx++;
             p = next + sep_len;
         }
         /* last part */
-        size_t len = strlen(p);
-        char *part = rt_str_alloc(len);
-        memcpy(part, p, len);
-        part[len] = '\0';
-        arr[1 + idx] = (long long)(size_t)part;
+        arr[1 + idx] = (long long)(uintptr_t)rt_str_fragment(p, strlen(p));
     }
     return arr;
 }
@@ -1386,17 +1388,14 @@ const char* rt_str_char_at(const char *s, long long index) {
     if (index < 0 || (uint64_t)index >= (uint64_t)count) {
         rt_str_index_oob(index, count);
     }
+    if (count == len) return tu_ascii_string((unsigned char)s[index]);
     size_t offset = 0, start = 0;
     uint32_t cp;
     for (size_t i = 0; i <= (size_t)index; i++) {
         start = offset;
         rt_unicode_check(tu_next((const unsigned char *)s, len, &offset, &cp));
     }
-    size_t width = offset - start;
-    char *result = rt_str_alloc(width);
-    memcpy(result, s + start, width);
-    result[width] = '\0';
-    return result;
+    return rt_str_fragment(s + start, offset - start);
 }
 
 char rt_str_contains(const char *s, const char *sub) {

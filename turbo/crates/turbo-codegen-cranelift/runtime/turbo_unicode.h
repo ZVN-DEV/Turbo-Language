@@ -5,14 +5,41 @@
  * tables, normalization, case folding, grapheme segmentation, or UTF-16 units. */
 #ifndef TURBO_UNICODE_H
 #define TURBO_UNICODE_H
+#include <limits.h>
 #include <stdint.h>
 #include <stddef.h>
+#include <string.h>
 #include "turbo_unicode_data.h"
 
 #define TU_OK 0
 #define TU_INVALID 1
 #define TU_OVERFLOW 2
 #define TU_ARRAY_LEN(a) (sizeof(a) / sizeof((a)[0]))
+
+/* Header-backed native Turbo strings. Index 0 is the empty string, used
+ * for split boundaries; indices 1..127 contain a single ASCII scalar.
+ * LLONG_MAX is the native ARC immortal sentinel used by string literals. */
+static inline const char *tu_ascii_string(unsigned char ascii) {
+    struct ascii_string {
+        long long capacity;
+        long long refcount;
+        char bytes[2];
+    };
+    _Static_assert(offsetof(struct ascii_string, refcount) == 8 &&
+                   offsetof(struct ascii_string, bytes) == 16, "native ARC header");
+#define TU_ASCII(n) {0, LLONG_MAX, {(char)(n), '\0'}}
+#define TU_ASCII_ROW(n) TU_ASCII(n), TU_ASCII(n+1), TU_ASCII(n+2), TU_ASCII(n+3), \
+                        TU_ASCII(n+4), TU_ASCII(n+5), TU_ASCII(n+6), TU_ASCII(n+7)
+    static const struct ascii_string strings[128] = {
+        TU_ASCII_ROW(0),  TU_ASCII_ROW(8),   TU_ASCII_ROW(16),  TU_ASCII_ROW(24),
+        TU_ASCII_ROW(32), TU_ASCII_ROW(40),  TU_ASCII_ROW(48),  TU_ASCII_ROW(56),
+        TU_ASCII_ROW(64), TU_ASCII_ROW(72),  TU_ASCII_ROW(80),  TU_ASCII_ROW(88),
+        TU_ASCII_ROW(96), TU_ASCII_ROW(104), TU_ASCII_ROW(112), TU_ASCII_ROW(120)
+    };
+#undef TU_ASCII_ROW
+#undef TU_ASCII
+    return strings[ascii].bytes;
+}
 
 /* Decode exactly one scalar, bounded by n. Reject overlongs, surrogates,
  * truncation, NUL, lone continuations, and code points above U+10FFFF. */
@@ -79,10 +106,22 @@ static int tu_emit(uint32_t cp, unsigned char *out, size_t capacity, size_t *len
 
 static int tu_validate(const unsigned char *s, size_t n, size_t *count) {
     size_t i = 0, total = 0;
-    uint32_t cp;
     while (i < n) {
+        // Count eight non-NUL ASCII bytes at once. A high bit in the word
+        // marks a non-ASCII byte; subtracting one per byte also sets a high
+        // bit at a zero byte. Either case falls back to the scalar decoder.
+        if (n - i >= sizeof(uint64_t)) {
+            uint64_t word;
+            memcpy(&word, s + i, sizeof(word));
+            if (((word | (word - UINT64_C(0x0101010101010101))) &
+                 UINT64_C(0x8080808080808080)) == 0) {
+                i += sizeof(word);
+                total += sizeof(word);
+                continue;
+            }
+        }
+        uint32_t cp;
         if (tu_next(s, n, &i, &cp)) return TU_INVALID;
-        if (total == SIZE_MAX) return TU_OVERFLOW;
         total++;
     }
     *count = total;
