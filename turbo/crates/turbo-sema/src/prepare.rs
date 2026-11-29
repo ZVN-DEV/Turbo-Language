@@ -130,6 +130,10 @@ impl PrepareCtx {
     }
 
     fn collect_signatures(&mut self, module: &Module) {
+        self.signatures.insert(
+            "split".to_string(),
+            (vec![Ty::Str, Ty::Str], Ty::Array(Box::new(Ty::Str))),
+        );
         for item in &module.items {
             match &item.node {
                 Item::Function(f) => {

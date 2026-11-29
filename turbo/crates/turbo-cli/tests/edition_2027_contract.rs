@@ -130,6 +130,11 @@ positive_fixture_test!(
     "positive/array-types.expected"
 );
 positive_fixture_test!(
+    edition2027_split_infers_string_array,
+    "positive/split-inference.tb",
+    "positive/split-inference.expected"
+);
+positive_fixture_test!(
     edition2027_function_declaration_matches_oracle,
     "positive/function-declaration.tb",
     "positive/function-declaration.expected"

@@ -1,0 +1,13 @@
+function shout(word: string): string {
+  return word.upper();
+}
+
+function main(): void {
+  const words = "a,b".split(",");
+  print(words.length);
+  print(shout(words[1]));
+
+  const colors = split("red|green|blue", "|");
+  print(colors.length);
+  print(shout(colors[0]));
+}

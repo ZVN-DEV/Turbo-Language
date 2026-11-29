@@ -279,6 +279,16 @@ scoped to their module.
 
 ## 9. Arrays and copy-on-write behavior
 
+Turbo infers `string[]` from `split`, so you can use the result directly.
+
+```turbo
+function main(): void {
+  const colors = "red,green".split(",");
+  print(colors.length);      // 2.0
+  print(colors[1].upper());  // GREEN
+}
+```
+
 Turbo keeps copy-on-write value semantics. This is intentionally different from
 JavaScript shared-object mutation.
 

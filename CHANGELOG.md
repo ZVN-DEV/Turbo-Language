@@ -5,11 +5,19 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+
+- Native `split` and `char_at` reuse immutable strings for single ASCII
+  characters. The [catalog label audit](benchmarks/native_string_scans/README.md)
+  measures the effect on an Edition 2027 application.
+
 ### Fixed
 
 - Native JIT and AOT preserve unsigned values through division, remainder,
   comparisons, function calls, arrays, and optional payloads. High-bit
   `u64` values print as unsigned decimal numbers.
+- Edition 2027 infers `string[]` for both `text.split(separator)` and
+  `split(text, separator)`, including when accessing `.length` on the result.
 
 ## [0.16.0] - 2026-09-07
 
