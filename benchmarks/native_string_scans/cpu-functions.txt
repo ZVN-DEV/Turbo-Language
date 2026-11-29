@@ -1,0 +1,82 @@
+GNU gprofng 2.47 on fjord, logical CPU 29, 21 recorded program-counter samples
+Candidate Git revision 38c0a498c7f197d968a5fac055e16f0b7939d4f8
+Compiler SHA-256 d67ce0fdd58e5e5079dbfa8971ce4c17185e9c10e76bad7944b782033a52898a
+Native executable SHA-256 280a09fefe48253171e2bc2f2d58e5d3b042073deff0c593cb77b1ee70fa63ef
+Catalog of 4,000,000 labels, 157,333,052 bytes
+Input SHA-256 4197062e2e65791b5239f33e8cf98ac5a705897cf9e1f1970500a6e1ffcbd25a
+Oracle-verified TSV SHA-256 f91dc6a95bf45d58b5822907aa41aa861476ec15cbb4d6c327b95863cfe4eaae
+The collector reported a timer interval change (997 → 0 µs). Attribution is exploratory.
+
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.021 100.00  0.021 100.00   <Total>
+0.003  14.29  0.003  14.29   rt_retain
+0.002   9.52  0.003  14.29   rt_release
+0.002   9.52  0.006  28.57   rt_str_alloc
+0.002   9.52  0.003  14.29   tu_validate
+0.002   9.52  0.004  19.05   turbo_calloc
+0.001   4.76  0.001   4.76   <static>@0x175980 (<libc.so.6>)
+0.001   4.76  0.001   4.76   <static>@0xa5beb (<libc.so.6>)
+0.001   4.76  0.001   4.76   calloc
+0.001   4.76  0.002   9.52   rt_print_str
+0.001   4.76  0.005  23.81   rt_rc_alloc
+0.001   4.76  0.004  19.05   rt_str_concat
+0.001   4.76  0.004  19.05   rt_str_copy_len
+0.001   4.76  0.001   4.76   tu_next
+0.001   4.76  0.021 100.00   turbo_main
+0.001   4.76  0.001   4.76   write
+0.      0.    0.021 100.00   <static>@0x276f5 (<libc.so.6>)
+0.      0.    0.001   4.76   <static>@0x8de57 (<libc.so.6>)
+0.      0.    0.001   4.76   _IO_do_write
+0.      0.    0.001   4.76   _IO_file_write
+0.      0.    0.001   4.76   _IO_file_xsputn
+0.      0.    0.013  61.90   audit
+0.      0.    0.021 100.00   main
+0.      0.    0.001   4.76   puts
+0.      0.    0.001   4.76   rt_str_fragment
+0.      0.    0.008  38.10   rt_str_split
+
+Functions Call Tree. Metric: Attributed Total CPU Time
+
+Attr. Total    Name
+CPU
+ sec.      %
+0.021 100.00   +-<Total>
+0.021 100.00     +-<static>@0x276f5 (<libc.so.6>)
+0.021 100.00       +-main
+0.021 100.00         +-turbo_main
+0.013  61.90           +-audit
+0.006  28.57           |  +-rt_str_split
+0.003  14.29           |  |  +-rt_str_copy_len
+0.003  14.29           |  |  |  +-rt_str_alloc
+0.003  14.29           |  |  |    +-rt_rc_alloc
+0.002   9.52           |  |  |      +-turbo_calloc
+0.001   4.76           |  |  |        +-calloc
+0.002   9.52           |  |  +-tu_validate
+0.001   4.76           |  |  |  +-tu_next
+0.001   4.76           |  |  +-rt_rc_alloc
+0.001   4.76           |  |    +-turbo_calloc
+0.001   4.76           |  |      +-<static>@0x175980 (<libc.so.6>)
+0.004  19.05           |  +-rt_str_concat
+0.003  14.29           |  |  +-rt_str_alloc
+0.001   4.76           |  |    +-rt_rc_alloc
+0.001   4.76           |  |      +-turbo_calloc
+0.002   9.52           |  +-rt_release
+0.001   4.76           |  +-rt_retain
+0.002   9.52           +-rt_print_str
+0.001   4.76           |  +-puts
+0.001   4.76           |    +-_IO_file_xsputn
+0.001   4.76           |      +-_IO_do_write
+0.001   4.76           |        +-<static>@0x8de57 (<libc.so.6>)
+0.001   4.76           |          +-_IO_file_write
+0.001   4.76           |            +-write
+0.002   9.52           +-rt_retain
+0.002   9.52           +-rt_str_split
+0.001   4.76           |  +-rt_str_fragment
+0.001   4.76           |  |  +-rt_str_copy_len
+0.001   4.76           |  +-tu_validate
+0.001   4.76           +-rt_release
+0.001   4.76             +-<static>@0xa5beb (<libc.so.6>)

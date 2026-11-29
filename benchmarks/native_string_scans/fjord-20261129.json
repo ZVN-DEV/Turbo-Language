@@ -1,0 +1,180 @@
+{
+  "started_at_utc": "2026-11-29T20:58:48.996576+00:00",
+  "command": [
+    "/usr/bin/python3",
+    "benchmarks/native_string_scans/measure.py",
+    "--baseline",
+    "/tmp/turbo-native-string-baseline.v3hvvNLB",
+    "--candidate",
+    ".",
+    "--output",
+    "benchmarks/native_string_scans/fjord-20261129.json"
+  ],
+  "scope": "AOT process startup, input read, label audit and captured TSV output",
+  "warmups": 1,
+  "pairs": 7,
+  "host": "Linux-7.2.8-9-omarchy-x86_64-with-glibc2.44",
+  "cpu_model": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "load_average_before": [
+    20.1025390625,
+    22.60986328125,
+    26.14013671875
+  ],
+  "load_average_after": [
+    20.1025390625,
+    22.60986328125,
+    26.14013671875
+  ],
+  "python_version": "3.14.8",
+  "cc_version": "cc (GCC) 16.2.1 20260810",
+  "cpu_affinity": [
+    29
+  ],
+  "application_sha256": "a11a6a6d2694c512db1091fd529c4b84fa4d6de2e600f471f2ab75f12bf5e6c3",
+  "harness_sha256": "4991f894eee7870074f6adcd77ebe41579ae8f18b666c5b964fbf66b88ae0098",
+  "input": {
+    "rows": 200000,
+    "bytes": 7829440,
+    "sha256": "5f86751b2fee9b701ceae316436463ecdce13045b6bb00f1cc33e9e4061d26a8",
+    "ascii_rows": 120632,
+    "non_ascii_rows": 79368,
+    "scalars": 6928356,
+    "empty": 1575,
+    "ok": 148819,
+    "too_long": 49606
+  },
+  "oracle_stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8",
+  "compilers": {
+    "baseline": {
+      "compiler_version": "turbolang 0.16.0",
+      "compiler_sha256": "b0f05a458f27a9f2200d9a9925ef1419bd996df2da5db444710eb6287d5d12dc",
+      "native_sha256": "094579ea9bb05866f6bf570e7eb4caa0158cea9aa3e0d5a12953fa32ee79b846",
+      "checkout_head": "4704f257d58cab595a03c4a5881a8f9c4835dc14",
+      "compiler_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "build": [
+        "/tmp/turbo-native-string-baseline.v3hvvNLB/turbo/target/release/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/home/kirby-framework/code/turbo-language/benchmarks/native_string_scans/label_audit.tb",
+        "-o",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-k5oknrjk/baseline"
+      ],
+      "run": [
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-k5oknrjk/baseline",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-k5oknrjk/catalog.txt"
+      ]
+    },
+    "candidate": {
+      "compiler_version": "turbolang 0.16.0",
+      "compiler_sha256": "d67ce0fdd58e5e5079dbfa8971ce4c17185e9c10e76bad7944b782033a52898a",
+      "native_sha256": "280a09fefe48253171e2bc2f2d58e5d3b042073deff0c593cb77b1ee70fa63ef",
+      "checkout_head": "38c0a498c7f197d968a5fac055e16f0b7939d4f8",
+      "compiler_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "build": [
+        "/home/kirby-framework/code/turbo-language/turbo/target/release/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/home/kirby-framework/code/turbo-language/benchmarks/native_string_scans/label_audit.tb",
+        "-o",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-k5oknrjk/candidate"
+      ],
+      "run": [
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-k5oknrjk/candidate",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-k5oknrjk/catalog.txt"
+      ]
+    }
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "compiler": "baseline",
+      "elapsed_ns": 289519159,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 1,
+      "compiler": "candidate",
+      "elapsed_ns": 107895829,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 2,
+      "compiler": "candidate",
+      "elapsed_ns": 106170638,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 2,
+      "compiler": "baseline",
+      "elapsed_ns": 293375271,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 3,
+      "compiler": "baseline",
+      "elapsed_ns": 299105545,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 3,
+      "compiler": "candidate",
+      "elapsed_ns": 111200059,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 4,
+      "compiler": "candidate",
+      "elapsed_ns": 116102131,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 4,
+      "compiler": "baseline",
+      "elapsed_ns": 311806085,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 5,
+      "compiler": "baseline",
+      "elapsed_ns": 296856402,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 5,
+      "compiler": "candidate",
+      "elapsed_ns": 108984960,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 6,
+      "compiler": "candidate",
+      "elapsed_ns": 107430839,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 6,
+      "compiler": "baseline",
+      "elapsed_ns": 282242018,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 7,
+      "compiler": "baseline",
+      "elapsed_ns": 285506061,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 7,
+      "compiler": "candidate",
+      "elapsed_ns": 103925853,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    }
+  ],
+  "median_elapsed_ns": {
+    "baseline": 293375271,
+    "candidate": 107895829
+  },
+  "candidate_over_baseline": 0.3677741093590673
+}
