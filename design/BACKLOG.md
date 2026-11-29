@@ -55,9 +55,13 @@ backlog remains the tracking surface.
   Independent code APPROVE and architecture CLEAR after the reordered-field
   correction. CI now includes this allocation suite. Broader generic parameter
   layouts, closure capture and unsigned arithmetic remain separate work.
-- [ ] **AS-3 — Unsigned numeric semantics.** Correct extension, division,
-  remainder and comparisons across scalar/container/call/optional boundaries;
-  compare against independent expected values, not merely backend agreement.
+- [x] **AS-3 — Native unsigned numeric semantics. DONE** in `0573fc2`.
+  Native JIT and AOT preserve integer width and signedness at scalar, call,
+  container and optional boundaries. Fixed-output regressions cover high-bit
+  arithmetic, comparisons, decimal rendering, and signed controls. Linux
+  workspace, 366 integration cases, 37 parity cases, strict Clippy and fmt
+  passed. Both unsigned fixtures also passed under JIT and AOT on ARM64 macOS.
+  WASM and decimal literals above the signed 64-bit parser limit are separate.
 - [ ] **AS-4 — Closure capture lifetimes and nested COW assignment.** Separate
   fixes by invariant; test escaping managed captures and full parent-path update
   semantics. Do not conceal them in a broad ownership refactor.
