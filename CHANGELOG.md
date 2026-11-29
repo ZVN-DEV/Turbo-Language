@@ -5,6 +5,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+
+- Native string loops yield one Unicode scalar at a time. Edition 2027 accepts
+  `for (const ch of text)`, and the legacy spelling is `for ch in text`.
+  Early exits stop the scan immediately.
+
 ### Changed
 
 - Native `split` and `char_at` reuse immutable strings for single ASCII
@@ -16,6 +22,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - Native JIT and AOT preserve unsigned values through division, remainder,
   comparisons, function calls, arrays, and optional payloads. High-bit
   `u64` values print as unsigned decimal numbers.
+- Conditional assignments retain the selected managed value. A string saved inside
+  a loop stays valid after its loop binding is released.
 - Edition 2027 infers `string[]` for both `text.split(separator)` and
   `split(text, separator)`, including when accessing `.length` on the result.
 

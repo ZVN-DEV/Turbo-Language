@@ -1,0 +1,186 @@
+{
+  "started_at_utc": "2026-11-29T21:18:55.255399+00:00",
+  "command": [
+    "/usr/bin/python3",
+    "benchmarks/native_string_scans/measure.py",
+    "--baseline",
+    ".",
+    "--candidate",
+    ".",
+    "--case",
+    "iteration",
+    "--output",
+    "benchmarks/native_string_scans/fjord-iteration-20261129.json"
+  ],
+  "case": "iteration",
+  "scope": "AOT process startup, catalog input, label processing and captured output",
+  "warmups": 1,
+  "pairs": 7,
+  "host": "Linux-7.2.8-9-omarchy-x86_64-with-glibc2.44",
+  "cpu_model": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+  "load_average_before": [
+    18.60205078125,
+    59.08935546875,
+    43.33447265625
+  ],
+  "load_average_after": [
+    18.60205078125,
+    59.08935546875,
+    43.33447265625
+  ],
+  "python_version": "3.14.8",
+  "cc_version": "cc (GCC) 16.2.1 20260810",
+  "cpu_affinity": [
+    29
+  ],
+  "harness_sha256": "40e5d36ef051259fbb5b43e4ffdda0a5c400c4fac785a54cdcfd5ccb5dda4b51",
+  "input": {
+    "rows": 200000,
+    "bytes": 7829440,
+    "sha256": "5f86751b2fee9b701ceae316436463ecdce13045b6bb00f1cc33e9e4061d26a8",
+    "ascii_rows": 120632,
+    "non_ascii_rows": 79368,
+    "scalars": 6928356,
+    "empty": 1575,
+    "ok": 148819,
+    "too_long": 49606
+  },
+  "oracle_stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8",
+  "compilers": {
+    "baseline": {
+      "compiler_version": "turbolang 0.16.0",
+      "application": "label_audit.tb",
+      "application_sha256": "a11a6a6d2694c512db1091fd529c4b84fa4d6de2e600f471f2ab75f12bf5e6c3",
+      "compiler_sha256": "1e65519e2b8642ea2a7f827522657d7fe6f3a871a19af3f32ba29cfd1502ee9b",
+      "native_sha256": "a3498831f81ade647c7d9b54ef74b1e68ef91fd827e3b403f08a474fb0f1e47f",
+      "checkout_head": "939691ce55a273794371aab2917c25a6b9e1228c",
+      "compiler_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "build": [
+        "/home/kirby-framework/code/turbo-language/turbo/target/release/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/home/kirby-framework/code/turbo-language/benchmarks/native_string_scans/label_audit.tb",
+        "-o",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-7zbun3zj/baseline"
+      ],
+      "run": [
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-7zbun3zj/baseline",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-7zbun3zj/catalog.txt"
+      ]
+    },
+    "candidate": {
+      "compiler_version": "turbolang 0.16.0",
+      "application": "label_audit_iter.tb",
+      "application_sha256": "81c46b04237dfb8c03b5fe88a3eed18b90e62cfe3126fd22005ab35ce535b2eb",
+      "compiler_sha256": "1e65519e2b8642ea2a7f827522657d7fe6f3a871a19af3f32ba29cfd1502ee9b",
+      "native_sha256": "1fb71135f0109a9a633d4f39ab4e5c0364a82a64caa357a93d4b65bed2cf60c4",
+      "checkout_head": "939691ce55a273794371aab2917c25a6b9e1228c",
+      "compiler_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "build": [
+        "/home/kirby-framework/code/turbo-language/turbo/target/release/turbolang",
+        "--edition",
+        "2027",
+        "build",
+        "/home/kirby-framework/code/turbo-language/benchmarks/native_string_scans/label_audit_iter.tb",
+        "-o",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-7zbun3zj/candidate"
+      ],
+      "run": [
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-7zbun3zj/candidate",
+        "/home/kirby-framework/.cache/tmp/turbo-label-audit-7zbun3zj/catalog.txt"
+      ]
+    }
+  },
+  "samples": [
+    {
+      "pair": 1,
+      "compiler": "baseline",
+      "elapsed_ns": 105411217,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 1,
+      "compiler": "candidate",
+      "elapsed_ns": 124125152,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 2,
+      "compiler": "candidate",
+      "elapsed_ns": 124929412,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 2,
+      "compiler": "baseline",
+      "elapsed_ns": 105611352,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 3,
+      "compiler": "baseline",
+      "elapsed_ns": 105812149,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 3,
+      "compiler": "candidate",
+      "elapsed_ns": 140056807,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 4,
+      "compiler": "candidate",
+      "elapsed_ns": 126429286,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 4,
+      "compiler": "baseline",
+      "elapsed_ns": 106163117,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 5,
+      "compiler": "baseline",
+      "elapsed_ns": 105464196,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 5,
+      "compiler": "candidate",
+      "elapsed_ns": 124752719,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 6,
+      "compiler": "candidate",
+      "elapsed_ns": 124929841,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 6,
+      "compiler": "baseline",
+      "elapsed_ns": 106059353,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 7,
+      "compiler": "baseline",
+      "elapsed_ns": 105604399,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    },
+    {
+      "pair": 7,
+      "compiler": "candidate",
+      "elapsed_ns": 124178582,
+      "stdout_sha256": "517f09baf0056200374d340840d24cd3b59ee794ed7cdcb481d3018082f13bb8"
+    }
+  ],
+  "median_elapsed_ns": {
+    "baseline": 105611352,
+    "candidate": 124929412
+  },
+  "candidate_over_baseline": 1.1829165107175221
+}

@@ -75,6 +75,23 @@ fn main() {
 }`}</code>
       </pre>
 
+      <h2 id="native-string-loops" className="text-2xl font-bold text-white mt-10 mb-4">
+        String loops in Edition 2027
+      </h2>
+      <p className="mb-4">
+        The unreleased native compiler visits one Unicode scalar per iteration.
+        An empty string runs zero iterations. You can break as soon as you find
+        the character you need.
+      </p>
+      <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-6 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
+        <code>{`function main(): void {
+  for (const ch of "A🍋B") {
+    if (ch === "B") { break; }
+    print(ch);
+  }
+}`}</code>
+      </pre>
+
       <h2 id="break-and-continue" className="text-2xl font-bold text-white mt-10 mb-4">
         Break and Continue
       </h2>

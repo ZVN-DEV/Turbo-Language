@@ -535,6 +535,7 @@ benchmark evidence is diagnostic but useful:
 
 | Evidence set | What it says | Status |
 |---|---|---|
+| [Native catalog audit](benchmarks/native_string_scans/README.md) | On one Linux x86-64 host, a scalar-splitting workload over 200,000 labels fell from **293.4 ms to 107.9 ms** across two Turbo builds | Seven alternating pairs, all output checked |
 | `g2-initial-20260906` | `fib(40)` median paired elapsed ratio **1.444× Rust**; existing word-count **3.871× Rust** with different implementation shape | Reproducible diagnostic subset; qualification incomplete |
 | `g2-tree-diagnostic-20260906` | recursive tree workload one-pair timing **1.317× Rust** plus balanced tracked ARC allocations/frees | One-pair diagnostic, not statistical proof |
 | `g2-particle-allocation-20260906` | 10,000-particle managed update reports **5,130,018 allocations and frees**, zero tracked live allocations at return | Allocation diagnostic, not timing/frame-budget proof |

@@ -74,6 +74,12 @@ backend; it fails explicitly there.
 
 ### Native Unicode contract
 
+String loops decode each visited scalar in order on native JIT and AOT. The
+source string is evaluated once. Reassigning its binding inside the loop does
+not change the traversal. Invalid UTF-8 encountered during traversal reports
+a runtime error. An early exit leaves the remaining bytes unread. The WASM
+backend rejects direct string iteration.
+
 JIT and native AOT use one pinned Unicode 17.0.0 engine and dataset, independent
 of the compiler's Rust Unicode version and the process locale. `upper` and
 `lower` perform full default case conversion, including expansions and contextual

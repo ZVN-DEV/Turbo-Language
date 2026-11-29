@@ -30,6 +30,37 @@ LC_ALL=C taskset -c "$cpu" python3 benchmarks/native_string_scans/measure.py \
 
 The output path must be new. The JSON records the exact build and run commands, raw elapsed times, CPU affinity, and hashes for both compilers, the native executables, input, application, harness, and verified output. Run both sets of samples on the same host.
 
+## Direct string iteration
+
+Revision `939691c` added native Unicode scalar iteration. Both implementations
+below used the same release compiler, the same 200,000 labels and the same
+independent Python oracle. Each cell is the median of seven fresh processes
+pinned to one logical CPU on Fjord. Each of the 28 outputs matched byte for byte.
+
+| Task | Split into scalars | Direct loop | Difference in elapsed time |
+| --- | ---: | ---: | ---: |
+| Fit each label into a 16-byte UTF-8 field | 149.1 ms | 105.7 ms | 29.1% less |
+| Count all scalars and report both endpoints | 105.6 ms | 124.9 ms | 18.3% more |
+
+The preview loop breaks at the first scalar that would exceed the byte budget.
+For the full audit, the split implementation reads the array length and indexes
+the first and last elements. The direct implementation counts and updates the
+last saved string on every iteration. Use the appropriate algorithm for the job.
+[Preview samples](fjord-preview-20261129.json) · [Full-audit samples](fjord-iteration-20261129.json)
+
+To repeat these two comparisons, check out the measured revision, build the
+release compiler, and run the harness from that checkout. Select a CPU available
+on your host.
+
+```sh
+cargo build --release --locked --manifest-path turbo/Cargo.toml
+for workload in preview iteration; do
+  LC_ALL=C taskset -c 29 python3 benchmarks/native_string_scans/measure.py \
+    --case "$workload" --baseline . --candidate . --rows 200000 --pairs 7 \
+    --output "/tmp/label-$workload.json"
+done
+```
+
 ## Candidate CPU sample
 
 A separate GNU gprofng 2.47 run audited 4,000,000 labels with the measured candidate executable. Three of the six samples inside the audit's scalar split landed in allocation for non-ASCII strings. Retain and release also accounted for five of the 21 exclusive samples across the program. The sample count and a collector timer warning make this exploratory. [Function attribution and hashes](cpu-functions.txt)

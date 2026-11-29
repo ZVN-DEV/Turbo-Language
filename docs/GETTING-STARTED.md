@@ -217,7 +217,21 @@ function main(): void {
 }
 ```
 
-Use `for (const item of items)` for array iteration. Use a classic
+In the native source build, you can also iterate over a string. Each step
+yields one Unicode scalar as a string. A combining mark gets its own step.
+The loop stops reading characters as soon as you break or return.
+
+```turbo
+function main(): void {
+  for (const ch of "A🍋B") {
+    if (ch === "B") { break; }
+    print(ch);
+  }
+}
+```
+
+This prints `A` and `🍋` on separate lines. An empty string runs zero iterations.
+Use a classic
 `for (let i = 0; i < limit; i++)` loop when you need an index.
 
 ---

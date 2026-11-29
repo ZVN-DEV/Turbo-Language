@@ -60,7 +60,7 @@ const blockers = [
   "Samples below 200ms are still flagged; some workloads need in-program batching.",
   "The fixed evaluator catalog has eight required diagnostic categories: recursive compute, word count/text processing, JSON parse/transform, string/token processing, hashmap churn, buffer scan, packed particle update, and tree traversal.",
   "Word count proves output equivalence, not identical implementation shape, so it is excluded from CPU geometric mean claims.",
-  "Controlled Turbo is a future target, not profiled current evidence; borrowed views, owned buffers, regions, and noalloc kernels do not exist as accepted controlled-language features yet.",
+  "Native source builds support owned byte buffers and borrowed views. The controlled CPU and no-allocation targets still need release qualification.",
   "Allocation and RC instrumentation covers targeted shared-header ARC fixtures, not the whole process heap.",
   "Windows and Linux ARM64 are separate validation surfaces until proven by their own runs.",
 ];
@@ -83,14 +83,24 @@ export default function PerformancePage() {
             Performance status
           </p>
           <h1 className="mb-6 max-w-4xl text-4xl font-bold leading-tight text-white md:text-6xl">
-            The goal is Rust-class speed and control. Every current
-            qualification is incomplete.
+            How fast is native Turbo?
           </h1>
           <p className="max-w-3xl text-lg leading-relaxed text-gray-400 md:text-xl">
-            Turbo compiles to native code today, but native code is not the same
-            as a blanket Rust-performance claim. This page tracks the committed
-            evidence, the eight diagnostic categories still being qualified, and
-            the concrete gates Turbo must pass before stronger claims are earned.
+            On a Linux x86-64 host, two development builds ran the same catalog
+            audit in 293.4 ms and 107.9 ms. Reusing ASCII strings helped the newer
+            build process 200,000 labels 2.72× as fast. These are medians from seven
+            alternating pairs, including file input and output. Every run matched
+            the reference implementation.
+          </p>
+          <h2 className="mt-10 mb-3 text-2xl font-bold text-white">
+            Where a string loop pays off
+          </h2>
+          <p className="max-w-3xl leading-relaxed text-gray-400">
+            On the same catalog, the unreleased native string loop built 16-byte
+            UTF-8 previews in 105.7 ms versus 149.1 ms with a split array. The
+            loop could stop at the byte limit. For a full count and endpoint
+            lookup, splitting and indexing won at 105.6 ms versus 124.9 ms.
+            Both comparisons used the same compiler and seven alternating pairs.
           </p>
         </div>
       </section>
@@ -99,7 +109,7 @@ export default function PerformancePage() {
         <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
             <h2 className="mb-3 text-3xl font-bold text-white">
-              Committed baseline
+              Rust comparison baseline
             </h2>
             <p className="max-w-3xl text-gray-400">
               Committed diagnostics recorded on 2026-09-06. The statistical

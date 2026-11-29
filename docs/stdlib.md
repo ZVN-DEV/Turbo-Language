@@ -291,7 +291,9 @@ let letters = "A🍋".split("")     // ["", "A", "🍋", ""] on native targets
 Splits a string by a separator and returns an array of substrings. In native
 Turbo, an empty separator splits at Unicode scalar boundaries and keeps an
 empty string at each end. An empty input with an empty separator yields
-`["", ""]`.
+`["", ""]`. To visit characters one at a time, Edition 2027 native source
+builds support `for (const ch of text)`. The loop yields just the scalars
+and does not construct a split array.
 
 ### contains
 

@@ -72,6 +72,9 @@ by committed evidence or active work:
    explicit `return`, arrow callbacks, parenthesized control flow, template
    strings, `for...of`, classic `for`, records, named imports/exports,
    nullables, native integer escape hatches, and COW mutation differences.
+   Native source builds also stream Unicode scalars in string loops. The
+   [catalog measurements](../benchmarks/native_string_scans/README.md#direct-string-iteration)
+   cover both early-exit and full-scan workloads on Linux x86-64.
    Remaining work is release hardening and broadening evidence, not proving that
    these scoped forms exist. It is not a promise that every G1-G8 language layer
    has resumed or shipped.
