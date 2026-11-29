@@ -22,6 +22,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 - Native JIT and AOT preserve unsigned values through division, remainder,
   comparisons, function calls, arrays, and optional payloads. High-bit
   `u64` values print as unsigned decimal numbers.
+- Reading an array element or struct field from a fresh temporary now releases
+  the container and keeps its selected managed child alive.
 - Conditional assignments retain the selected managed value. A string saved inside
   a loop stays valid after its loop binding is released.
 - Edition 2027 infers `string[]` for both `text.split(separator)` and

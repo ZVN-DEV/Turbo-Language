@@ -1813,7 +1813,18 @@ fn compile_expr_inner<M: Module>(
                 _ => TurboTy::Int,
             };
             let primitive_slot = primitive_array_slot(&elem_tty, &expr.span)?;
-            let (idx, idx_tty) = compile_expr(cx, index)?.ok_or_else(|| CodegenError {
+            let owns_array = expr_produces_owned_rc_temp(cx, object);
+            if owns_array {
+                // A return or `?` inside the index must drop the evaluated array.
+                let owner = cx.fresh_var(cx.ptr_type, arr_tty.clone());
+                cx.builder.def_var(owner, arr);
+                cx.local_scopes.push(vec![(owner, arr_tty.clone())]);
+            }
+            let compiled_index = compile_expr(cx, index);
+            if owns_array {
+                cx.local_scopes.pop();
+            }
+            let (idx, idx_tty) = compiled_index?.ok_or_else(|| CodegenError {
                 code: ErrorCode::E0400,
                 message: "expected a value, but sub-expression has unit type".to_string(),
             })?;
@@ -1882,23 +1893,20 @@ fn compile_expr_inner<M: Module>(
                 cx.builder.seal_block(ok_block);
             }
 
-            if let Some(slot) = &primitive_slot {
-                return load_primitive_array_slot(cx, arr, idx, slot).map(Some);
-            }
-
-            // data starts at arr+8 (skip length field)
-            let data_base = cx.builder.ins().iadd_imm(arr, 8);
-            let byte_offset = cx.builder.ins().ishl_imm(idx, 3);
-            let elem_ptr = cx.builder.ins().iadd(data_base, byte_offset);
-            let raw = cx.builder.ins().load(types::I64, trusted, elem_ptr, 0i32);
-
-            let elem_tty = match arr_tty {
-                TurboTy::Array(inner) => *inner,
-                _ => TurboTy::Int,
+            let element = if let Some(slot) = &primitive_slot {
+                load_primitive_array_slot(cx, arr, idx, slot)?
+            } else {
+                let data_base = cx.builder.ins().iadd_imm(arr, 8);
+                let byte_offset = cx.builder.ins().ishl_imm(idx, 3);
+                let elem_ptr = cx.builder.ins().iadd(data_base, byte_offset);
+                let raw = cx.builder.ins().load(types::I64, trusted, elem_ptr, 0);
+                (value_from_slot(cx, raw, &elem_tty), elem_tty)
             };
-
-            let result = value_from_slot(cx, raw, &elem_tty);
-            Ok(Some((result, elem_tty)))
+            if owns_array {
+                retain_if_needed(cx, element.0, &element.1);
+                release_if_needed(cx, arr, &arr_tty);
+            }
+            Ok(Some(element))
         }
 
         Expr::StructLit { name, fields } => {
@@ -2066,7 +2074,10 @@ fn compile_expr_inner<M: Module>(
 
             let offset = (field_index * 8) as i32;
             let (val, tty) = load_struct_field_slot(cx, obj_ptr, offset, &field_tty);
-
+            if expr_produces_owned_rc_temp(cx, object) {
+                retain_if_needed(cx, val, &tty);
+                release_if_needed(cx, obj_ptr, &obj_tty);
+            }
             Ok(Some((val, tty)))
         }
 
@@ -2568,7 +2579,9 @@ pub(crate) fn expr_result_borrows_existing_rc<M: Module>(
     }
     match &expr.node {
         Expr::Ident(name) => cx.vars.contains_key(name),
-        Expr::Index { .. } | Expr::FieldAccess { .. } => true,
+        Expr::Index { object, .. } | Expr::FieldAccess { object, .. } => {
+            !expr_produces_owned_rc_temp(cx, object)
+        }
         Expr::Cast { expr, .. } => expr_result_borrows_existing_rc(cx, expr),
         _ => false,
     }
@@ -2600,6 +2613,11 @@ pub(crate) fn expr_produces_owned_rc_temp<M: Module>(
         | Expr::Try(_)
         | Expr::OptionalChain { .. }
         | Expr::NullCoalesce { .. } => true,
+        // A projected child takes its own reference before its temporary
+        // parent is released. Projections from a named parent remain borrowed.
+        Expr::Index { object, .. } | Expr::FieldAccess { object, .. } => {
+            expr_produces_owned_rc_temp(cx, object)
+        }
         Expr::Cast { expr, .. } => expr_produces_owned_rc_temp(cx, expr),
         Expr::If {
             then_branch,
@@ -4438,10 +4456,7 @@ fn compile_enum_variant_ctor<M: Module>(
                                 })?;
                             let offset = ((i + 1) * 8) as i32;
                             let field_tty = field_tys.get(i).unwrap_or(&tty);
-                            if matches!(
-                                &arg.node,
-                                Expr::Ident(_) | Expr::Index { .. } | Expr::FieldAccess { .. }
-                            ) {
+                            if expr_result_borrows_existing_rc(cx, arg) {
                                 retain_if_needed(cx, val, field_tty);
                             }
 

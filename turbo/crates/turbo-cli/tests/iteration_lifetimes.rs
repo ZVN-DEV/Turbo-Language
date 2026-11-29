@@ -10,6 +10,10 @@ fn success(out: &Output) {
 }
 
 fn native(source: &str, expected: &[u8]) {
+    native_in("2027", source, expected);
+}
+
+fn native_in(edition: &str, source: &str, expected: &[u8]) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("iteration.tb");
     let binary = dir.path().join("iteration.exe");
@@ -17,7 +21,7 @@ fn native(source: &str, expected: &[u8]) {
     let compiler = env!("CARGO_BIN_EXE_turbolang");
     success(
         &Command::new(compiler)
-            .args(["--edition", "2027", "build"])
+            .args(["--edition", edition, "build"])
             .arg(&path)
             .arg("-o")
             .arg(&binary)
@@ -25,7 +29,7 @@ fn native(source: &str, expected: &[u8]) {
             .unwrap(),
     );
     let mut jit = Command::new(compiler);
-    jit.args(["--edition", "2027", "run"]).arg(&path);
+    jit.args(["--edition", edition, "run"]).arg(&path);
     for mut command in [jit, Command::new(binary)] {
         let out = command.env("TURBO_ALLOC_PROFILE", "1").output().unwrap();
         success(&out);
@@ -153,6 +157,51 @@ fn conditional_assignment_keeps_a_selected_scalar_after_iteration() {
 }
 "#,
         "犬\n".as_bytes(),
+    );
+}
+
+#[test]
+fn strings_projected_from_temporaries_outlive_their_containers() {
+    native(
+        r#"type Label = { text: string; };
+function label(): Label { return { text: "b" + "猫" }; }
+function main(): void {
+  const text = "a犬,unused";
+  let saved = "";
+  for (const scalar of text.split(",")[0]) { saved = scalar; }
+  print(saved);
+  for (const scalar of label().text) { print(scalar); }
+  const nested = [label()][0].text;
+  print(nested);
+  print([17, 42][1]);
+}
+"#,
+        "犬\nb\n猫\nb猫\n42.0\n".as_bytes(),
+    );
+}
+
+#[test]
+fn returning_from_an_index_drops_its_temporary_array() {
+    native_in(
+        "2026",
+        r#"fn index(fail: bool) -> i64 ! str {
+    if fail { err("no index") } else { ok(1) }
+}
+fn select(fail: bool) -> str ! str {
+    let word = ["a" + "!", "b" + "!"][index(fail)?]
+    ok(word)
+}
+fn early(fail: bool) -> str {
+    ["a" + "!", "b" + "!"][{ if fail { return "early" } 0 }]
+}
+fn main() {
+    match select(true) { ok(v) => print(v) err(e) => print(e) }
+    match select(false) { ok(v) => print(v) err(e) => print(e) }
+    print(early(true))
+    print(early(false))
+}
+"#,
+        b"no index\nb!\nearly\na!\n",
     );
 }
 
