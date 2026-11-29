@@ -1,0 +1,62 @@
+{
+  "status": "passed",
+  "compiler": "/home/kirby-framework/code/turbo-language/turbo/target/release/turbolang",
+  "assertions": 103408,
+  "malformedCases": 86,
+  "summaries": [
+    {
+      "mode": "JIT",
+      "name": "edges",
+      "rows": 152,
+      "orders": 72,
+      "rejects": 80,
+      "units": 20198,
+      "cents": 999900600176058
+    },
+    {
+      "mode": "JIT",
+      "name": "seed42-1000",
+      "rows": 1000,
+      "orders": 952,
+      "rejects": 48,
+      "units": 3367,
+      "cents": 7309621
+    },
+    {
+      "mode": "AOT",
+      "name": "edges",
+      "rows": 152,
+      "orders": 72,
+      "rejects": 80,
+      "units": 20198,
+      "cents": 999900600176058
+    },
+    {
+      "mode": "AOT",
+      "name": "seed42-100000",
+      "rows": 100000,
+      "orders": 94938,
+      "rejects": 5062,
+      "units": 332611,
+      "cents": 730814283
+    },
+    {
+      "mode": "AOT",
+      "name": "seed7-1000",
+      "rows": 1000,
+      "orders": 939,
+      "rejects": 61,
+      "units": 3173,
+      "cents": 7220052
+    },
+    {
+      "mode": "AOT",
+      "name": "seed8-1000",
+      "rows": 1000,
+      "orders": 962,
+      "rejects": 38,
+      "units": 3383,
+      "cents": 7542945
+    }
+  ]
+}

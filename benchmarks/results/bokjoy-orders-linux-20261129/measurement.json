@@ -1,0 +1,591 @@
+{
+  "schema_version": 1,
+  "classification": "diagnostic",
+  "qualified": false,
+  "recorded_at_utc": "2026-11-29T20:21:23.781324+00:00",
+  "scope": "standalone file-to-NDJSON conversion only; fresh-process end-to-end, not Bok Joy/database ETL",
+  "limits": [
+    "No compiler-source/artifact binding is inferred from git HEAD or filename.",
+    "Node Unicode behavior depends on the recorded runtime version.",
+    "Peak RSS is per-process maximum resident set, not live managed memory or allocation count.",
+    "No Rust comparison, kernel CPU attribution, production cost, database, or deployment result.",
+    "Single host diagnostic; warm file/cache state; startup is reported separately, not subtracted."
+  ],
+  "rows": 100000,
+  "seed": 42,
+  "runs": 5,
+  "warmups": [
+    {
+      "iteration": 1,
+      "runtime": "native",
+      "correct": true
+    },
+    {
+      "iteration": 1,
+      "runtime": "node",
+      "correct": true
+    }
+  ],
+  "pairs": [
+    {
+      "pair": 1,
+      "order": [
+        "native",
+        "node"
+      ]
+    },
+    {
+      "pair": 2,
+      "order": [
+        "node",
+        "native"
+      ]
+    },
+    {
+      "pair": 3,
+      "order": [
+        "native",
+        "node"
+      ]
+    },
+    {
+      "pair": 4,
+      "order": [
+        "node",
+        "native"
+      ]
+    },
+    {
+      "pair": 5,
+      "order": [
+        "native",
+        "node"
+      ]
+    }
+  ],
+  "platform": {
+    "system": "Linux",
+    "release": "7.2.8-9-omarchy",
+    "machine": "x86_64",
+    "python": "3.14.8",
+    "logical_cpus": 32,
+    "load_average_before": [
+      28.02392578125,
+      25.06591796875,
+      32.4677734375
+    ],
+    "load_average_after": [
+      23.29150390625,
+      22.88232421875,
+      30.43505859375
+    ]
+  },
+  "versions": {
+    "node": "v26.12.0",
+    "compiler": "turbolang 0.16.0",
+    "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+    "cargo": "cargo 1.99.1 (5f94df478 2026-08-27)"
+  },
+  "repository": {
+    "revision": "c0fe90f54e03a4d96dd703c8208f20b98cb4c7c3",
+    "status": ""
+  },
+  "compiler": {
+    "path": "/home/kirby-framework/code/turbo-language/turbo/target/release/turbolang",
+    "sha256": "b0f05a458f27a9f2200d9a9925ef1419bd996df2da5db444710eb6287d5d12dc",
+    "source_binding": "unverified selected binary"
+  },
+  "build_command": [
+    "/home/kirby-framework/code/turbo-language/turbo/target/release/turbolang",
+    "--edition",
+    "2027",
+    "build",
+    "/home/kirby-framework/code/turbo-language/examples/bokjoy-orders/main.tb",
+    "-o",
+    "/home/kirby-framework/.cache/tmp/bokjoy-orders-measure-8ra01zay/orders"
+  ],
+  "native_artifact_sha256": "3ee8c6ae602e5df99632ad1cefa9c1df32026dd501f6274570154fbdadc4ab21",
+  "sources": {
+    "workload_files": {
+      "examples/bokjoy-orders/main.tb": "3594dd152373e89fed29de3384717c19908ca87f1b82316763c7287c825d5e86",
+      "examples/bokjoy-orders/measure.py": "2df21a2e670b67a7dd982ed1479e41557185adec635015a10f1d9d93e4b11a75",
+      "examples/bokjoy-orders/orders.tb": "343d61ec53d3a4c0596c45076200690660bd03bf8c6432b4a1e9338391f6d832",
+      "examples/bokjoy-orders/reference/generate.mjs": "af2f27514a9cbb4f669a9a3961b3d6ad590dff880409f956b0ddef802b841160",
+      "examples/bokjoy-orders/reference/oracle.mjs": "8bba7465548ba573d89bdab78ef7484689f5ef642cd65f9cc953e11712917ead",
+      "examples/bokjoy-orders/reference/oracle.test.mjs": "e5ce7d5aa1ff267812d3481d708b882c2cd96496e435fd1dbe9d704bc961100d",
+      "examples/bokjoy-orders/reference/parse.mjs": "dd702c0fb2afdf97503ee15ab2d49ebf4b8bbe5a0b6da649ff9bcccc3f781271",
+      "examples/bokjoy-orders/reference/provenance.json": "94f5886a0dac1edddad46e934cf8a0bb639af56ebad1d683c9bee67e2a7f1ba4",
+      "examples/bokjoy-orders/transport.tb": "38b454ac7b648c0d5fe1bf486a1df90990a2597275a79492a4e416d405ec0842",
+      "examples/bokjoy-orders/verify.mjs": "8e6da4b0181ece40c953f82ca3d67ccc5e73437231522b9725969c34bf69ec33"
+    },
+    "compiler_source_manifest_sha256": "e66f305360ee088a5470fb277f0c5fcbe498fa7255980a715fad151873be9c6a",
+    "compiler_source_file_count": 263,
+    "compiler_source_files": {
+      "turbo/Cargo.lock": "41cc4c8807161876fa2b9db04b7cec355bee19dac7069f27a74092aea32403cc",
+      "turbo/Cargo.toml": "cd829cc9dbca9901936a7d3402ce0f5d4dbdab51865fdf8fe0be7ec032ee871d",
+      "turbo/crates/turbo-ast/Cargo.toml": "8d31a52caf3f003bfe2a8b04e8e88c92c62c5f0c53ee16f1e4c51f0867e29e26",
+      "turbo/crates/turbo-ast/src/errors.rs": "fa6cc3170ea54ab71979de768a5cd81d60d7b14763d7b7f1e7899a7b0419a155",
+      "turbo/crates/turbo-ast/src/identity.rs": "735dd57116f7dcb630b99b9b2460d4e52418436c9b44a298b496609a6ed5777b",
+      "turbo/crates/turbo-ast/src/lib.rs": "d916e7ca8ab0eaad28124218eb44e1494e953df29f1addb371dbae19f6cb1516",
+      "turbo/crates/turbo-ast/src/stdlib_modules.rs": "c8940ad14652764129d4c64565c4db3efd836d61f71be19adf6517a44889e765",
+      "turbo/crates/turbo-cli/Cargo.toml": "6668c0d30be7a6fd589b4e3cbea032fe804f15f6b96b61150950b8bea531b1f8",
+      "turbo/crates/turbo-cli/build.rs": "52a165c4943769d85f7339d842c6aabe61dac1fea6a652baa5042018c663bb20",
+      "turbo/crates/turbo-cli/examples/bench_json_transform.rs": "2eff8ec42d50a7813f4cc593c46210a5551ffc4f4af03eeba8a34faeda4013c2",
+      "turbo/crates/turbo-cli/src/benchmarks.html": "f0cb6bdb6d87bb12b0a28ae92199e17604f058ca8a149d3f001f332f6a4c9ebd",
+      "turbo/crates/turbo-cli/src/convert.rs": "34ec7f0295d4d5a406a2e6ea6604192a17e5a16aecb871dac9c6b2c1863e63f3",
+      "turbo/crates/turbo-cli/src/deps.rs": "e69b77c251e357823ce44147bcc7e72f7ace09d2441bfbe280ca1d06e33cc0a3",
+      "turbo/crates/turbo-cli/src/diagnostics.rs": "933d61abaccdf860feff5584d362449a16a275c9fcf5b18c4c6a54525b222fe5",
+      "turbo/crates/turbo-cli/src/doc.rs": "7fe77083863935b1deb34405668d64be8949903590baa54f61fe39f330261e37",
+      "turbo/crates/turbo-cli/src/errors/E0001.md": "e6844ad9c9e938b385e97da232bb5fd0b9b411fbb8bedfb6f622c3b4c374b25c",
+      "turbo/crates/turbo-cli/src/errors/E0002.md": "d08d5140a0a47cc2a24bda710d8dcfac61166f9c908b78aa3d108fc8dcb15c14",
+      "turbo/crates/turbo-cli/src/errors/E0003.md": "adbfb78edb03d036443509332dc8a68f275a39437f43123c84121bbd44a6f6f0",
+      "turbo/crates/turbo-cli/src/errors/E0007.md": "06116fb3fe9a30e9d4a4b57a65d5bbee993aac77affc35f999b0f7963d83980b",
+      "turbo/crates/turbo-cli/src/errors/E0100.md": "e94ec481b1110788037c032764f2d486768443f6b29df2177ddba13f711cf7d3",
+      "turbo/crates/turbo-cli/src/errors/E0101.md": "d204aa1fddb78e3ece9f15fc4f62b9696520740c113eb3596063e6c9b841d6f0",
+      "turbo/crates/turbo-cli/src/errors/E0102.md": "97fda696a9cca1590643dcf3e176bd179aa3768ce8c9a5a4e7c728fdd3fe7d6f",
+      "turbo/crates/turbo-cli/src/errors/E0103.md": "e1c72898c89fd251a8bf89e3e2c8b4678a4f7b4909ed545fdb799ddb47cf9937",
+      "turbo/crates/turbo-cli/src/errors/E0104.md": "b15739ae296205ca701adc286b6aaafc8517495a413a40aad6347254606f09a3",
+      "turbo/crates/turbo-cli/src/errors/E0105.md": "b695dc7e0e60b43941f604b7acae198e62e7ffb992f43db014a785e169b71482",
+      "turbo/crates/turbo-cli/src/errors/E0106.md": "69731be17a39bf3f430856bb510c3ed62697f5f35bf655f342d2533ce8afcd12",
+      "turbo/crates/turbo-cli/src/errors/E0107.md": "60427a616aa2926eb084539b7b99271726cf8a5c978c888ca19b39348a89bcb1",
+      "turbo/crates/turbo-cli/src/errors/E0108.md": "c65b1b907eeb23ebeb9ab5d8a78c69857c5a5868b702fb4a9a5a49aa9e51fe3f",
+      "turbo/crates/turbo-cli/src/errors/E0109.md": "1110db3286ebb2bbf4a849015ee08e857adb7f9c5ce6211c3990105b9495ec1c",
+      "turbo/crates/turbo-cli/src/errors/E0110.md": "cf03c56abf46dd6e7bc6837a68d5ca974494b145da385a64b890527a6f63cf07",
+      "turbo/crates/turbo-cli/src/errors/E0111.md": "bdb9c953fabcda1eb7f69724a543924e23221f1a077a54f48f02f10cb0d8a8b6",
+      "turbo/crates/turbo-cli/src/errors/E0112.md": "650c010d42ca82d41bd50e9aa906f2cd2f36c3130cc482f4d5aedb2d602b2051",
+      "turbo/crates/turbo-cli/src/errors/E0113.md": "7698ade223a0512cb81b8d8753939553803bfed0baf9c909434e4f3cc9b25164",
+      "turbo/crates/turbo-cli/src/errors/E0114.md": "1d4b62b3010d00e5a3df070ef7931914e441aa38054e31cb86e4781caf7715cd",
+      "turbo/crates/turbo-cli/src/errors/E0115.md": "adce1c2652349b523580ba3a063a062c8724a6473f7882e2e735d6736fc38410",
+      "turbo/crates/turbo-cli/src/errors/E0116.md": "d7702ffa1dc0dc66f5749e84cf53b6ac6e4ff78dfccd8088099239620eeeefb4",
+      "turbo/crates/turbo-cli/src/errors/E0117.md": "467c8bb20fe30832ef3da23c87f417f9cbf4c6af0ac79cc73db0e908cb6cde21",
+      "turbo/crates/turbo-cli/src/errors/E0118.md": "8a431fc1453f5ef57071da32f39bcf4152216e42a46c5b5a314d7fb9ea3b2fd8",
+      "turbo/crates/turbo-cli/src/errors/E0119.md": "4e7b0528c36435a295bd26b9f0468479fb5ae0a51a78c23366c180eb51723904",
+      "turbo/crates/turbo-cli/src/errors/E0120.md": "80e3e2a38ea5d9c319be2953aef821fa3ef7a007cea941fc071cd44232c67aa7",
+      "turbo/crates/turbo-cli/src/errors/E0121.md": "b01d898b3c869e076729edfef2a6564ce77665cc5b56a6a199363507add8e6b7",
+      "turbo/crates/turbo-cli/src/errors/E0122.md": "4446c99b65c9b0dfcf6207077a06781427c9afa02cf4a232eaaba9e739c4d34a",
+      "turbo/crates/turbo-cli/src/errors/E0123.md": "8b9c7804e57b25d4d9afa2492fc4b413e648363e0d2bce74d1244c3cbaf49a17",
+      "turbo/crates/turbo-cli/src/errors/E0124.md": "9797cdd22a0a840e855b0b277664d3768bef723a28fa333c2857176266eae423",
+      "turbo/crates/turbo-cli/src/errors/E0125.md": "57a17dd2db80a6a062141586bb5818454996eed6b04d921d3e53e2e9db3a7d09",
+      "turbo/crates/turbo-cli/src/errors/E0126.md": "8b42c8c6bfa3eecf6412803ce5c16c74e654c457bd6ac2774ce2e303713bcbc2",
+      "turbo/crates/turbo-cli/src/errors/E0127.md": "a2229692487502ed8ca1273fbc6d30c59a62f6b0d071e0cd285c3c1242a4fb27",
+      "turbo/crates/turbo-cli/src/errors/E0128.md": "190111f7207cc48d1f78b6b8f5277b8951158fd67d46cfdd7e7c12e350548703",
+      "turbo/crates/turbo-cli/src/errors/E0129.md": "279a43c0e850feeafd8ed77e2a8c2532e4a0f0e19bca34615b4957b6c9b25939",
+      "turbo/crates/turbo-cli/src/errors/E0130.md": "2e22e498a097dfb440878c796fc59ac477c29c3665f6eb9ad30ec0bc45334e85",
+      "turbo/crates/turbo-cli/src/errors/E0131.md": "5b3ad4a5dd7093b8b0e7a18b0786db7f5e0501eebf1140bc5d9fb59a0c44b025",
+      "turbo/crates/turbo-cli/src/errors/E0132.md": "60b2b35b411f483a1bcfcae0eb3a57c523856da13b8e5508490676dbf310832e",
+      "turbo/crates/turbo-cli/src/errors/E0133.md": "e9257eb243804eb0b8d97130c08f3a79821e2d876e2edded057656900ceddbe2",
+      "turbo/crates/turbo-cli/src/errors/E0134.md": "19329d912dbedb22a9351e019d679e9668d7d18d6bf1744fd32111d4125974e7",
+      "turbo/crates/turbo-cli/src/errors/E0135.md": "4c5e0ddede8c9ffbea892cdfa042d9a278a91d726d4038c97d141fc91ebd66bc",
+      "turbo/crates/turbo-cli/src/errors/E0136.md": "c85ff413d3fdba6b09d488d53dc71234be2aa72bd6f57731dd4bed665023b185",
+      "turbo/crates/turbo-cli/src/errors/E0137.md": "29cd21701cd7d10ae51909a691e767509ed04176831ce396a302cb7e10ebb2c5",
+      "turbo/crates/turbo-cli/src/errors/E0200.md": "9fcc48e438ab0a7fb20ec6150055d9d05ad6a0b85de15c69a5b5d5bc66025cd7",
+      "turbo/crates/turbo-cli/src/errors/E0201.md": "f2d81c002b97ff93777acd579be631c9aa71af1c1a296409bab385d4821a207c",
+      "turbo/crates/turbo-cli/src/errors/E0202.md": "2085274307ccf1b49ae0752227f5f51b1ead40c8e0a0c19744b18162db96d027",
+      "turbo/crates/turbo-cli/src/errors/E0300.md": "b990e7708fbd7d30adce1a0dcc3e2e7340f67e31d499f89be070d5f2c6ce9c5a",
+      "turbo/crates/turbo-cli/src/errors/E0301.md": "bcee3bd858ff71c3af000358f6826145e829572fcd13d2f9489809feea4dac03",
+      "turbo/crates/turbo-cli/src/errors/E0302.md": "8d1ca03990008540c333cbda8c2e621adb1f6e6e0f84d44cf9f8ac9b874af9a7",
+      "turbo/crates/turbo-cli/src/errors/E0303.md": "7987a62d687e45f068568a7c785300bdad6b51059923e46aa9ea42e12f5dd30e",
+      "turbo/crates/turbo-cli/src/errors/E0304.md": "19de4aa52e9cb5f6c228c6777e8cf8e34f0f55f16b4e3cdd4dfbbddda5f79116",
+      "turbo/crates/turbo-cli/src/errors/E0305.md": "90331eb59b9494d8131491a886280c855f829957bba09a39237afed6a948461e",
+      "turbo/crates/turbo-cli/src/errors/E0306.md": "f630e171ff83a642792b643d6c055c6b0062adfe771ec043be033bf04337967a",
+      "turbo/crates/turbo-cli/src/errors/E0307.md": "8234230c49486aab50280dfad0771bc2b04d531dddc3a5a0d726d970f775b6a4",
+      "turbo/crates/turbo-cli/src/errors/E0308.md": "ed36e36f5bd358fc74e2dab59c654daa36453874b758ce45b36bf4ab5449f0a4",
+      "turbo/crates/turbo-cli/src/errors/E0309.md": "5d8981d2cea95f607b416ed1391195279e43b028fa445e6ebd0b5259aa5846be",
+      "turbo/crates/turbo-cli/src/errors/E0310.md": "449ec5cd6eb60d65c8fb6967a43c91da5f0cc7c0cb99664f011caf6ee26a696c",
+      "turbo/crates/turbo-cli/src/errors/E0311.md": "97dfb33a745064465daa1aa6da86a86f77c1cf18048bdc8434b72aafefa8e9f8",
+      "turbo/crates/turbo-cli/src/errors/E0313.md": "5d84c112e053bc3fdb9cb5d4d360f7d1166543a5b0717173e58e0a22ba9c580f",
+      "turbo/crates/turbo-cli/src/errors/E0314.md": "0ab229a1fc004ca789d3564baa6cb8e857ae0020b07708b3c7b47626a35a9c35",
+      "turbo/crates/turbo-cli/src/errors/E0315.md": "6d088d6dffa45f3987cd115160e3a82fcd087e2ab900ae5c47f135de57b98274",
+      "turbo/crates/turbo-cli/src/errors/E0316.md": "dc0fa5604cf193201b9ad53805b8a770e50b4eefd191a95b69902525141be489",
+      "turbo/crates/turbo-cli/src/errors/E0317.md": "3e3888f41aafa2f6bedaabb34575341074d199c099ed02de9c1196209db45466",
+      "turbo/crates/turbo-cli/src/errors/E0318.md": "361bb42f8aa7d9bedf06792216c5c87839dea2e71dd305a0e789ff6db8fe7839",
+      "turbo/crates/turbo-cli/src/errors/E0319.md": "5918668ef47f204955b05b75408fd94be9d54c8c9a72e095aa4d933771f04279",
+      "turbo/crates/turbo-cli/src/errors/E0323.md": "2c0b4b5b1a2d029b3aa1a8407d463336842e6ee12ed53865e0cb7057c1fde5a1",
+      "turbo/crates/turbo-cli/src/errors/E0324.md": "aff9558e4d452707eb3cc665b42bcbb7689620d75a4bf21f93c2d769baf934db",
+      "turbo/crates/turbo-cli/src/errors/E0400.md": "410e8bb70c4f6c2948563d8275060a0bcf3b682fea7b08441a3705b02b673ebe",
+      "turbo/crates/turbo-cli/src/errors/E0401.md": "a8db683f85d44f3b89d9a9c2ac7e081580a11867c2c57bee5bd8f9f7e2daf8e6",
+      "turbo/crates/turbo-cli/src/errors/E0402.md": "eed0a1ee81dbda8d0db217735fb587c0a97bcca953f5cc423a6624495e61e0f7",
+      "turbo/crates/turbo-cli/src/errors/E0403.md": "d3049f0d165294beaff2e91c863c1bdc016d88fcb0bbcfb6f5012f1d8d899500",
+      "turbo/crates/turbo-cli/src/errors/E0404.md": "65306c0666ebccc56ff2809590e9f7021abfdbaada316c5e78ccf6fb909c7161",
+      "turbo/crates/turbo-cli/src/errors/E0405.md": "712ab5bae08e561104c03a50b50e78fda099a89e4bcb80fffeb02da4f9c0b420",
+      "turbo/crates/turbo-cli/src/errors/E0406.md": "5e66bb31c9a2b6ea5b8a8461ac44e59c40d4f7e76989423d5e9e8f9c8b01de59",
+      "turbo/crates/turbo-cli/src/errors/E0407.md": "170832dfa34817b3e62a130cf5d7fe8a2544ddab9d8d1ad8b8edce10ae120251",
+      "turbo/crates/turbo-cli/src/errors/E0501.md": "648b8954361aca1e83184ac290043151466383f85e95829217e90b72dbcd502c",
+      "turbo/crates/turbo-cli/src/errors/E0502.md": "e5b00531bb76c7c7d1d7d304f26782c64b55fa5851f37d4ccecbcfda85a930d0",
+      "turbo/crates/turbo-cli/src/errors/E0503.md": "06e2a8cdc255f84cd33635a212dad98607ebce4a50035bf8cc00478d1e9ae56a",
+      "turbo/crates/turbo-cli/src/errors/E0504.md": "c1328406b67e6c0ad019cc3758022c2b3f5ecc8c83ef6fe4be2c7e7c155e4c36",
+      "turbo/crates/turbo-cli/src/errors/E0505.md": "52cd99e9c913e964f0895cae3c81e1c6979024e749011c7faf888fa3d6b33f7e",
+      "turbo/crates/turbo-cli/src/errors/E0506.md": "6434976dac81878801eef47ace78c0d5f8d80446f2554bac8e28f3736ca1589f",
+      "turbo/crates/turbo-cli/src/errors/E0507.md": "5afa26e47cffea2310c7619c7f9f6da46f37e633992cc39677d2f41d1e8bd37d",
+      "turbo/crates/turbo-cli/src/errors/E0508.md": "f699ec6fafbef0b3bc92b05c650e3a65eaecc90d6a038a1d8b75ad260103b6c0",
+      "turbo/crates/turbo-cli/src/errors/E0509.md": "7ec8389ee6dbfe8748be983d2231d379663edd1b274cf2eb7c7b7cc2d7ff3efc",
+      "turbo/crates/turbo-cli/src/errors/E0510.md": "4cdbef821eef6882f5b2a896e9ccba8121c760525b1882d4a5d1512e5c03d987",
+      "turbo/crates/turbo-cli/src/errors/E0512.md": "435aed8cc80a62194859918ed24945fc3fef5a99a24d9a2dcc805c5940235be0",
+      "turbo/crates/turbo-cli/src/errors/E0513.md": "ceb7e0afcbec3954f6c7031fb4a37868c72c46847a4ad8e30af4d4ff520afbc9",
+      "turbo/crates/turbo-cli/src/errors/E0514.md": "547888153569ee152bd2bc30ea5276a3ed52ec86a5c4a6a6eda7e25b22394d33",
+      "turbo/crates/turbo-cli/src/errors/E0515.md": "764ed186fe317f419a0ab1aa94b9819a2fce869c668422e2f46e9ff8a466c26f",
+      "turbo/crates/turbo-cli/src/errors/E0516.md": "4a97aa25f450dfb62869b39fba720d3a432f626827d5b9a2dbec65b6abf03b15",
+      "turbo/crates/turbo-cli/src/errors/E0525.md": "cc91adf45bbbb59c0189d8c67a7d5a466e7a4a1eb51ddca0da6b473113c8d47a",
+      "turbo/crates/turbo-cli/src/errors/E0530.md": "8fd080daee27170fc947e2da0240a820a62021425d4bf68af793d2a7a6473876",
+      "turbo/crates/turbo-cli/src/errors/E0531.md": "9811091b9988fc7b93beba929493ef006df42e3f59ad991be9071cd78f963c83",
+      "turbo/crates/turbo-cli/src/errors/E0532.md": "0800931a546143cb4acdb470c74f5aa01b975a24462a44fb252a3bcc9cb86383",
+      "turbo/crates/turbo-cli/src/errors/E0533.md": "48d6799ee3dc47bfb292046f544806b808b578cb0552e87f9b1d9acdfab5a7b8",
+      "turbo/crates/turbo-cli/src/errors/E0601.md": "c4eb26b822e9e6f674c87e103d15f73513f15f789b5456c9a30cfdc3fbf9befe",
+      "turbo/crates/turbo-cli/src/errors/E0602.md": "9b2723f535afa9cdc0f3c7d25b1c1f43d44d6406df5a4e66d0c0a7b1d07836ad",
+      "turbo/crates/turbo-cli/src/errors/E0603.md": "3911b62be74ad665206895fe686dede24759532599719df3dffc6b16d8b5e984",
+      "turbo/crates/turbo-cli/src/errors/E0604.md": "fcf50302b2ba43fdd9d4bb9faf0c5e763dc598cea9cbaa701b1e949cfc5dea88",
+      "turbo/crates/turbo-cli/src/errors/E0610.md": "28712f65f512f96e1b2791583c28e565a32678b2f63e5c0557a4ce7f0beda437",
+      "turbo/crates/turbo-cli/src/errors/E0611.md": "ccb15ef95037c55d0f0f32eacaa8dd0c0acd77762f21b432f67ae1e6e93a1ab9",
+      "turbo/crates/turbo-cli/src/explain.rs": "6736759a2849ba8a96cdb50bfcf23b500b693927a7c4646a053e62e360809b7e",
+      "turbo/crates/turbo-cli/src/main.rs": "42e51b05dfbe4979a7fbe253e772c15f7d3a3ae92544fe0e31bcaa86694093d9",
+      "turbo/crates/turbo-cli/src/migrate.rs": "3ddce140c9adaa9108040ca653b841c991f5c2d5a3306d3e22af908e3a7d719a",
+      "turbo/crates/turbo-cli/src/pipeline.rs": "9d062c7ad5e529737375a2c5ec8a313bd0f99250cdb54e5f43fa73b41e31d024",
+      "turbo/crates/turbo-cli/src/playground.html": "a1fbda972e7d5834083d37a6db1ade78fbea3976ef81fc33e0d7beba4196cbea",
+      "turbo/crates/turbo-cli/src/playground.rs": "c27a6e87e650610d5e9d2df4f5e7a1a56d27d1484965e7e4415ef76037f71b57",
+      "turbo/crates/turbo-cli/src/project.rs": "192022864870f2967e70176536601d4ba4b6dcddc5607cbf91f4c8e11568b886",
+      "turbo/crates/turbo-cli/src/registry.rs": "f47e8a8e798e5b4247a61eb40272efeae486f769a5c23803eebb5efda9b9b1ca",
+      "turbo/crates/turbo-cli/src/repl.rs": "9ae47a7b5f0109a95fdebfe797701b5bacdfa795f23801cb0ea715c9151febd1",
+      "turbo/crates/turbo-cli/src/watch.rs": "d0c66f11eb90e12d2c249b9133d89112cb129b18a9556d8e0e65cc64ec8b9272",
+      "turbo/crates/turbo-cli/tests/allocation_profile.rs": "73be1eccf079a2794f7d58535c22509ea4fa9dda6a4ee5e45f78775c34cbe607",
+      "turbo/crates/turbo-cli/tests/bench_command.rs": "dfbd9e259be81ec1497eec6c6ab7e8158ee17bff6ed745d502a15f725a058097",
+      "turbo/crates/turbo-cli/tests/bokjoy_orders.rs": "7cc264fada215cd0dbaf7325b5873d87cf54c7dddce160240917ad37344a4eb5",
+      "turbo/crates/turbo-cli/tests/buffer_adversarial.rs": "d6760683a90f808dcc09e1432bf31bf9039206e3a119554994c434c9070e12fe",
+      "turbo/crates/turbo-cli/tests/buffer_transfer.rs": "079f0291edaa1c0352e2c346c1313d895c3ee8684f0a2a48a1593d1febbf9033",
+      "turbo/crates/turbo-cli/tests/buffer_view.rs": "7409a6ef284d95d214bbed5cad0b1644dace5a8ea8b851bcafce901bbde6e149",
+      "turbo/crates/turbo-cli/tests/callback_return_semantics.rs": "88889315cde87f88342c25f5197521836805da2cfb2d3347256a163de6733afc",
+      "turbo/crates/turbo-cli/tests/cli_polish.rs": "dc500cde6173731e64ce877dbc59545151bcb2f3fd4474869a450aeb18b0d966",
+      "turbo/crates/turbo-cli/tests/closure_lifetimes.rs": "d95894ad0f7952d748f0e637a9631edee77a64921819cc3e2391c31d20a57eb0",
+      "turbo/crates/turbo-cli/tests/compact_buffer.rs": "ee534e507af2c5b6c7f074303fce580ca44cd33b7ff211bfc159916f7c724c21",
+      "turbo/crates/turbo-cli/tests/conversion/initialized_invoices.ts": "6dbd46e120020b125a8f1fc6fc797452705b0d9f952d2d39e6c7758b58677e9e",
+      "turbo/crates/turbo-cli/tests/convert_cli.rs": "ff856ec99d9981af353027526b9f6abf67edfe28e8de2cb62b56013ecc6523ef",
+      "turbo/crates/turbo-cli/tests/destructure_ownership.rs": "19f7e2e32518f28a3d1ab8b5f42574c833d72d05fe9bd1817ca6a351c0c30e50",
+      "turbo/crates/turbo-cli/tests/edition_2027_contract.rs": "aed54dfe410349c462c3ab0b2857135f720b46a30a1ef12e2c2d0eccb6dac176",
+      "turbo/crates/turbo-cli/tests/edition_config.rs": "b7f9387c4bf95cd313d7759f3e65c9aab6eabc67936a249d320e59e2c610801b",
+      "turbo/crates/turbo-cli/tests/fallible_text_file.rs": "a6e79fb5dd3bc44ffda8019808a5b6b479134b048404b7fa91c191f8fe386a02",
+      "turbo/crates/turbo-cli/tests/fixtures/json_extract.tb": "ceae0a516051a61413253015edd47429e28bb049dc35781e6d509f48b443cedb",
+      "turbo/crates/turbo-cli/tests/formatter_outcomes.rs": "c4680351a357fef5e6c28cc4fd6271cd86a20b0124fa6d627cd57d3ef77bb0a0",
+      "turbo/crates/turbo-cli/tests/http_sqlite_api.rs": "b3d0f8a7a2158f54b803e8fd1af224dd88cb3e07a860e1d5ac8b78e88d42168d",
+      "turbo/crates/turbo-cli/tests/iteration_lifetimes.rs": "d281456acbdedf9f8dd7018c92139ae9a37665149c0bd047cb4923851d4a5214",
+      "turbo/crates/turbo-cli/tests/json_extract.rs": "d3fca60d40fc7a2404edbec6652c85faf476dc17991c4a46948db99cc29a214b",
+      "turbo/crates/turbo-cli/tests/json_workload.rs": "6a7f8c8c2e7181ad69898d02180772d91e2c825ef31369198faa724b35cf67b0",
+      "turbo/crates/turbo-cli/tests/lvalue_push.rs": "ed04eaf49820e20f4b88cbb74dc2c799130d66a5c4ae1fd29e15a978b3985d0a",
+      "turbo/crates/turbo-cli/tests/mut_view_contract.rs": "99058538a4da17eb5b026225ddcda18230ced5b485e93c34f3e2ea7d03ecade4",
+      "turbo/crates/turbo-cli/tests/mutable_view.rs": "af44c0e9c553b4ce85dbc2a66a6ef4d762bd9d6131132cb001a9ec7c9c04baac",
+      "turbo/crates/turbo-cli/tests/mutable_view_adversarial.rs": "d4bbee5327af75c4a1de020bef1d3f732c46a2a036fed74a3ef5e0d5e1af568b",
+      "turbo/crates/turbo-cli/tests/native_unicode.rs": "644e2f725d2e74746b93d1fa2b95c62ee36f5fbfa56420a9d920aeb9275ddc0f",
+      "turbo/crates/turbo-cli/tests/nested_cow_assignment.rs": "f013f035f4fb536038c10e1eda729fc0d3a8f5437f8ebb7c6fc33f1f314cd26b",
+      "turbo/crates/turbo-cli/tests/nominal_callbacks.rs": "1e6bd5d14d29c393e4917741fe2e6425faf3617a27493d40e1f21dc98fbb141a",
+      "turbo/crates/turbo-cli/tests/operational_errors.rs": "44ba17a5e3b7316beaac1594286d85af26993dc474294081ae8e4c95da0e4948",
+      "turbo/crates/turbo-cli/tests/particle_workload.rs": "d9c250b3455dcd45e9865a432ba616cf296eee7ddb12390a2c53e5805e3931b8",
+      "turbo/crates/turbo-cli/tests/project_init.rs": "dd7e4114cf6824fa5455039faabd4e221f34ef121c1a29e44d63e53564a93dce",
+      "turbo/crates/turbo-cli/tests/recursive_types.rs": "7aa3286d160d49cf34c306096875971f3a48a835cd4f705f53de804a459dedc8",
+      "turbo/crates/turbo-cli/tests/return_scope_ownership.rs": "cdf4f096b1dd47fccf312e243c5e84c9dbb34619eede3ea9db3e814f0f0e4d01",
+      "turbo/crates/turbo-cli/tests/string_workload.rs": "82a27de60d01b38069f61d1ddb019d4f887234867f080bb483eae3e45f4daceb",
+      "turbo/crates/turbo-cli/tests/transfer_adversarial.rs": "23e1a04d43e05f21ef2caa1dde14352243bb8d5cd4d0d5d0303811b65fa91354",
+      "turbo/crates/turbo-cli/tests/tree_workload.rs": "e58bd5bc3a4fd859ecdad4a8bf37dedaf62dbf7f35d7a172d17cff2f22447956",
+      "turbo/crates/turbo-cli/tests/typed_array_layout.rs": "f5bdaa9b694ab019054b34e4b5d38c98884f82e0efc1dbc242b3536bbae7c1a4",
+      "turbo/crates/turbo-cli/tests/typescript_conversion.rs": "88f724dbafddab839cdd07fb0b87a95b43214316979ff4416224df8ecc078692",
+      "turbo/crates/turbo-cli/tests/unsigned_as3_semantics.rs": "2b2b2ff2c8d3545c8db529a827c1e0f95dda7d22e96c76e04712e38a5af2ace2",
+      "turbo/crates/turbo-cli/tests/unsigned_numeric.rs": "f576a82d2b57da2ff47dbf36d58a1b39dc461eec65a4aca67ed6db3beefd1bc3",
+      "turbo/crates/turbo-cli/tests/usability_contract.rs": "f6cb36bb65ee9489ad0ea4caf8b13e1c6d503735607d8fdbc6347d9bacf37736",
+      "turbo/crates/turbo-cli/tests/view_adversarial.rs": "800c8dbe9a73a9e293723332f681f0389915482058d460aa745cc5727c361b4c",
+      "turbo/crates/turbo-codegen-cranelift/Cargo.toml": "68a0b09838231fee9b1c51b17021f01ddb1e00b87deb3a4c1694b1274447a395",
+      "turbo/crates/turbo-codegen-cranelift/build.rs": "a35c9d483d1658a501946b587f916c683e7b3231f5c6a4e8730940a15bec46b1",
+      "turbo/crates/turbo-codegen-cranelift/include/libturbo.h": "b884bd4b6f399f90776c21806b0412953fb7362c4d5d8472a08213ab7cbee378",
+      "turbo/crates/turbo-codegen-cranelift/runtime/tests.sh": "d1394401c4e3caa5e28523b0a1ba7018b571220d22579ac2a3fd0e130648f30d",
+      "turbo/crates/turbo-codegen-cranelift/runtime/tests/test_alloc_profile.c": "ebc920648003815cc505506310f950d5a4d419336a2471ed85b421cd2aa2b17a",
+      "turbo/crates/turbo-codegen-cranelift/runtime/tests/test_array_capacity.c": "14c500b12dbfd3e8b8ee61f0bbecab9eb88115838d9dad98c5f2047058994d59",
+      "turbo/crates/turbo-codegen-cranelift/runtime/tests/test_rt.c": "caa226ebebf7aeb883b67095dcec64ce1f86e6f669a5f288df71f610dc1742b6",
+      "turbo/crates/turbo-codegen-cranelift/runtime/tests/test_unicode.c": "280e9c8378be9f81c9e512f6ccc2558f1d95b87f0e9a54d424535fb4be141a9d",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_alloc_profile.c": "96d733dc945585eaaa5703a00822c982cf1408e0d8344fe4b45a621588426630",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_alloc_profile.h": "73afc5cc56b94c75f814cfd139fe9819c5969cdb35b1ddfee13f3044a0a648ac",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_rt.c": "7ab6a5de0e2f094569963103957681b988ef62f9acc37011b3a0447098497826",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_rt_guards.h": "68099ab0988db6cf0368539ccc76d60742e49d775440a4f2b29e864ca7bcdffc",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_rt_sqlite.c": "3534b700ae327e877ab5a7bfe7aca244236dbbc13fc625316b554b4ce4076e9b",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_rt_wasm.c": "0637e9492bb1b8440476720fc43006273934e2758e027ccba0c211472cb6e72c",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_unicode.c": "77a23fa964926eeed4b328b0b2eb670493bca02d704f78cff38fb9494f865b3f",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_unicode.h": "c3245aff4d13e79aedf17b618cc1c4bc39da3ad4f70caa6f4bf2c7ead9882dc0",
+      "turbo/crates/turbo-codegen-cranelift/runtime/turbo_unicode_data.h": "b75aabef9e01c0645aa2b900d0825eaa4b1c358136e40b1f06d37d4d5c6d5952",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/17.0.0/DerivedCoreProperties.txt": "24c7fed1195c482faaefd5c1e7eb821c5ee1fb6de07ecdbaa64b56a99da22c08",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/17.0.0/PropList.txt": "130dcddcaadaf071008bdfce1e7743e04fdfbc910886f017d9f9ac931d8c64dd",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/17.0.0/ReadMe.txt": "9fe1a90bd32659d7953616283dc2bffaa165518aae9ace026040c42c559ba606",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/17.0.0/SpecialCasing.txt": "efc25faf19de21b92c1194c111c932e03d2a5eaf18194e33f1156e96de4c9588",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/17.0.0/UnicodeData.txt": "2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/LICENSE.txt": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/README.md": "641200c35ed6848adcc9440469118d0659c609bbd34b2c000fafb23d776ccf13",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/audit.py": "1c3396aa1e8da2464475e2e5f3b823f68fe7b69ab478113e9af55ae589892bd0",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/generate.py": "e935e406639837743538e3aadc9bad8befa707ca230f9b27f3d759e5963ef6d5",
+      "turbo/crates/turbo-codegen-cranelift/runtime/unicode/tests.sh": "cd39aad1a358c5b560e032fd5bf12bd32e53f58af0fcb7e646d1147fffd8bf66",
+      "turbo/crates/turbo-codegen-cranelift/runtime/vendor/README.md": "e5ddc3d36d80e62a48980912cb33903de8c84ac6a323493d1cae2139e1b0931f",
+      "turbo/crates/turbo-codegen-cranelift/runtime/vendor/sqlite3.c": "b947b84b8c45d1513ecf2df8f46bf099d9f6d7a0acac0928061ddbb4ea6fe54b",
+      "turbo/crates/turbo-codegen-cranelift/runtime/vendor/sqlite3.h": "b4b4cbcc2bd6dda8eaf348103c330c971676a59b3732cca068098f574de43994",
+      "turbo/crates/turbo-codegen-cranelift/src/allocation_profile.rs": "170122e0fe3c2c9ea6baab239e4a3ead03673c498b6f40077e136e19ebc4a1de",
+      "turbo/crates/turbo-codegen-cranelift/src/aot.rs": "c5f633ac03f00c84926f2d46187d0b00136ddb6f1ba642e47ba8626fb2c642f1",
+      "turbo/crates/turbo-codegen-cranelift/src/buffer_contract.rs": "3ff39640a5dec0e5cf23f3447ddc328d6d6fac7fed22efd0f7044c41afae59b8",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/array_ops.rs": "8676de2ad6948ee7fc84fcdcdec03942870ac2ccfb94317c3e72a82c314a5b59",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/concurrency.rs": "e1a2d9e7567853024e287234aeb7e6d3a6c897c949be77df71452fd4eba55538",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/control_flow.rs": "d43b2875e6f79e438381dc4a7ec8d4e0b644703e4504dc20567d0ecb4b5e88a1",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/core_ops.rs": "cba41e003f08117a4718ab687d1b89bedc1b94e47a55c8def667854807206d5d",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/hashmap.rs": "b3fcbb722079dceff1629cd8594f8a599d62312b4e7c140e21dfbcb2e9308477",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/io_fs.rs": "54064924e1ba8a027b4c2a68417fd062d491a948a9683b8df73c7abee02c4939",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/math_time.rs": "100cc5b2908cb3b1ce40571b80167159c464457fac984be313f3c67f6fbffa61",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/mod.rs": "78678df158d750c3362caa2584ea6bac91a0ddbc30158fdca8d4eaa79c3554e8",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/net_json.rs": "03e32141348dff22953bd3ba29a7113d6a5ebb91335b69273a17033cdd336f27",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/sqlite.rs": "a7736e69de236eb174498b048b60bd250a3d4d1113f1f307b43c952130cb6a97",
+      "turbo/crates/turbo-codegen-cranelift/src/builtins/string_ops.rs": "23b9116464258cfaffade10d6c48eeee020ef797982ba4e648dc650f97216deb",
+      "turbo/crates/turbo-codegen-cranelift/src/closures.rs": "3d19728e17210b8c389baa902f1c59cb18c137b401b302d584e22cc97358cc91",
+      "turbo/crates/turbo-codegen-cranelift/src/compile.rs": "3e415b6306a0637c3dfb0fe47626d8e888b229cbf47d347899031e78125ab0bf",
+      "turbo/crates/turbo-codegen-cranelift/src/expr.rs": "df8f61cb4b41562acc015f19881e39b8c40a2a6ceff7dd3add360ebd50c4e3fd",
+      "turbo/crates/turbo-codegen-cranelift/src/ffi.rs": "30d4e69563f54a3b1effe4449648dab0728f8e60e2fb0523c1a1ffb9697882e0",
+      "turbo/crates/turbo-codegen-cranelift/src/jit.rs": "331100c1d1d3e90422275abe57b7fd45218cde6dd791432d23abcc3d9dc81ad2",
+      "turbo/crates/turbo-codegen-cranelift/src/layout.rs": "58cbed45db616bb99d76ce5005022be26fbf7f0f6d73823a6ed154fa226681fa",
+      "turbo/crates/turbo-codegen-cranelift/src/lib.rs": "02108de7ed5dbe1b6a4cfa07964e1ca0905a119198901cb9692619bbe19a8b4e",
+      "turbo/crates/turbo-codegen-cranelift/src/runtime.rs": "2c933ca9bdc685534239e2f195b0b83a033edaeb0463c1191ac31200bf04fad4",
+      "turbo/crates/turbo-codegen-cranelift/src/stmt.rs": "0563122ee16ec056a10c3bb7e4bd170e1a8e88774736400aa1829f698f392181",
+      "turbo/crates/turbo-codegen-cranelift/src/tests_codegen.rs": "099ffae8841c63fe59156c0dde0adee1178f9c016571189e71267f2ceb10a558",
+      "turbo/crates/turbo-codegen-cranelift/src/turbo_types.rs": "81808ba1551e1a25f89dd8276aa701ed6c243cf48c0c35e4e8de0041424c401a",
+      "turbo/crates/turbo-codegen-cranelift/src/type_conv.rs": "0a55179e60a6b808debb19247f56e9510f749efd8f825cb4c403090b44aa68ba",
+      "turbo/crates/turbo-codegen-cranelift/src/wasm_codegen.rs": "1c05407bb4feae329cfe6edf1c7b97835d3b9c9333fe277f066890caf710dda2",
+      "turbo/crates/turbo-formatter/Cargo.toml": "dd813b913f3d7bb6ab6d7f3c61053e857a551900c71b0a2155885b8e244c2b3a",
+      "turbo/crates/turbo-formatter/src/lib.rs": "8c90c61eafe507f8877e8713267146ad3bc37f7b0701c227c43b128f49dea4a4",
+      "turbo/crates/turbo-formatter/src/tests.rs": "70b41cda01269f27d9f8901371173386a95a3d36840bcdf48ae1dc0c2f9bb3e1",
+      "turbo/crates/turbo-formatter/tests/proptest_formatter.rs": "b8d356eea7bbccfbfe9c6d99701a05218dd3e72740f9832d7a5e728cc28fdd30",
+      "turbo/crates/turbo-frontend/Cargo.toml": "7f394b530b7973321aef2864c2f75c1c2b2b60da2e45d5a0114fd6abc638e306",
+      "turbo/crates/turbo-frontend/src/lib.rs": "2049ccead3ff9c07cc1e165bca1d73ea4573500bb3ceca49b7904fbf2130c0cd",
+      "turbo/crates/turbo-lexer/Cargo.toml": "d5ca2f11261ba3f6c8e4436cff54d63fd6a12c9c775b5cdfeb0e19cdccc48892",
+      "turbo/crates/turbo-lexer/src/lib.rs": "8a92259ae27fe3ba2642d6f203281bc72d58e487551f03b5c05e48a0e70cbaa3",
+      "turbo/crates/turbo-lsp/Cargo.toml": "2a2441e23b7428aa15dcba161ca1713d338382be15716cb152e9a94d19a1495f",
+      "turbo/crates/turbo-lsp/src/code_actions.rs": "24e7d54518eb928815e865b1d7a20e17fa8cbea201fd17e1174e4fb7d2087cc2",
+      "turbo/crates/turbo-lsp/src/main.rs": "6fd96af256f3d7b989f5211da54a731d3c4ae47046c7f7c932392db5a241612e",
+      "turbo/crates/turbo-lsp/src/rename.rs": "6f8fd0778152d9cdaf3557d09e7cbbb6ffb8da4e2b9b01b53536dc79500b6e79",
+      "turbo/crates/turbo-lsp/src/resolve.rs": "314c722ac4316f243d486b662d1e3450aeaa2a03bb430f3d28fc4f393d80e0a2",
+      "turbo/crates/turbo-lsp/src/semantic_tokens.rs": "e0d5a3324b3e8fa9023990bcc55b31eaa401e287d43321b52aedf28d84cdf450",
+      "turbo/crates/turbo-parser/Cargo.toml": "866f3bbde4e03b256a230c3ec863f61c8af626e2c6167dbcca57aebbce7dddc0",
+      "turbo/crates/turbo-parser/src/cow_rewrite.rs": "40a7fce7ffe143f26535cc1f936876efc09a8f29824f9ee5931e5743cddf54c4",
+      "turbo/crates/turbo-parser/src/lib.rs": "308c68adb074d449116bc95cda89850d7631b77f1133e818b43377732d71b1c8",
+      "turbo/crates/turbo-parser/tests/bare_return.rs": "aef767dbd41e2a3800d21bc0dd0cb7c6eb70146a84a567dd91c5f42d8553e8af",
+      "turbo/crates/turbo-parser/tests/proptest_parser.proptest-regressions": "092a3f143510eef0f4e9c9d575ab092b8878fe6250ac2f3faedcad5e4049335c",
+      "turbo/crates/turbo-parser/tests/proptest_parser.rs": "e42cf1cf9c1972a18f029c79c143c223903703cc0f2fc7c531689a6da534d3ce",
+      "turbo/crates/turbo-sema/Cargo.toml": "6a59f299f71c9a161c1232e4ba9f7560ec6549ec27ef09db851893cdb9acf846",
+      "turbo/crates/turbo-sema/src/buffer_safety.rs": "dd02a4805ad8bc2b08ca93bb49fe0ed03ae2700da3796aba70642fdd7ebecfe6",
+      "turbo/crates/turbo-sema/src/buffer_transfer.rs": "0b4f52bffb7c8dc24d2f1631a8ea6d4ecdc697b1575f3dd583a2565d9613b4c6",
+      "turbo/crates/turbo-sema/src/buffer_view.rs": "58dbd0bd1219fe6b15b4dc26071b607534eb34118af470ed949622f8256878fc",
+      "turbo/crates/turbo-sema/src/exhaustiveness.rs": "e1398ce7aea11a07bdd6e0da14032cf971af0f7d3d820f013e606479f6d96033",
+      "turbo/crates/turbo-sema/src/lib.rs": "bbaec8277dbb2b2e3d74fcb66a4d9148cb402c8f02c67e74401fe4aed57109d6",
+      "turbo/crates/turbo-sema/src/prepare.rs": "53ad7d404a21f5d001b3dc7391552afd4bad6c330c82892a50a789abe1bb4ead",
+      "turbo/crates/turbo-sema/src/prepare/records.rs": "1da0cd4ecc49e5ffcb555ea5be976027d5cc83086407a1fd334844ac1d1e503c",
+      "turbo/crates/turbo-sema/src/scope.rs": "e6a482dcfa3996cff6918b2a0edf962d12cfb83568215c53c6e388e97fb22ff3",
+      "turbo/crates/turbo-sema/src/suggest.rs": "4b6d9b2e85019eefdd28156c8891ccdfdbfc9c4baf0d314a304e9e4b55f10222",
+      "turbo/crates/turbo-sema/src/type_check/expr/builtins_core.rs": "68433362dbb3592fed586c6ae9070c9923b7a74f5f79d0788591738e2357669f",
+      "turbo/crates/turbo-sema/src/type_check/expr/builtins_data.rs": "352abb3708b2881dfe9f502dd0bdff9e5430bae39edafc3d9e93542d5a7e4b52",
+      "turbo/crates/turbo-sema/src/type_check/expr/builtins_net.rs": "797966e75aa61683d7999718563f94d954173c7c1fc447bdc970d5110bd4962e",
+      "turbo/crates/turbo-sema/src/type_check/expr/builtins_sqlite.rs": "6ed69f6a0028438062f82aeed5165b41eb3efee73759c9f67653101fe54a1ab6",
+      "turbo/crates/turbo-sema/src/type_check/expr/collections_control.rs": "19aa1f479a8663a79d9df6e19e6f6741f9df8d55e2672ce7aa63fa07da89744a",
+      "turbo/crates/turbo-sema/src/type_check/expr/mod.rs": "8f261e798623166caaa242bbfbea6da673232659e2290f3642112cc0b6afdc4d",
+      "turbo/crates/turbo-sema/src/type_check/mod.rs": "bdc1f897ba40b72396b394faca89bb34874e2106224a6c93549bb09a6200b85e",
+      "turbo/crates/turbo-sema/src/type_check/stmt.rs": "7caeb956261699238f42cd2606ba1bf175c2393419166027cd0a3dc9729a52e4"
+    }
+  },
+  "input": {
+    "bytes": 13533742,
+    "sha256": "0c6f821979b7c9c2ca2a54fabc0e6c783c892c3d978ac25d972296a777b208a2"
+  },
+  "preflight": {
+    "per_row_equal": true,
+    "canonical_sha256": "17b1952af64ba66a3a8039a7c8daa2edc533e0d3b80b756bb5a3a1a89a0cdc53",
+    "stdout_sha256": "69178ae3ccedd6b02ae932b58a2cfc0fe36a2a7659ce2bbdf9396bc78d5140a0",
+    "rows": 100000,
+    "orders": 94938,
+    "rejects": 5062,
+    "units": 332611,
+    "cents": 730814283,
+    "native_stdout_sha256": "17b1952af64ba66a3a8039a7c8daa2edc533e0d3b80b756bb5a3a1a89a0cdc53",
+    "native_canonical_sha256": "17b1952af64ba66a3a8039a7c8daa2edc533e0d3b80b756bb5a3a1a89a0cdc53"
+  },
+  "samples": {
+    "native": [
+      {
+        "wall_seconds": 19.427567851,
+        "peak_rss_bytes": 33538048,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 1,
+        "correct": true
+      },
+      {
+        "wall_seconds": 19.103697345,
+        "peak_rss_bytes": 33259520,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 2,
+        "correct": true
+      },
+      {
+        "wall_seconds": 19.005230798,
+        "peak_rss_bytes": 33230848,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 3,
+        "correct": true
+      },
+      {
+        "wall_seconds": 19.257049443,
+        "peak_rss_bytes": 33251328,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 4,
+        "correct": true
+      },
+      {
+        "wall_seconds": 25.863411428,
+        "peak_rss_bytes": 33439744,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 5,
+        "correct": true
+      }
+    ],
+    "node": [
+      {
+        "wall_seconds": 0.655601019,
+        "peak_rss_bytes": 106274816,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 1,
+        "correct": true
+      },
+      {
+        "wall_seconds": 0.679142593,
+        "peak_rss_bytes": 107732992,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 2,
+        "correct": true
+      },
+      {
+        "wall_seconds": 0.574303951,
+        "peak_rss_bytes": 108011520,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 3,
+        "correct": true
+      },
+      {
+        "wall_seconds": 0.596438017,
+        "peak_rss_bytes": 108933120,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 4,
+        "correct": true
+      },
+      {
+        "wall_seconds": 0.659473416,
+        "peak_rss_bytes": 108990464,
+        "rss_method": "time -v (KiB normalized to bytes)",
+        "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write",
+        "pair": 5,
+        "correct": true
+      }
+    ]
+  },
+  "summary": {
+    "native": {
+      "runs": 5,
+      "wall_seconds_median": 19.257049443,
+      "wall_seconds_min": 19.005230798,
+      "wall_seconds_max": 25.863411428,
+      "peak_rss_bytes_median": 33259520
+    },
+    "node": {
+      "runs": 5,
+      "wall_seconds_median": 0.655601019,
+      "wall_seconds_min": 0.574303951,
+      "wall_seconds_max": 0.679142593,
+      "peak_rss_bytes_median": 108011520
+    }
+  },
+  "empty_input_startup": {
+    "samples": {
+      "native": [
+        {
+          "wall_seconds": 0.00091298,
+          "peak_rss_bytes": 2240512,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.000865712,
+          "peak_rss_bytes": 2277376,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.001556896,
+          "peak_rss_bytes": 2260992,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.000907429,
+          "peak_rss_bytes": 2142208,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.001220566,
+          "peak_rss_bytes": 2203648,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        }
+      ],
+      "node": [
+        {
+          "wall_seconds": 0.019937614,
+          "peak_rss_bytes": 54718464,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.020762528,
+          "peak_rss_bytes": 53977088,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.019469186,
+          "peak_rss_bytes": 55066624,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.017544452,
+          "peak_rss_bytes": 54702080,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        },
+        {
+          "wall_seconds": 0.019798272,
+          "peak_rss_bytes": 55046144,
+          "rss_method": "time -v (KiB normalized to bytes)",
+          "wall_scope": "fresh process + platform time wrapper when available + file read + conversion + JSON serialization + file write"
+        }
+      ]
+    },
+    "summary": {
+      "native": {
+        "runs": 5,
+        "wall_seconds_median": 0.00091298,
+        "wall_seconds_min": 0.000865712,
+        "wall_seconds_max": 0.001556896,
+        "peak_rss_bytes_median": 2240512
+      },
+      "node": {
+        "runs": 5,
+        "wall_seconds_median": 0.019798272,
+        "wall_seconds_min": 0.017544452,
+        "wall_seconds_max": 0.020762528,
+        "peak_rss_bytes_median": 54718464
+      }
+    }
+  }
+}

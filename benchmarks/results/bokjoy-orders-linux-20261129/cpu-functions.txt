@@ -1,0 +1,51 @@
+Functions sorted by metric: Exclusive Total CPU Time
+
+Excl. Total   Incl. Total    Name
+CPU           CPU
+ sec.      %   sec.      %
+0.193 100.00  0.193 100.00   <Total>
+0.036  18.56  0.037  19.07   rt_retain
+0.023  11.86  0.033  17.01   rt_release
+0.019   9.79  0.020  10.31   rt_release_claim
+0.016   8.25  0.020  10.31   <static>@0xa5beb (<libc.so.6>)
+0.012   6.19  0.012   6.19   <static>@0x175980 (<libc.so.6>)
+0.010   5.15  0.011   5.67   rt_substring
+0.009   4.64  0.009   4.64   calloc
+0.009   4.64  0.039  20.10   rt_rc_alloc
+0.008   4.12  0.030  15.46   turbo_calloc
+0.005   2.58  0.011   5.67   rt_str_eq
+0.005   2.58  0.050  25.77   rt_str_split
+0.005   2.58  0.005   2.58   tu_next
+0.004   2.06  0.004   2.06   <static>@0xa4384 (<libc.so.6>)
+0.004   2.06  0.084  43.30   __turbo_import_1_6ecef6592dc47040_rawToken
+0.004   2.06  0.004   2.06   json_copy_valid_utf8
+0.004   2.06  0.008   4.12   json_skip_string
+0.004   2.06  0.004   2.06   rt_rc_refcount_ptr
+0.003   1.55  0.082  42.27   __turbo_import_0_b074ef612ea1e20a_rawToken
+0.003   1.55  0.041  21.13   rt_str_alloc
+0.002   1.03  0.002   1.03   free
+0.002   1.03  0.011   5.67   json_decode_string_span
+0.001   0.52  0.024  12.37   __turbo_import_0_b074ef612ea1e20a_stringEnd
+0.001   0.52  0.026  13.40   __turbo_import_0_b074ef612ea1e20a_tokenEnd
+0.001   0.52  0.004   2.06   json_skip_valid_utf8
+0.001   0.52  0.015   7.73   rt_json_get
+0.001   0.52  0.002   1.03   rt_str_empty
+0.001   0.52  0.001   0.52   rt_unicode_check
+0.001   0.52  0.005   2.58   tu_validate
+0.      0.    0.193 100.00   <static>@0x276f5 (<libc.so.6>)
+0.      0.    0.056  28.87   __turbo_import_0_b074ef612ea1e20a_nullableText
+0.      0.    0.004   2.06   __turbo_import_0_b074ef612ea1e20a_validateRates
+0.      0.    0.019   9.79   __turbo_import_1_6ecef6592dc47040___turbo_import_0_b074ef612ea1e20a_stringEnd
+0.      0.    0.012   6.19   __turbo_import_1_6ecef6592dc47040___turbo_import_0_b074ef612ea1e20a_tokenEnd
+0.      0.    0.001   0.52   __turbo_import_1_6ecef6592dc47040_characters
+0.      0.    0.071  36.60   __turbo_import_1_6ecef6592dc47040_nullableText
+0.      0.    0.002   1.03   __turbo_import_1_6ecef6592dc47040_parseOrderedAt
+0.      0.    0.096  49.48   convertRow
+0.      0.    0.001   0.52   json_skip_object
+0.      0.    0.001   0.52   json_skip_value
+0.      0.    0.193 100.00   main
+0.      0.    0.001   0.52   rt_pad_left
+0.      0.    0.007   3.61   rt_str_concat
+0.      0.    0.003   1.55   rt_str_copy_len
+0.      0.    0.193 100.00   turbo_main
+0.      0.    0.001   0.52   turbo_strdup
