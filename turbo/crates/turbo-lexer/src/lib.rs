@@ -122,9 +122,9 @@ pub enum Token {
     #[regex(r"[0-9][0-9_]*", |lex| lex.slice().replace('_', "").parse::<i64>().ok(), priority = 2)]
     Int(i64),
 
-    #[token(r#"""""#, lex_triple_quote_string, priority = 10)]
-    #[token("\"", lex_string, priority = 5)]
-    #[token("r\"", lex_raw_string, priority = 6)]
+    #[token(r#"""""#, lex_triple_quote_string)]
+    #[token("\"", lex_string)]
+    #[token("r\"", lex_raw_string)]
     String(std::string::String),
 
     // --- Identifiers ---
