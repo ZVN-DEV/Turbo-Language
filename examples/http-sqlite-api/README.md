@@ -23,14 +23,18 @@ turbolang build examples/http-sqlite-api/main.tb -o todo-api
 ```
 
 Either way it opens (creating on first run) a `todos.db` file in the current
-directory, seeds two rows, and listens on <http://127.0.0.1:8080>.
+directory, inserts the two initial rows once, and listens on <http://127.0.0.1:8080>.
+
+Pass an optional port to run another instance: `./todo-api 9000` or
+`turbolang run examples/http-sqlite-api/main.tb -- 9000`. Use a separate working
+directory for an independent database.
 
 ## Routes
 
 | Method | Path      | Description                                   |
 |--------|-----------|-----------------------------------------------|
 | GET    | `/todos`  | Returns all todos as a JSON array.            |
-| POST   | `/todos`  | Body is the todo title (plain text). Inserts it and returns the created row as JSON. |
+| POST   | `/todos`  | Body is the todo title (plain text). Inserts it and returns an acknowledgement with the saved title. |
 
 ## Try it with curl
 
@@ -85,7 +89,7 @@ sqlite_finalize(ins)
 
 Failures surface as `Result` errors carrying the SQLite error message, so
 nothing panics — the handlers turn any error into a JSON `{"error": ...}`
-response.
+response with HTTP 500. Startup failures exit before listening.
 
 Response strings are encoded by `to_json` / `to_json_array`, including quotes,
 backslashes, Unicode and non-NUL control characters. Embedded NUL bytes remain
@@ -102,3 +106,7 @@ cargo test -p turbo-cli --manifest-path turbo/Cargo.toml --test http_sqlite_api
 
 They use temporary databases and isolated ports. The serializer-only test also
 runs on Windows; HTTP tests wait for native Windows networking support.
+
+For the concurrent Linux smoke, run
+`python3 examples/http-sqlite-api/smoke_concurrent.py turbo/target/release/turbolang`
+from the repository root. It checks interleaved reads and writes, a locked database, recovery, and exact row equality after restart in JIT and AOT.

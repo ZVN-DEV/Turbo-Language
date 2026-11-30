@@ -1,6 +1,6 @@
 # Turbo Examples
 
-Runnable example projects demonstrating real-world Turbo code. Each can be run directly with `turbolang run`.
+Runnable projects for the native compiler. Most run directly with `turbolang run`; the desktop and embedding examples include host build instructions.
 
 ## Start here
 
@@ -15,6 +15,8 @@ turbolang run examples/web-dashboard/main.tb
 
 | Example | Description | Key Features |
 |---------|-------------|--------------|
+| [labels12](./labels12/) | Edition 2027 CLI | File arguments, fallible UTF-8 reads and byte-limited previews |
+| [linux-quote](./linux-quote/) | Linux desktop app | Qt Widgets host, embedded Turbo pricing rules, offscreen UI checks |
 | [bokjoy-orders](./bokjoy-orders/) | TypeScript-like real-workload dogfood: order normalization | 2027 edition, standalone batch worker, frozen JavaScript oracle, full-row parity and diagnostic measurements |
 | [web-dashboard](./web-dashboard/) | **Flagship demo: Interactive Web Dashboard** | HTML UI, multiple API endpoints, real-time benchmarks |
 | [todo-cli](./todo-cli/) | Task Manager | Structs, file I/O, string ops, for-in, if/else |

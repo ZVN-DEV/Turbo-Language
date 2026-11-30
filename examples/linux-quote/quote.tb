@@ -1,0 +1,20 @@
+@unsafe
+extern "C" {
+    fn host_quantity() -> i64
+    fn host_prefix(label: str) -> str
+}
+
+fn subtotal_cents(quantity: i64) -> i64 {
+    if quantity >= 10 { quantity * 675 } else { quantity * 750 }
+}
+
+fn quote_total() -> i64 {
+    subtotal_cents(host_quantity())
+}
+
+fn quote_caption() -> str {
+    let cents = subtotal_cents(host_quantity())
+    let remainder = cents % 100
+    let fraction = if remainder < 10 { "0" + to_str(remainder) } else { to_str(remainder) }
+    host_prefix("quote_total") + to_str(cents / 100) + "." + fraction
+}

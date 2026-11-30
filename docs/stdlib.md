@@ -102,6 +102,20 @@ print("Home directory: {home}")
 
 Returns the value of an environment variable as a string. Returns an empty string if the variable is not set.
 
+An Edition 2027 CLI can match a file-read result directly:
+
+```turbo
+function show(path: string): void {
+  match try_read_file(path) {
+    ok(text) => print(text)
+    err(message) => {
+      print(`Read failed: ${message}`);
+      exit(1 as i64);
+    }
+  }
+}
+```
+
 ### args
 
 ```turbo
@@ -288,7 +302,9 @@ let words = split("hello world", " ")
 let letters = "A🍋".split("")     // ["", "A", "🍋", ""] on native targets
 ```
 
-Splits a string by a separator and returns an array of substrings. In native
+Splits a string by a separator and returns an array of substrings. A trailing
+separator produces an empty final field: `"x\n".split("\n")` gives `["x", ""]`,
+and `"".split("\n")` gives `[""]`. In native
 Turbo, an empty separator splits at Unicode scalar boundaries and keeps an
 empty string at each end. An empty input with an empty separator yields
 `["", ""]`. To visit characters one at a time, Edition 2027 native source

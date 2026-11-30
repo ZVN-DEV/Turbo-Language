@@ -154,7 +154,7 @@ mod http {
         let binary = dir.join("api");
         let example =
             std::fs::read_to_string(repo().join("examples/http-sqlite-api/main.tb")).unwrap();
-        assert_eq!(example.matches("http_server(8080)").count(), 1);
+        assert_eq!(example.matches("http_server(port)").count(), 1);
         let ready_path = format!(
             "/__turbo_ready_{}",
             dir.file_name().unwrap().to_str().unwrap()
@@ -164,18 +164,19 @@ mod http {
             // collision, never a compiler failure or a business-logic assertion.
             let reservation = TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let port = reservation.local_addr().unwrap().port();
-            let listener = format!("http_server({port})\n    route(app, \"GET\", \"{ready_path}\", |req: str| -> str {{ respond_json(200, \"true\") }})");
-            std::fs::write(&source, example.replace("http_server(8080)", &listener)).unwrap();
+            let listener = format!("http_server(port)\n    route(app, \"GET\", \"{ready_path}\", |req: str| -> str {{ respond_json(200, \"true\") }})");
+            std::fs::write(&source, example.replace("http_server(port)", &listener)).unwrap();
             if aot {
                 build(&source, &binary);
             }
-            let command = if aot {
+            let mut command = if aot {
                 Command::new(&binary)
             } else {
                 let mut c = compiler();
                 c.arg("run").arg(&source);
                 c
             };
+            command.arg(port.to_string());
             drop(reservation);
             if let Some(server) = start(command, dir, port, &ready_path) {
                 return (server, port);
@@ -209,6 +210,7 @@ mod http {
         let (_restarted, port) = launch(aot, dir.path());
         let (status, list) = request(port, "GET", "/todos", "").unwrap();
         assert_eq!(status, 200);
+        assert_eq!(list.as_array().unwrap().len(), 2 + inserted.len());
         for row in inserted {
             assert!(list.as_array().unwrap().contains(&row));
         }

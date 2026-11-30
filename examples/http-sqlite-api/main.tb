@@ -19,80 +19,94 @@
 struct Todo { id: i64, title: str, done: i64 }
 struct ApiError { error: str }
 
+fn db_failure(message: str) -> str {
+    respond_json(500, to_json(ApiError { error: message }))
+}
+
 // Build the JSON array of all todos, ordered by id.
 fn list_todos(db: i64) -> str {
     match sqlite_prepare(db, "SELECT id, title, done FROM todos ORDER BY id") {
         ok(stmt) => {
             let mut todos: [Todo] = []
-            while sqlite_step(stmt) == 1 {
+            let mut step = sqlite_step(stmt)
+            while step == 1 {
                 let id = sqlite_column_int(stmt, 0)
                 let title = sqlite_column_str(stmt, 1)
                 let done = sqlite_column_int(stmt, 2)
                 todos.push(Todo { id: id, title: title, done: done })
+                step = sqlite_step(stmt)
             }
             sqlite_finalize(stmt)
-            to_json_array(todos)
+            if step == 0 { respond_json(200, to_json_array(todos)) } else { db_failure("read failed") }
         }
-        err(e) => to_json(ApiError { error: e })
+        err(e) => db_failure(e)
     }
 }
 
-// Insert a new todo with the given title. Returns the created row as JSON.
+// Insert a new todo and acknowledge the title after the write succeeds.
 fn add_todo(db: i64, title: str) -> str {
     match sqlite_prepare(db, "INSERT INTO todos (title, done) VALUES (?, 0)") {
         ok(stmt) => {
-            sqlite_bind_str(stmt, 1, title)
-            let rc = sqlite_step(stmt)
+            let rc = if sqlite_bind_str(stmt, 1, title) == 0 { sqlite_step(stmt) } else { -1 }
             sqlite_finalize(stmt)
             if rc == 0 {
                 // `ok` is a reserved identifier, so keep the fixed envelope
                 // here and let the JSON serializer encode all user content.
-                "\{\"ok\":true,\"title\":" + to_json(title) + "\}"
+                respond_json(201, "\{\"ok\":true,\"title\":" + to_json(title) + "\}")
             } else {
-                to_json(ApiError { error: "insert failed" })
+                db_failure("insert failed")
             }
         }
-        err(e) => to_json(ApiError { error: e })
+        err(e) => db_failure(e)
     }
 }
 
 fn seed(db: i64) -> i64 ! str {
     sqlite_exec(db, "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")?
-    sqlite_exec(db, "INSERT INTO todos (title, done) VALUES ('learn turbo', 1)")?
-    sqlite_exec(db, "INSERT INTO todos (title, done) VALUES ('ship sqlite builtin', 0)")?
+    sqlite_exec(db, "INSERT INTO todos (id, title, done) VALUES (1, 'learn turbo', 1), (2, 'ship sqlite builtin', 0) ON CONFLICT(id) DO NOTHING")?
     ok(0)
 }
 
 // Wire up the routes and start serving. Kept as its own function so the route
 // handler closures sit at a function's top level (the codegen pre-compiles
 // route closures per function body).
-fn serve(db: i64) {
-    let app = http_server(8080)
+fn serve(db: i64, port: i64) {
+    let app = http_server(port)
 
     route(app, "GET", "/todos", |req: str| -> str {
-        respond_json(200, list_todos(db))
+        list_todos(db)
     })
 
     route(app, "POST", "/todos", |req: str| -> str {
         let title = request_body(req)
-        respond_json(201, add_todo(db, title))
+        add_todo(db, title)
     })
 
-    print("listening on http://127.0.0.1:8080")
+    print("listening on http://127.0.0.1:{port}")
     print("  GET  /todos")
     print("  POST /todos   (body = todo title)")
     http_listen(app)
 }
 
 fn main() {
+    let argv = args()
+    let mut port = 8080
+    if len(argv) > 1 { panic("usage: todo-api [PORT]") }
+    if len(argv) == 1 {
+        match str_to_int(argv[0]) {
+            ok(value) => { port = value }
+            err(e) => panic("expected a port between 1 and 65535")
+        }
+        if port < 1 || port > 65535 { panic("expected a port between 1 and 65535") }
+    }
     match sqlite_open("todos.db") {
         ok(db) => {
             match seed(db) {
-                ok(v) => print("database ready")
-                err(e) => print("seed error: {e}")
+                ok(v) => serve(db, port)
+                err(e) => panic("seed error: {e}")
             }
-            serve(db)
+            let _closed = sqlite_close(db)
         }
-        err(e) => print("failed to open database: {e}")
+        err(e) => panic("failed to open database: {e}")
     }
 }

@@ -59,6 +59,12 @@ turbolang run
 Because the project manifest selects edition 2027, you do not need to pass
 `--edition 2027` inside this project.
 
+For a CLI that reads a filename, specify the entry point when forwarding
+arguments. From the project directory, run `turbolang run src/main.tb -- labels.txt`.
+The program sees `["labels.txt"]` in `args()`. With the entry point omitted,
+the CLI treats the first positional argument as a Turbo source file.
+The [label preview CLI](../examples/labels12/) shows a complete project.
+
 For a standalone file outside a project, pass the edition explicitly:
 
 ```bash

@@ -19,6 +19,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Fixed
 
+- The HTTP + SQLite example preserves its seed rows across restarts and returns
+  HTTP 500 for failed reads and writes. Its JIT and native smoke test covers
+  concurrent clients and recovery after a database lock.
+
 - Native JIT and AOT preserve unsigned values through division, remainder,
   comparisons, function calls, arrays, and optional payloads. High-bit
   `u64` values print as unsigned decimal numbers.
