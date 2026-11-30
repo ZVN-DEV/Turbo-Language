@@ -36,9 +36,9 @@ turbolang --version
 command -v turbo-lsp
 ```
 
-Turbo 0.17.0 includes the **experimental 2027 edition**. To try it with the binaries
-from this candidate or a source build, check that `turbolang --version` reports
-0.17.0. Existing projects without an edition setting use the 2026 surface.
+Turbo 0.17.0 includes the **experimental 2027 edition**. Download the compiler
+and language server from the [0.17.0 release](https://github.com/ZVN-DEV/Turbo-Language/releases/tag/v0.17.0)
+or build them from source. Existing projects without an edition setting use the 2026 surface.
 
 > **Prerequisite:** `turbolang build` (AOT) links the C runtime, so it needs a C compiler (`cc`) on your `PATH` — Xcode Command Line Tools on macOS, `gcc`/`clang` on Linux. `turbolang run` (JIT) has no such requirement.
 

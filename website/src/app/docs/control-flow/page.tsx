@@ -79,7 +79,7 @@ fn main() {
         String loops in Edition 2027
       </h2>
       <p className="mb-4">
-        The unreleased native compiler visits one Unicode scalar per iteration.
+        Turbo 0.17.0 visits one Unicode scalar per iteration in native string loops.
         An empty string runs zero iterations. You can break as soon as you find
         the character you need.
       </p>

@@ -19,8 +19,8 @@ The 2027 snippets and highlighting are Turbo-specific. They are meant to match
 Turbo's TypeScript-like edition surface, not to imply that arbitrary JavaScript
 or TypeScript code is accepted.
 
-The experimental 2027 compiler/LSP is currently unreleased: build both from the
-matching source checkout, then select `edition = "2027"` in `turbo.toml`.
+Install the Turbo 0.17.0 compiler and language server, then select
+`edition = "2027"` in `turbo.toml` to use the experimental edition.
 The `ts...` prefixes do not change a file's edition; unversioned files remain 2026.
 
 ## Requirements

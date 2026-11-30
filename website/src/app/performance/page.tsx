@@ -96,7 +96,7 @@ export default function PerformancePage() {
             Where a string loop pays off
           </h2>
           <p className="max-w-3xl leading-relaxed text-gray-400">
-            On the same catalog, the unreleased native string loop built 16-byte
+            On the same catalog, the native string loop built 16-byte
             UTF-8 previews in 105.7 ms versus 149.1 ms with a split array. The
             loop could stop at the byte limit. For a full count and endpoint
             lookup, splitting and indexing won at 105.6 ms versus 124.9 ms.
