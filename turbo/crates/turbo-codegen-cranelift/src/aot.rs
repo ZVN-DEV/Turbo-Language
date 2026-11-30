@@ -122,6 +122,7 @@ pub fn aot_compile(
     };
 
     let ptr_type = isa.pointer_type();
+    let (cc_cmd, cc_args) = resolve_cross_compiler(target, isa.triple())?;
 
     let obj_builder = ObjectBuilder::new(
         isa,
@@ -182,8 +183,6 @@ pub fn aot_compile(
             message: format!("failed to write allocation observer: {e}"),
         })?;
     }
-
-    let (cc_cmd, cc_args) = resolve_cross_compiler(target)?;
 
     // Windows AOT needs a C compiler/linker driver (clang by default) to build
     // the runtime and link the .exe. Probe it up front so a missing toolchain
@@ -389,7 +388,26 @@ fn default_native_cc() -> String {
 }
 
 /// Determine the C compiler + flags for a given target.
-fn resolve_cross_compiler(target: Option<&str>) -> Result<(String, Vec<String>), CodegenError> {
+fn resolve_cross_compiler(
+    target: Option<&str>,
+    object_target: &target_lexicon::Triple,
+) -> Result<(String, Vec<String>), CodegenError> {
+    use target_lexicon::{Architecture, OperatingSystem};
+
+    // Under Rosetta, cc may default to arm64 even though Cranelift emits x86_64.
+    if matches!(
+        object_target.operating_system,
+        OperatingSystem::Darwin | OperatingSystem::MacOSX { .. }
+    ) {
+        let arch = match object_target.architecture {
+            Architecture::X86_64 => Some("x86_64"),
+            Architecture::Aarch64(_) => Some("arm64"),
+            _ => None,
+        };
+        if let Some(arch) = arch {
+            return Ok((default_native_cc(), vec!["-arch".into(), arch.into()]));
+        }
+    }
     let target = match target {
         None => return Ok((default_native_cc(), vec![])),
         Some(t) => t,
@@ -701,6 +719,20 @@ fn is_valid_lib_name(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn macos_linker_matches_the_emitted_object_architecture() {
+        for (triple, arch) in [
+            ("x86_64-apple-darwin", "x86_64"),
+            ("aarch64-apple-darwin", "arm64"),
+        ] {
+            let object = triple.parse().unwrap();
+            for requested in [None, Some(triple)] {
+                let (_, args) = resolve_cross_compiler(requested, &object).unwrap();
+                assert_eq!(args, ["-arch", arch]);
+            }
+        }
+    }
 
     #[test]
     fn rejects_injection_in_link_name() {

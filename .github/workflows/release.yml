@@ -53,17 +53,14 @@ jobs:
           cargo build --release --target ${{ matrix.target }} -p turbo-lsp
 
       - name: Smoke test
-        if: matrix.target != 'x86_64-apple-darwin'
         run: ./turbo/target/${{ matrix.target }}/release/turbolang --version
 
       - name: Smoke test - compile and run (JIT)
-        if: matrix.target != 'x86_64-apple-darwin'
         run: |
           echo 'fn main() { print("turbo works") }' > /tmp/test.tb
           ./turbo/target/${{ matrix.target }}/release/turbolang run /tmp/test.tb
 
       - name: Smoke test - AOT build
-        if: matrix.target != 'x86_64-apple-darwin'
         run: |
           ./turbo/target/${{ matrix.target }}/release/turbolang build /tmp/test.tb -o /tmp/test_aot
           /tmp/test_aot

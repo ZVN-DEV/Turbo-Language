@@ -33,6 +33,9 @@ with `turbolang init` select 2027 in their manifest.
 
 ### Fixed
 
+- On Apple Silicon, running the Intel compiler under Rosetta now builds Intel
+  executables even when the system C compiler defaults to ARM64.
+
 - Native AOT `str_to_int` now rejects signed 64-bit overflow and leading
   whitespace, matching JIT behavior when parsing IDs and other decimal input.
 
