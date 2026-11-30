@@ -391,6 +391,17 @@ pub(crate) extern "C" fn rt_print_str(s: *const u8) {
     }
 }
 
+pub(crate) extern "C" fn rt_eprintln(s: *const u8) {
+    use std::io::Write;
+
+    let mut stderr = std::io::stderr().lock();
+    if !s.is_null() {
+        let message = unsafe { std::ffi::CStr::from_ptr(s.cast()) };
+        let _ = stderr.write_all(message.to_bytes());
+    }
+    let _ = stderr.write_all(b"\n");
+}
+
 pub(crate) extern "C" fn rt_print_i64(n: i64) {
     println!("{}", n);
 }

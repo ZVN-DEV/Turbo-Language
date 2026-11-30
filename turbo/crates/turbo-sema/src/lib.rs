@@ -1070,6 +1070,20 @@ fn main() { double("hello") }"#,
     }
 
     #[test]
+    fn eprintln_requires_one_string() {
+        assert_no_errors(r#"fn main() { eprintln("hello") }"#);
+        for (call, code) in [
+            ("eprintln()", ErrorCode::E0513),
+            (r#"eprintln("a", "b")"#, ErrorCode::E0513),
+            ("eprintln(42)", ErrorCode::E0133),
+        ] {
+            let errors = check_source(&format!("fn main() {{ {call} }}"));
+            assert_eq!(errors.len(), 1, "{call}: {errors:?}");
+            assert_eq!(errors[0].code, code, "{call}");
+        }
+    }
+
+    #[test]
     fn test_panic_too_many_args() {
         assert_has_error(
             r#"fn main() { panic("a", "b") }"#,

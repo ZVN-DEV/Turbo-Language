@@ -30,7 +30,7 @@ function printLabels(contents: string): void {
 function main(): void {
   const argv = args();
   if (argv.length !== 1) {
-    print("Usage: labels12 <filename>");
+    eprintln("Usage: labels12 <filename>");
     exit(2 as i64);
   }
 
@@ -38,7 +38,7 @@ function main(): void {
   match try_read_file(filename) {
     ok(contents) => printLabels(contents)
     err(message) => {
-      print(`labels12: ${message}`);
+      eprintln(`labels12: ${message}`);
       exit(1 as i64);
     }
   }

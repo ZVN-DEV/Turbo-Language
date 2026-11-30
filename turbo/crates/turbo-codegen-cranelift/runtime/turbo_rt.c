@@ -35,6 +35,7 @@
 #define _DARWIN_C_SOURCE
 #endif
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -597,6 +598,10 @@ void rt_print_str(const char *s) {
         printf("%s\n", s);
     else
         printf("\n");
+}
+
+void rt_eprintln(const char *s) {
+    fprintf(stderr, "%s\n", s ? s : "");
 }
 
 void rt_print_i64(long long n) {
@@ -1759,9 +1764,12 @@ void *rt_str_to_int(const char *s) {
         memcpy(buf, msg, strlen(msg) + 1);
         return rt_result_err((long long)(intptr_t)buf);
     }
+    // Match Rust's decimal i64 parser: optional sign, then an ASCII digit.
+    const char *digits = (*s == '+' || *s == '-') ? s + 1 : s;
     char *endptr;
+    errno = 0;
     long long val = strtoll(s, &endptr, 10);
-    if (endptr == s || *endptr != '\0') {
+    if (*digits < '0' || *digits > '9' || *endptr != '\0' || errno == ERANGE) {
         const char *prefix = "cannot parse '";
         const char *suffix = "' as integer";
         size_t len = strlen(prefix) + strlen(s) + strlen(suffix) + 1;

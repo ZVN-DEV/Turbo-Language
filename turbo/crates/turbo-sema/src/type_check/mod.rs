@@ -44,6 +44,7 @@ mod stmt;
 /// undefined call.
 pub(crate) const BUILTIN_FNS: &[&str] = &[
     "print",
+    "eprintln",
     "panic",
     "assert",
     "assert_eq",

@@ -1,0 +1,16 @@
+// Decimal parsing must reject invalid ID text rather than clamp to an endpoint.
+fn parsed(text: str) -> str {
+    match str_to_int(text) {
+        ok(value) => to_str(value)
+        err(message) => "invalid"
+    }
+}
+fn main() {
+    assert(parsed("9223372036854775807") == "9223372036854775807")
+    assert(parsed("-9223372036854775808") == "-9223372036854775808")
+    assert(parsed("9223372036854775808") == "invalid")
+    assert(parsed("-9223372036854775809") == "invalid")
+    assert(parsed(" 1") == "invalid")
+    assert(parsed("+12") == "12")
+    print("ok")
+}

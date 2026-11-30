@@ -10,8 +10,8 @@ def verify(command, status, output, directory):
     if result.returncode != status or (output is not None and result.stdout != output):
         raise RuntimeError(f"{command!r}: status={result.returncode}, "
                            f"stdout={result.stdout!r}, stderr={result.stderr!r}")
-    if status and not (result.stdout or result.stderr):
-        raise RuntimeError("expected a diagnostic")
+    if status and (result.stdout or not result.stderr):
+        raise RuntimeError(f"expected diagnostics only on stderr: {result!r}")
 
 
 def expected(text):

@@ -11,8 +11,9 @@
 //     turbolang run examples/http-sqlite-api/main.tb
 //
 // Routes:
-//     GET  /todos        -> JSON array of todos
-//     POST /todos        -> body is the todo title (plain text); inserts it
+//     GET  /todos                -> JSON array of todos
+//     POST /todos                -> body is the todo title (plain text); inserts it
+//     POST /todos/complete?id=2  -> marks the todo complete and returns it
 //
 // See README.md for curl commands.
 
@@ -61,6 +62,46 @@ fn add_todo(db: i64, title: str) -> str {
     }
 }
 
+fn complete_todo(db: i64, id: i64) -> str {
+    match sqlite_prepare(db, "UPDATE todos SET done = 1 WHERE id = ? RETURNING id, title, done") {
+        ok(stmt) => {
+            let step = if sqlite_bind_int(stmt, 1, id) == 0 { sqlite_step(stmt) } else { -1 }
+            let response = match step {
+                1 => {
+                    let todo = Todo {
+                        id: sqlite_column_int(stmt, 0),
+                        title: sqlite_column_str(stmt, 1),
+                        done: sqlite_column_int(stmt, 2)
+                    }
+                    // A returned row is available before SQLite finishes the write.
+                    if sqlite_step(stmt) == 0 {
+                        respond_json(200, to_json(todo))
+                    } else {
+                        db_failure("update failed")
+                    }
+                }
+                0 => respond_json(404, to_json(ApiError { error: "todo not found" }))
+                _ => db_failure("update failed")
+            }
+            sqlite_finalize(stmt)
+            response
+        }
+        err(e) => db_failure(e)
+    }
+}
+
+fn complete_todo_request(db: i64, req: str) -> str {
+    let id = match str_to_int(request_query(req, "id")) {
+        ok(value) => value
+        err(_) => 0
+    }
+    if id > 0 {
+        complete_todo(db, id)
+    } else {
+        respond_json(400, to_json(ApiError { error: "expected a positive integer todo id" }))
+    }
+}
+
 fn seed(db: i64) -> i64 ! str {
     sqlite_exec(db, "CREATE TABLE IF NOT EXISTS todos (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, done INTEGER NOT NULL DEFAULT 0)")?
     sqlite_exec(db, "INSERT INTO todos (id, title, done) VALUES (1, 'learn turbo', 1), (2, 'ship sqlite builtin', 0) ON CONFLICT(id) DO NOTHING")?
@@ -82,9 +123,14 @@ fn serve(db: i64, port: i64) {
         add_todo(db, title)
     })
 
+    route(app, "POST", "/todos/complete", |req: str| -> str {
+        complete_todo_request(db, req)
+    })
+
     print("listening on http://127.0.0.1:{port}")
     print("  GET  /todos")
     print("  POST /todos   (body = todo title)")
+    print("  POST /todos/complete?id=2")
     http_listen(app)
 }
 

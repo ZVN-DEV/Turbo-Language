@@ -11,7 +11,7 @@ turbolang build src/main.tb -o labels12
 ./labels12 labels.txt
 ```
 
-The three output lines are `12345678901`, an empty line, and `東京駅前`. Usage errors exit 2 and read failures exit 1. This example uses `print` for diagnostics, so consumers should check the exit code before using stdout.
+The three output lines are `12345678901`, an empty line, and `東京駅前`. Usage errors exit 2 and read failures exit 1. Diagnostics go to stderr. Stdout contains only label previews.
 
 From the repository root, run `python3 examples/labels12/smoke.py turbo/target/release/turbolang`. To repeat the same acceptance test against a fresh docs-only submission, append the path to its entry file.
 
@@ -25,7 +25,7 @@ Keep the reference implementation and smoke tests out of its initial context.
 > print the longest prefix that fits in 12 UTF-8 bytes, preserving whole Unicode
 > scalars. Preserve empty interior rows, handle an optional final newline, and
 > produce no output rows for an empty file. Report invalid invocations and read
-> failures. Save the first source before checking, building, or running it.
+> failures on stderr. Save the first source before checking, building, or running it.
 
 Record the compiler commit, model and reasoning setting, first source hash,
 diagnostics, and any edits required. Run the same acceptance harness against

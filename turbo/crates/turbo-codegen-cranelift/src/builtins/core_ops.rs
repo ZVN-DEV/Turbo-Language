@@ -117,6 +117,27 @@ pub(crate) fn compile_print<M: Module>(
     Ok(None)
 }
 
+pub(crate) fn compile_eprintln<M: Module>(
+    cx: &mut Ctx<'_, M>,
+    args: &[Spanned<Expr>],
+) -> Result<MaybeTyped, CodegenError> {
+    let [message] = args else {
+        return Err(CodegenError {
+            code: ErrorCode::E0513,
+            message: "eprintln() requires one argument".into(),
+        });
+    };
+    let Some((value, TurboTy::Str)) = compile_expr(cx, message)? else {
+        return Err(CodegenError {
+            code: ErrorCode::E0133,
+            message: "eprintln() expects str".into(),
+        });
+    };
+    cx.rt_call("rt_eprintln", &[value]);
+    release_expr_temp_if_needed(cx, value, &TurboTy::Str, message);
+    Ok(None)
+}
+
 pub(crate) fn compile_panic<M: Module>(
     cx: &mut Ctx<'_, M>,
     args: &[Spanned<Expr>],

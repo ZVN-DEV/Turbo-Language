@@ -206,6 +206,19 @@ mod http {
             assert_eq!(last["done"], 0);
             inserted.push(last);
         }
+        let target = &mut inserted[0];
+        target["done"] = json!(1);
+        let path = format!("/todos/complete?id={}", target["id"]);
+        for _ in 0..2 {
+            assert_eq!(
+                request(port, "POST", &path, "").unwrap(),
+                (200, target.clone())
+            );
+        }
+        assert_eq!(
+            request(port, "POST", "/todos/complete?id=9999", "").unwrap(),
+            (404, json!({"error": "todo not found"}))
+        );
         drop(server); // Abrupt shutdown also proves committed SQLite persistence.
         let (_restarted, port) = launch(aot, dir.path());
         let (status, list) = request(port, "GET", "/todos", "").unwrap();

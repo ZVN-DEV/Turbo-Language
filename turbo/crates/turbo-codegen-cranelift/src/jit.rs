@@ -148,6 +148,7 @@ fn build_jit_module(
 
 fn register_runtime_symbols(jit_builder: &mut JITBuilder) {
     jit_builder.symbol("rt_print_str", rt_print_str as *const u8);
+    jit_builder.symbol("rt_eprintln", rt_eprintln as *const u8);
     jit_builder.symbol("rt_print_i64", rt_print_i64 as *const u8);
     jit_builder.symbol("rt_print_u64", rt_print_u64 as *const u8);
     jit_builder.symbol("rt_print_f64", rt_print_f64 as *const u8);

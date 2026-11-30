@@ -7,6 +7,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 
+- `eprintln(message: str)` writes a line to stderr. CLI programs can report
+  errors while keeping stdout available for data and pipelines.
+- The HTTP + SQLite example supports completing a todo by ID. Retried requests
+  return the same completed row, including after a restart.
+
 - Native string loops yield one Unicode scalar at a time. Edition 2027 accepts
   `for (const ch of text)`, and the legacy spelling is `for ch in text`.
   Early exits stop the scan immediately.
@@ -18,6 +23,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
   measures the effect on an Edition 2027 application.
 
 ### Fixed
+
+- Native AOT `str_to_int` now rejects signed 64-bit overflow and leading
+  whitespace, matching JIT behavior when parsing IDs and other decimal input.
 
 - The HTTP + SQLite example preserves its seed rows across restarts and returns
   HTTP 500 for failed reads and writes. Its JIT and native smoke test covers

@@ -287,6 +287,7 @@ pub(crate) fn compile_module<M: Module>(
     // Declare runtime functions
     let mut rt_fns: HashMap<String, FuncId> = HashMap::new();
     declare_rt_fn(module, &mut rt_fns, "rt_print_str", &[ptr_type], None)?;
+    declare_rt_fn(module, &mut rt_fns, "rt_eprintln", &[ptr_type], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_i64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_u64", &[types::I64], None)?;
     declare_rt_fn(module, &mut rt_fns, "rt_print_f64", &[types::F64], None)?;

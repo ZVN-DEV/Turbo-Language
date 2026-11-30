@@ -93,6 +93,10 @@ void rt_print_str(const char *s) {
         printf("\n");
 }
 
+void rt_eprintln(const char *s) {
+    fprintf(stderr, "%s\n", s ? s : "");
+}
+
 void rt_print_i64(long long n) {
     printf("%lld\n", n);
 }

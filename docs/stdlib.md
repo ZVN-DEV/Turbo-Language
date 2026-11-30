@@ -29,6 +29,16 @@ strings: `print(2)` prints `2.0`, while `print(2 as i64)` prints `2`. This is Tu
 native numeric rendering, not JavaScript's `Number.toString` contract. Legacy
 integer programs retain their existing rendering.
 
+### eprintln
+
+```turbo
+eprintln("expected a filename")
+```
+
+Writes one string followed by a newline to standard error. Use it for CLI
+diagnostics when stdout carries data. Use interpolation to include other types.
+Available in source builds after v0.16.0.
+
 ### read_line
 
 ```turbo
@@ -73,12 +83,28 @@ fn main() {
     let r = try_read_file("config.toml")
     match r {
         ok(s)  => print("loaded {len(s)} bytes")
-        err(e) => print("could not read config: {e}")
+        err(e) => eprintln("could not read config: {e}")
     }
 }
 ```
 
+For a match arm that intentionally does nothing, write `err(_) => ()`. In a legacy expression, `{}` constructs an empty map.
+
 **Rule of thumb:** use `read_file` / `write_file` when a missing file is a bug you want to crash on. Use `try_read_file` / `try_write_file` when a missing file is a situation you want to recover from — that is, almost always, in real software.
+
+An Edition 2027 CLI can match a file-read result directly:
+
+```turbo
+function show(path: string): void {
+  match try_read_file(path) {
+    ok(text) => print(text)
+    err(message) => {
+      eprintln(`Read failed: ${message}`);
+      exit(1 as i64);
+    }
+  }
+}
+```
 
 ---
 
@@ -101,20 +127,6 @@ print("Home directory: {home}")
 ```
 
 Returns the value of an environment variable as a string. Returns an empty string if the variable is not set.
-
-An Edition 2027 CLI can match a file-read result directly:
-
-```turbo
-function show(path: string): void {
-  match try_read_file(path) {
-    ok(text) => print(text)
-    err(message) => {
-      print(`Read failed: ${message}`);
-      exit(1 as i64);
-    }
-  }
-}
-```
 
 ### args
 
@@ -404,7 +416,7 @@ match str_to_int("42") {
 }
 ```
 
-Parses a string into a 64-bit integer. Returns a `Result`: `ok(n)` on success, or `err(message)` if the string is not a valid integer. Pattern match to handle both cases. Together with `str_to_float`, this is the way to turn input text or file contents into numbers.
+Parses decimal digits with an optional leading `+` or `-`. Returns `ok(n)` for signed 64-bit integers and `err(message)` for out-of-range values, whitespace, or other invalid input.
 
 ### str_to_float
 
@@ -985,6 +997,8 @@ fn main() {
 | `sqlite_column_count` | `(stmt: i64) -> i64` | Returns the number of columns in the current result row. |
 | `sqlite_finalize` | `(stmt: i64) -> i64` | Releases a prepared statement. Call it when you're done with each statement. |
 
+The bind functions return zero on success or a SQLite error code on failure. For writes with `RETURNING`, keep stepping after reading the returned rows. A final step of zero confirms the statement finished. A final step of `-1` signals a failure, even if the statement already returned a row.
+
 > **Note — filesystem access.** `sqlite_open` reads and writes a real file on
 > disk, so it is disabled in the browser playground sandbox and unavailable on
 > the WASM target. A runnable end-to-end example lives in
@@ -1071,7 +1085,8 @@ route(app, "POST", "/api/echo", |req: str| -> str {
 })
 ```
 
-Registers a route handler for the given HTTP method and path. The handler receives the request as a string and must return a response string (use `respond_text`, `respond_html`, or `respond_json` to construct it).
+Registers a route handler for the given HTTP method and exact path. For a query such as `/todos/complete?id=2`, register
+`/todos/complete` and read `request_query(req, "id")` in the handler. The handler receives the request as a string and must return a response string (use `respond_text`, `respond_html`, or `respond_json` to construct it).
 
 ### http_listen
 
@@ -1153,7 +1168,7 @@ Returns the path portion of an HTTP request string.
 let query = request_query(req, "q")    // "turbo"
 ```
 
-Extracts the value of a query parameter from an HTTP request string by key.
+Returns the raw value of the query parameter, or an empty string when the key is absent. Percent escapes and `+` are preserved.
 
 ### request_header
 
@@ -1351,7 +1366,7 @@ Writes a 64-bit integer value to the given memory address.
 
 | Category | Functions |
 |----------|-----------|
-| **I/O** | `print`, `read_line`, `read_file`, `write_file`, `try_read_file`, `try_write_file` |
+| **I/O** | `print`, `eprintln`, `read_line`, `read_file`, `write_file`, `try_read_file`, `try_write_file` |
 | **Strings** | `len`, `trim`, `upper`, `lower`, `split`, `contains`, `starts_with`, `ends_with`, `replace`, `index_of`, `char_at`, `repeat`, `join`, `to_str`, `str_to_int`, `str_to_float`, `str_from_char`, `pad_left`, `pad_right` |
 | **Arrays** | `len`, `push`, `sort`, `slice` |
 | **Functional** | `map`, `filter`, `reduce` |

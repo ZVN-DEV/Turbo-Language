@@ -14,13 +14,13 @@ from threading import Barrier
 import time
 
 
-def request(port, title=None, status=None):
+def request(port, title=None, status=None, path="/todos"):
     conn = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
         if title is None:
-            conn.request("GET", "/todos")
+            conn.request("GET", path)
         else:
-            conn.request("POST", "/todos", title.encode(), {"Content-Type": "text/plain"})
+            conn.request("POST", path, title.encode(), {"Content-Type": "text/plain"})
         response = conn.getresponse()
         expected = status or (200 if title is None else 201)
         assert response.status == expected, (response.status, response.read())
@@ -90,6 +90,42 @@ def exercise(port):
     return rows
 
 
+def complete(port, todo_id, status=200):
+    return request(port, title="", status=status, path=f"/todos/complete?id={todo_id}")
+
+
+def exercise_completion(port, directory, rows):
+    # A reader can allow UPDATE ... RETURNING to yield a row, then prevent
+    # the write transaction from committing. Success requires a committed update.
+    target = rows[-1]
+    with closing(sqlite3.connect(directory / "todos.db")) as reader:
+        reader.execute("BEGIN")
+        reader.execute("SELECT done FROM todos WHERE id=?", (target["id"],)).fetchone()
+        assert complete(port, target["id"], 500)["error"]
+    assert request(port) == rows
+
+    for path in ("/todos/complete", "/todos/complete?id=0", "/todos/complete?id=12x",
+                 "/todos/complete?id=-1", "/todos/complete?id=9223372036854775808"):
+        assert request(port, title="", status=400, path=path)["error"]
+    assert complete(port, 999999, 404)["error"]
+    assert request(port) == rows
+
+    # Two clients retry the same ID while two others complete different rows.
+    selected = [target, target, rows[2], rows[3]]
+    barrier = Barrier(len(selected), timeout=5)
+
+    def finish(row):
+        barrier.wait()
+        assert complete(port, row["id"]) == dict(row, done=1)
+
+    with ThreadPoolExecutor(max_workers=len(selected)) as pool:
+        list(pool.map(finish, selected))
+    ids = {row["id"] for row in selected}
+    expected = [dict(row, done=1) if row["id"] in ids else row for row in rows]
+    assert request(port) == expected
+    return expected
+
+
 def run(compiler, mode):
     with TemporaryDirectory(prefix="turbo-todos-") as tmp:
         directory = Path(tmp)
@@ -107,12 +143,13 @@ def run(compiler, mode):
                 db.execute("BEGIN EXCLUSIVE")
                 assert request(port, status=500)["error"]
                 assert request(port, title="waiting for the database", status=500)["error"]
-            rows = exercise(port)
+            rows = exercise_completion(port, directory, exercise(port))
         with server(command, directory) as port:
             restored = request(port)
             assert restored == rows, restored
+            assert complete(port, rows[-1]["id"]) == rows[-1]
         print(f"{mode}: four waves of 2 POSTs and 2 GETs passed, locked GET and POST "
-              f"returned 500, all {len(rows)} rows matched after restart")
+              f"returned 500, completion/retry/rollback verified, all {len(rows)} rows matched after restart")
 
 
 if __name__ == "__main__":

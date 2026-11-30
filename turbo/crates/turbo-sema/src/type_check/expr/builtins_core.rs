@@ -628,6 +628,25 @@ impl Checker {
         args: &[Spanned<Expr>],
         callee: &Spanned<Expr>,
     ) -> Option<Ty> {
+        if name == "eprintln" {
+            let [message] = args else {
+                self.error(
+                    ErrorCode::E0513,
+                    format!("eprintln() takes exactly 1 argument, got {}", args.len()),
+                    callee.span.clone(),
+                );
+                return Some(Ty::Error);
+            };
+            let ty = self.check_expr(message);
+            if !ty.is_error() && ty != Ty::Str {
+                self.error(
+                    ErrorCode::E0133,
+                    format!("eprintln() expects str, found `{ty}`"),
+                    message.span.clone(),
+                );
+            }
+            return Some(Ty::Unit);
+        }
         if name == "read_line" {
             if !args.is_empty() {
                 self.error(

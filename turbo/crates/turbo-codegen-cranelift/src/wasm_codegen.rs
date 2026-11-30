@@ -1659,6 +1659,7 @@ impl CEmitter {
                     format!("rt_print_str({args_joined})")
                 }
             }
+            "eprintln" => format!("rt_eprintln({args_joined})"),
             "println" => {
                 if args.is_empty() {
                     "rt_print_str(\"\")".to_string()
@@ -3077,6 +3078,7 @@ impl CEmitter {
         // Runtime function declarations
         writeln!(&mut output, "/* Runtime function declarations */").unwrap();
         writeln!(&mut output, "void rt_print_str(const char *s);").unwrap();
+        writeln!(&mut output, "void rt_eprintln(const char *s);").unwrap();
         writeln!(&mut output, "void rt_print_i64(long long n);").unwrap();
         writeln!(&mut output, "void rt_print_f64(double n);").unwrap();
         writeln!(&mut output, "void rt_print_bool(char b);").unwrap();
@@ -3299,6 +3301,12 @@ pub fn generate_c(module: &turbo_ast::Module) -> Result<String, CodegenError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn eprintln_calls_the_stderr_runtime() {
+        let c = compile_to_c(r#"fn main() { eprintln("warning") }"#);
+        assert!(turbo_main_body(&c).contains(r#"rt_eprintln("warning");"#));
+    }
 
     #[test]
     fn wasm_rejects_string_iteration_even_through_an_array_binding() {

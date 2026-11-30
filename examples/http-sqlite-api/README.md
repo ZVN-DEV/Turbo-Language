@@ -35,6 +35,7 @@ directory for an independent database.
 |--------|-----------|-----------------------------------------------|
 | GET    | `/todos`  | Returns all todos as a JSON array.            |
 | POST   | `/todos`  | Body is the todo title (plain text). Inserts it and returns an acknowledgement with the saved title. |
+| POST   | `/todos/complete?id=2` | Marks the todo with the given `id` complete. Returns HTTP 200 and the todo as JSON, including `done: 1`, on every successful request. Returns HTTP 404 for a missing todo and HTTP 400 if `id` is missing or is invalid. |
 
 ## Try it with curl
 
@@ -57,6 +58,17 @@ List again — the new row has been persisted to SQLite:
 ```bash
 curl -s http://127.0.0.1:8080/todos
 # [ ... ,{"id":3,"title":"write the README","done":0}]
+```
+
+Mark the todo complete by passing its positive 64-bit integer ID in the query
+string. The request needs no body. Repeat it to get the same response.
+
+```bash
+curl -s -X POST 'http://127.0.0.1:8080/todos/complete?id=3'
+# {"id":3,"title":"write the README","done":1}
+
+curl -si -X POST 'http://127.0.0.1:8080/todos/complete?id=9999'
+# HTTP 404 with {"error":"todo not found"}
 ```
 
 Because the data lives in `todos.db`, it survives restarts. Delete the file to
@@ -87,6 +99,11 @@ sqlite_step(ins)
 sqlite_finalize(ins)
 ```
 
+The completion handler binds the `id` with `sqlite_bind_int` and uses a single
+`UPDATE ... RETURNING` statement to set `done` and read the updated row. A
+statement that finishes without a row produces a 404. When a row is returned,
+the handler steps the statement through completion before sending a 200.
+
 Failures surface as `Result` errors carrying the SQLite error message, so
 nothing panics — the handlers turn any error into a JSON `{"error": ...}`
 response with HTTP 500. Startup failures exit before listening.
@@ -109,4 +126,7 @@ runs on Windows; HTTP tests wait for native Windows networking support.
 
 For the concurrent Linux smoke, run
 `python3 examples/http-sqlite-api/smoke_concurrent.py turbo/target/release/turbolang`
-from the repository root. It checks interleaved reads and writes, a locked database, recovery, and exact row equality after restart in JIT and AOT.
+from the repository root. It checks interleaved reads and writes, simultaneous
+completion requests for the same todo, invalid and missing IDs, and a write
+that fails at commit. After a forced restart it verifies every saved row in
+both JIT and native AOT.

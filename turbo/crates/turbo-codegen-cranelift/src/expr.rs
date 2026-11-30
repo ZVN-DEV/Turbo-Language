@@ -4239,6 +4239,7 @@ fn compile_call<M: Module>(
 
     match name.as_str() {
         "print" => compile_print(cx, args),
+        "eprintln" => compile_eprintln(cx, args),
         "panic" => compile_panic(cx, args),
         "assert" => compile_assert(cx, args),
         "assert_eq" => compile_assert_eq(cx, args, false),

@@ -12,7 +12,7 @@ pub struct StdlibModule {
 pub const STDLIB_MODULES: &[StdlibModule] = &[
     StdlibModule {
         path: "std/io",
-        functions: &["print", "read_line", "read_file", "write_file"],
+        functions: &["print", "eprintln", "read_line", "read_file", "write_file"],
     },
     StdlibModule {
         path: "std/string",
