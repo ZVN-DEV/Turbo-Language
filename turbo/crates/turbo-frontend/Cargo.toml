@@ -1,6 +1,6 @@
 [package]
 name = "turbo-frontend"
-version = "0.16.0"
+version = "0.17.0"
 edition = "2021"
 rust-version.workspace = true
 description.workspace = true
@@ -10,7 +10,7 @@ repository.workspace = true
 homepage.workspace = true
 
 [dependencies]
-turbo-ast = { version = "0.16.0", path = "../turbo-ast" }
-turbo-lexer = { version = "0.16.0", path = "../turbo-lexer" }
-turbo-parser = { version = "0.16.0", path = "../turbo-parser" }
-turbo-sema = { version = "0.16.0", path = "../turbo-sema" }
+turbo-ast = { version = "0.17.0", path = "../turbo-ast" }
+turbo-lexer = { version = "0.17.0", path = "../turbo-lexer" }
+turbo-parser = { version = "0.17.0", path = "../turbo-parser" }
+turbo-sema = { version = "0.17.0", path = "../turbo-sema" }

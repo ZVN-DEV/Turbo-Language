@@ -37,7 +37,7 @@ eprintln("expected a filename")
 
 Writes one string followed by a newline to standard error. Use it for CLI
 diagnostics when stdout carries data. Use interpolation to include other types.
-Available in source builds after v0.16.0.
+Available in Turbo 0.17.0.
 
 ### read_line
 

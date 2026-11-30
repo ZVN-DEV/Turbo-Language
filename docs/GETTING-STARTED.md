@@ -2,9 +2,9 @@
 
 This guide walks through the current source-build workflow for the experimental 2027 edition.
 
-The 2027 edition is **unreleased and experimental**. It is available in this
-checkout through `turbolang init`, `turbo.toml`, and `--edition 2027`. Published
-package-manager releases may still use only the stable 2026 surface.
+The 2027 edition is **experimental in Turbo 0.17.0**. Use the 0.17.0 binaries
+or build this checkout to follow the guide. Select the edition through
+`turbolang init`, `turbo.toml`, or `--edition 2027`.
 
 ---
 

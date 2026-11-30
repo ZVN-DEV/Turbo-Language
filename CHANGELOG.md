@@ -5,8 +5,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-11-29
+
+This version adds the experimental TypeScript-familiar 2027 edition and
+keeps existing unversioned projects on the 2026 edition. New projects created
+with `turbolang init` select 2027 in their manifest.
+
 ### Added
 
+- Edition 2027 includes native byte buffers and typed views for binary data.
+  See the [getting-started guide](docs/GETTING-STARTED.md) and
+  [memory-control reference](docs/MEMORY-CONTROL.md).
 - `eprintln(message: str)` writes a line to stderr. CLI programs can report
   errors while keeping stdout available for data and pipelines.
 - The HTTP + SQLite example supports completing a todo by ID. Retried requests

@@ -36,10 +36,9 @@ turbolang --version
 command -v turbo-lsp
 ```
 
-The TypeScript-familiar 2027 edition described below is **unreleased and
-experimental**. Use the source build from this checkout to try it. Published
-release artifacts, package managers, and signed installers may still expose only
-the stable 2026 surface until a release note says otherwise.
+Turbo 0.17.0 includes the **experimental 2027 edition**. To try it with the binaries
+from this candidate or a source build, check that `turbolang --version` reports
+0.17.0. Existing projects without an edition setting use the 2026 surface.
 
 > **Prerequisite:** `turbolang build` (AOT) links the C runtime, so it needs a C compiler (`cc`) on your `PATH` — Xcode Command Line Tools on macOS, `gcc`/`clang` on Linux. `turbolang run` (JIT) has no such requirement.
 
@@ -220,7 +219,7 @@ function main(): void {
 ```
 
 This surface is checked by edition fixtures in the source tree, but it remains
-unreleased and experimental. Advanced memory-control features such as borrowed
+experimental in 0.17.0. Advanced memory-control features such as borrowed
 views, regions, and no-allocation kernels are roadmap items, not current 2027
 syntax.
 

@@ -2,7 +2,7 @@
     "name": "turbo-lang",
     "displayName": "Turbo Language",
     "description": "Syntax highlighting, snippets, formatting, and full language support (diagnostics, hover, go-to-definition, completions) for the Turbo programming language",
-    "version": "0.16.0",
+    "version": "0.17.0",
     "publisher": "zvndev",
     "license": "MIT",
     "repository": {

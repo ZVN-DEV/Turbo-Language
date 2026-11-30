@@ -1281,11 +1281,11 @@ dependencies = [
 
 [[package]]
 name = "turbo-ast"
-version = "0.16.0"
+version = "0.17.0"
 
 [[package]]
 name = "turbo-cli"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "ariadne",
  "clap",
@@ -1308,7 +1308,7 @@ dependencies = [
 
 [[package]]
 name = "turbo-codegen-cranelift"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "cranelift",
  "cranelift-codegen",
@@ -1328,7 +1328,7 @@ dependencies = [
 
 [[package]]
 name = "turbo-formatter"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "proptest",
  "turbo-ast",
@@ -1338,7 +1338,7 @@ dependencies = [
 
 [[package]]
 name = "turbo-frontend"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "turbo-ast",
  "turbo-lexer",
@@ -1348,14 +1348,14 @@ dependencies = [
 
 [[package]]
 name = "turbo-lexer"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "logos",
 ]
 
 [[package]]
 name = "turbo-lsp"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "lsp-server",
  "lsp-types",
@@ -1370,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "turbo-parser"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "proptest",
  "turbo-ast",
@@ -1379,7 +1379,7 @@ dependencies = [
 
 [[package]]
 name = "turbo-sema"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "turbo-ast",
  "turbo-lexer",
