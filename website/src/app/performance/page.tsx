@@ -77,15 +77,11 @@ export default function PerformancePage() {
   return (
     <article className="font-[family-name:var(--font-geist-sans)]">
       <section className="relative overflow-hidden border-b border-[#1a1a2e]">
-        <div className="absolute top-[-220px] left-1/2 h-[520px] w-[760px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#00ff8810] via-[#00d4ff08] to-transparent blur-3xl" />
-        <div className="relative mx-auto max-w-5xl px-6 py-24 md:py-32">
-          <p className="mb-4 text-xs uppercase tracking-[0.28em] text-[#00ff88]">
-            Performance status
-          </p>
-          <h1 className="mb-6 max-w-4xl text-4xl font-bold leading-tight text-white md:text-6xl">
+        <div className="frame relative py-16 md:py-24">
+          <h1 className="mb-6 text-4xl font-bold text-white">
             How fast is native Turbo?
           </h1>
-          <p className="max-w-3xl text-lg leading-relaxed text-gray-400 md:text-xl">
+          <p className="text-lg text-gray-400">
             On a Linux x86-64 host, two development builds ran the same catalog
             audit in 293.4 ms and 107.9 ms. Reusing ASCII strings helped the newer
             build process 200,000 labels 2.72× as fast. These are medians from seven
@@ -95,7 +91,7 @@ export default function PerformancePage() {
           <h2 className="mt-10 mb-3 text-2xl font-bold text-white">
             Where a string loop pays off
           </h2>
-          <p className="max-w-3xl leading-relaxed text-gray-400">
+          <p className="text-gray-400">
             On the same catalog, the native string loop built 16-byte
             UTF-8 previews in 105.7 ms versus 149.1 ms with a split array. The
             loop could stop at the byte limit. For a full count and endpoint
@@ -105,16 +101,16 @@ export default function PerformancePage() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-5xl px-6 py-20">
+      <section className="frame py-16 md:py-24">
         <div className="mb-8 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
             <h2 className="mb-3 text-3xl font-bold text-white">
               Rust comparison baseline
             </h2>
-            <p className="max-w-3xl text-gray-400">
+            <p className="text-gray-400">
               Committed diagnostics recorded on 2026-09-06. The statistical
               baseline is{" "}
-              <code className="rounded bg-[#111118] px-1.5 py-0.5 font-[family-name:var(--font-geist-mono)] text-[#00ff88]">
+              <code className="rounded bg-[#111118] px-2 py-1 font-[family-name:var(--font-geist-mono)] text-[#00ff88]">
                 benchmarks/results/g2-initial-20260906
               </code>
               ; tree and particle allocation profiles are separate committed
@@ -169,12 +165,12 @@ export default function PerformancePage() {
       </section>
 
       <section className="border-t border-[#1a1a2e]">
-        <div className="mx-auto grid max-w-5xl gap-8 px-6 py-20 lg:grid-cols-2">
+        <div className="frame grid gap-8 py-16 md:py-24 lg:grid-cols-2">
           <div>
             <h2 className="mb-4 text-3xl font-bold text-white">
               Measurement method
             </h2>
-            <ul className="space-y-3 text-sm leading-relaxed text-gray-300">
+            <ul className="space-y-3 text-sm text-gray-300">
               {method.map((item) => (
                 <li
                   key={item}
@@ -189,7 +185,7 @@ export default function PerformancePage() {
             <h2 className="mb-4 text-3xl font-bold text-white">
               Known blockers
             </h2>
-            <ul className="space-y-3 text-sm leading-relaxed text-gray-300">
+            <ul className="space-y-3 text-sm text-gray-300">
               {blockers.map((item) => (
                 <li
                   key={item}
@@ -204,11 +200,11 @@ export default function PerformancePage() {
       </section>
 
       <section className="border-t border-[#1a1a2e]">
-        <div className="mx-auto max-w-5xl px-6 py-20">
+        <div className="frame py-16 md:py-24">
           <h2 className="mb-4 text-3xl font-bold text-white">
             Public performance targets
           </h2>
-          <p className="mb-8 max-w-3xl text-gray-400">
+          <p className="mb-8 text-gray-400">
             These targets guide compiler/runtime work. They are public because
               Turbo&apos;s market only makes sense if users can trust when a claim
               has actually been earned. Controlled-code targets are included as
@@ -218,13 +214,13 @@ export default function PerformancePage() {
             {targets.map(([name, target, scope]) => (
               <div
                 key={name}
-                className="rounded-xl border border-[#1a1a2e] bg-[#111118]/60 p-5"
+                className="rounded-lg border border-[#1a1a2e] bg-[#111118]/60 p-6"
               >
                 <p className="mb-2 text-sm text-gray-400">{name}</p>
                 <p className="mb-2 text-2xl font-bold text-[#00ff88]">
                   {target}
                 </p>
-                <p className="text-sm leading-relaxed text-gray-400">{scope}</p>
+                <p className="text-sm text-gray-400">{scope}</p>
               </div>
             ))}
           </div>
@@ -232,19 +228,19 @@ export default function PerformancePage() {
       </section>
 
       <section className="border-t border-[#1a1a2e]">
-        <div className="mx-auto max-w-5xl px-6 py-20">
-          <div className="rounded-2xl border border-[#1a1a2e] bg-[#111118] p-8">
+        <div className="frame py-16 md:py-24">
+          <div className="rounded-lg border border-[#1a1a2e] bg-[#111118] p-8">
             <h2 className="mb-4 text-2xl font-bold text-white">
               What Turbo can honestly say today
             </h2>
-            <p className="mb-4 leading-relaxed text-gray-400">
+            <p className="mb-4 text-gray-400">
               Turbo has native execution, a friendly syntax surface, and early
               evidence that simple CPU code can get within striking distance of
               Rust. It also has clear gaps in strings, hashmaps, JSON
               equivalence, memory attribution, service primitives, controlled
               memory features, and cross-platform proof.
             </p>
-            <p className="leading-relaxed text-gray-400">
+            <p className="text-gray-400">
               That is a good release posture: useful now for the strongest fit
               cases, transparent about the gaps, and pointed at specific work
               that can turn the original “TypeScript feel, Rust-class control”

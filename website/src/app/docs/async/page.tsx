@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function AsyncPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">
         Concurrency
       </h1>
@@ -22,9 +22,9 @@ export default function AsyncPage() {
         <p className="text-yellow-300 font-medium mb-2">How concurrency works in Turbo</p>
         <p className="text-gray-300 mb-0 text-sm">
           Turbo uses <strong className="text-white">OS threads</strong> for concurrency.{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">spawn</code>{" "}
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">spawn</code>{" "}
           creates a new OS thread (via pthread_create), and{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">await</code>{" "}
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">await</code>{" "}
           joins it (via pthread_join). There is no event loop, no green threads, and no non-blocking I/O runtime.
           Each spawned task is a real OS thread, so avoid spawning thousands of tasks -- each one
           consumes real system resources.
@@ -36,7 +36,7 @@ export default function AsyncPage() {
       </h2>
       <p className="mb-4">
         Declare functions with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           async fn
         </code>
         {" "}to mark them as spawnable:
@@ -58,11 +58,11 @@ fn main() {
       </h2>
       <p className="mb-4">
         Use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           spawn
         </code>{" "}
         to run a function on a new OS thread and{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           await
         </code>{" "}
         to block until it completes and get its result:

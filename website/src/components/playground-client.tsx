@@ -279,16 +279,16 @@ export default function PlaygroundClient() {
   return (
     <div className="min-h-[calc(100vh-4rem)] bg-background font-[family-name:var(--font-geist-sans)]">
       <section className="border-b border-border">
-        <div className="mx-auto max-w-6xl px-6 py-10 md:py-12">
+        <div className="frame py-10 md:py-12">
           <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
-            <div className="max-w-2xl">
-              <p className="mb-3 text-xs font-semibold uppercase tracking-[0.28em] text-accent">
+            <div className="">
+              <p className="mb-2 text-sm font-semibold text-accent">
                 Turbo Playground
               </p>
-              <h1 className="text-4xl font-bold leading-tight text-white md:text-5xl">
+              <h1 className="text-4xl font-bold text-white">
                 Try Turbo in the browser
               </h1>
-              <p className="mt-4 max-w-xl text-base leading-7 text-gray-400 md:text-lg">
+              <p className="mt-4 text-base text-gray-400">
                 Load real Turbo examples, shape the code in a hosted editor, and
                 run it through a configured sandbox or the local CLI.
               </p>
@@ -298,7 +298,7 @@ export default function PlaygroundClient() {
                 type="button"
                 onClick={runCode}
                 disabled={isRunning}
-                className="inline-flex items-center gap-2 rounded-lg bg-accent px-5 py-3 text-sm font-semibold text-[#06110a] transition-colors hover:bg-[#00cc6a] disabled:cursor-not-allowed disabled:opacity-70"
+                className="inline-flex items-center gap-2 rounded-lg bg-accent px-6 py-3 text-sm font-semibold text-[#06110a] transition-colors hover:bg-[#00cc6a] disabled:cursor-not-allowed disabled:opacity-70"
               >
                 <svg
                   width="16"
@@ -314,7 +314,7 @@ export default function PlaygroundClient() {
               <button
                 type="button"
                 onClick={copyCommand}
-                className="inline-flex items-center gap-2 rounded-lg border border-border px-5 py-3 text-sm font-semibold text-gray-300 transition-colors hover:border-accent hover:text-accent"
+                className="inline-flex items-center gap-2 rounded-lg border border-border px-6 py-3 text-sm font-semibold text-gray-300 transition-colors hover:border-accent hover:text-accent"
               >
                 <svg
                   width="16"
@@ -335,11 +335,11 @@ export default function PlaygroundClient() {
         </div>
       </section>
 
-      <section className="mx-auto grid max-w-6xl gap-4 px-6 py-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.8fr)]">
+      <section className="frame grid gap-4 py-6 lg:grid-cols-[minmax(0,1.2fr)_minmax(360px,0.8fr)]">
         <div className="min-w-0 overflow-hidden rounded-lg border border-border bg-surface">
           <div className="flex flex-col gap-3 border-b border-border bg-[#0d0d12] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 items-center gap-3">
-              <span className="text-xs font-semibold uppercase tracking-[0.2em] text-gray-400">
+              <span className="text-xs font-semibold text-gray-400">
                 Editor
               </span>
               <span className="hidden h-1 w-1 rounded-full bg-gray-700 sm:block" />
@@ -391,7 +391,7 @@ export default function PlaygroundClient() {
         <div className="grid min-w-0 gap-4">
           <div className="min-w-0 rounded-lg border border-border bg-surface">
             <div className="flex items-center justify-between border-b border-border bg-[#0d0d12] px-4 py-3">
-              <span className="text-xs font-semibold uppercase tracking-[0.2em] text-gray-400">
+              <span className="text-xs font-semibold text-gray-400">
                 Output
               </span>
               <span className="rounded-full border border-border px-2 py-1 text-xs text-gray-500">
@@ -421,7 +421,7 @@ export default function PlaygroundClient() {
                         }`}
                       >
                         <p
-                          className={`text-xs font-semibold uppercase tracking-[0.18em] ${
+                          className={`text-xs font-semibold ${
                             runResult.success ? "text-accent" : "text-[#fbbf24]"
                           }`}
                         >
@@ -480,7 +480,7 @@ export default function PlaygroundClient() {
                   </pre>
                   {shareError && (
                     <div className="rounded-md border border-[#fbbf2430] bg-[#fbbf240d] p-3">
-                      <p className="mb-1 text-xs font-semibold uppercase tracking-[0.18em] text-[#fbbf24]">
+                      <p className="mb-1 text-xs font-semibold text-[#fbbf24]">
                         Share link too large
                       </p>
                       <p className="text-sm leading-6 text-gray-300">
@@ -490,7 +490,7 @@ export default function PlaygroundClient() {
                   )}
                   {manualCopyText && (
                     <div className="rounded-md border border-[#fbbf2430] bg-[#fbbf240d] p-3">
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-[0.18em] text-[#fbbf24]">
+                      <p className="mb-2 text-xs font-semibold text-[#fbbf24]">
                         Clipboard unavailable
                       </p>
                       <pre className="max-h-40 overflow-auto whitespace-pre-wrap font-[family-name:var(--font-geist-mono)] text-xs leading-5 text-gray-300">
@@ -503,8 +503,8 @@ export default function PlaygroundClient() {
             </div>
           </div>
 
-          <div className="min-w-0 rounded-lg border border-border bg-surface p-5">
-            <h2 className="mb-4 text-sm font-semibold uppercase tracking-[0.2em] text-gray-400">
+          <div className="min-w-0 rounded-lg border border-border bg-surface p-6">
+            <h2 className="mb-4 text-sm font-semibold text-gray-400">
               Reference
             </h2>
             <div className="grid gap-2 font-[family-name:var(--font-geist-mono)] text-xs text-gray-400">
@@ -518,7 +518,7 @@ export default function PlaygroundClient() {
                 match result {"{ ok(v) => v, err(e) => 0 }"}
               </code>
             </div>
-            <div className="mt-5 flex flex-wrap gap-3">
+            <div className="mt-6 flex flex-wrap gap-3">
               <Link
                 href="/docs/hello-world"
                 className="text-sm font-semibold text-accent hover:text-[#00cc6a]"

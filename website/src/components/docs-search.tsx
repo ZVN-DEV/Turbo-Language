@@ -69,7 +69,7 @@ export function DocSearchButton({ className = "" }: { className?: string }) {
       <SearchIcon className="h-4 w-4 shrink-0" />
       <span className="min-w-0 flex-1 truncate">Search docs</span>
       {shortcut && (
-        <kbd className="shrink-0 rounded border border-[#1a1a2e] px-1.5 py-0.5 text-xs text-gray-500 font-[family-name:var(--font-geist-mono)]">
+        <kbd className="shrink-0 rounded border border-[#1a1a2e] px-2 py-1 text-xs text-gray-500 font-[family-name:var(--font-geist-mono)]">
           {shortcut}
         </kbd>
       )}
@@ -258,9 +258,9 @@ export function DocSearch() {
         }
       }}
     >
-      <div aria-hidden="true" className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={close} />
+      <div aria-hidden="true" className="absolute inset-0 bg-black/70" onClick={close} />
       <div
-        className="relative flex max-h-[70vh] w-full max-w-[36rem] flex-col overflow-hidden rounded-xl border border-[#1a1a2e] bg-[#0d0d14] shadow-2xl font-[family-name:var(--font-geist-sans)]"
+        className="relative flex max-h-[70vh] w-full max-w-[36rem] flex-col overflow-hidden rounded-lg border border-[#1a1a2e] bg-[#0d0d14] font-[family-name:var(--font-geist-sans)]"
         // A click anywhere in the panel keeps focus in the query field, so the keys keep working.
         onMouseDown={(e) => {
           if (e.target !== inputRef.current) e.preventDefault();
@@ -301,7 +301,7 @@ export function DocSearch() {
             }}
             className="h-14 min-w-0 flex-1 bg-transparent text-base text-white outline-none placeholder:text-gray-500 [&::-webkit-search-cancel-button]:hidden"
           />
-          <kbd className="shrink-0 rounded border border-[#1a1a2e] px-1.5 py-0.5 text-xs text-gray-500 font-[family-name:var(--font-geist-mono)]">
+          <kbd className="shrink-0 rounded border border-[#1a1a2e] px-2 py-1 text-xs text-gray-500 font-[family-name:var(--font-geist-mono)]">
             Esc
           </kbd>
         </div>
@@ -327,16 +327,16 @@ export function DocSearch() {
                 if (i !== activeIndex) moveTo(i);
               }}
               onClick={() => select(r, i + 1)}
-              className="cursor-pointer rounded-md px-3 py-2.5 aria-selected:bg-[#16162a]"
+              className="cursor-pointer rounded-md px-3 py-3 aria-selected:bg-[#16162a]"
             >
-              <span className="block truncate text-[0.9375rem] text-white">
+              <span className="block truncate text-base text-white">
                 {r.titleParts ? <Parts parts={r.titleParts} /> : r.title}
               </span>
-              <span className="mt-0.5 block truncate text-[0.8125rem] text-gray-500">
+              <span className="mt-1 block truncate text-sm text-gray-500">
                 {r.subtitle}
                 {r.snippet && (
                   <>
-                    <span aria-hidden="true" className="mx-1.5">
+                    <span aria-hidden="true" className="mx-2">
                       ·
                     </span>
                     <Parts parts={r.snippet} />
@@ -348,14 +348,14 @@ export function DocSearch() {
         </ul>
 
         {shown.length === 0 && (
-          <p className="px-5 pb-6 pt-2 text-[0.9375rem] text-gray-400">No docs match &ldquo;{q}&rdquo;.</p>
+          <p className="px-6 pb-6 pt-2 text-base text-gray-400">No docs match &ldquo;{q}&rdquo;.</p>
         )}
         {degraded && (
-          <p className="border-t border-[#1a1a2e] px-5 py-2.5 text-[0.8125rem] text-gray-500">
+          <p className="border-t border-[#1a1a2e] px-6 py-3 text-sm text-gray-500">
             Full-text search did not answer, so these are titles only.
           </p>
         )}
-        <div className="flex items-center gap-4 border-t border-[#1a1a2e] px-5 py-2.5 text-xs text-gray-500">
+        <div className="flex items-center gap-4 border-t border-[#1a1a2e] px-6 py-3 text-xs text-gray-500">
           <span>
             <kbd className="font-[family-name:var(--font-geist-mono)]">↑↓</kbd> to move, <kbd className="font-[family-name:var(--font-geist-mono)]">Enter</kbd> to open
           </span>

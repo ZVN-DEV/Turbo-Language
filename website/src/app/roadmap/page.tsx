@@ -83,15 +83,11 @@ export default function RoadmapPage() {
   return (
     <article className="font-[family-name:var(--font-geist-sans)]">
       <section className="relative overflow-hidden border-b border-[#1a1a2e]">
-        <div className="absolute top-[-220px] left-1/2 h-[520px] w-[760px] -translate-x-1/2 rounded-full bg-gradient-to-b from-[#00ff8810] via-[#00d4ff08] to-transparent blur-3xl" />
-        <div className="relative mx-auto max-w-5xl px-6 py-24 md:py-32">
-          <p className="mb-4 text-xs uppercase tracking-[0.28em] text-[#00ff88]">
-            Honest roadmap
-          </p>
-          <h1 className="mb-6 max-w-4xl text-4xl font-bold leading-tight text-white md:text-6xl">
+        <div className="frame relative py-16 md:py-24">
+          <h1 className="mb-6 text-4xl font-bold text-white">
             Familiar code. Native execution. A path to deeper control.
           </h1>
-          <p className="max-w-3xl text-lg leading-relaxed text-gray-400 md:text-xl">
+          <p className="text-lg text-gray-400">
             Turbo is not trying to claim every native market at once. The near
             wedge is approachable native tooling, local/system-adjacent
             backends, small services, and compute workers. The long-term
@@ -101,12 +97,12 @@ export default function RoadmapPage() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-5xl px-6 py-20">
+      <section className="frame py-16 md:py-24">
         <div className="mb-10">
           <h2 className="mb-3 text-3xl font-bold text-white">
             Where Turbo fits
           </h2>
-          <p className="max-w-3xl text-gray-400">
+          <p className="text-gray-400">
             The market is clearest where TypeScript-shaped ergonomics meet the
             practical value of a native binary: fast local tools, compact
             deployment artifacts, and code that can later expose more control
@@ -117,12 +113,12 @@ export default function RoadmapPage() {
           {fitCards.map((card) => (
             <div
               key={card.title}
-              className="rounded-xl border border-[#1a1a2e] bg-[#111118]/60 p-6"
+              className="rounded-lg border border-[#1a1a2e] bg-[#111118]/60 p-6"
             >
               <h3 className="mb-4 text-lg font-semibold text-white">
                 {card.title}
               </h3>
-              <ul className="space-y-2 text-sm leading-relaxed text-gray-400">
+              <ul className="space-y-2 text-sm text-gray-400">
                 {card.items.map((item) => (
                   <li key={item}>• {item}</li>
                 ))}
@@ -133,23 +129,23 @@ export default function RoadmapPage() {
       </section>
 
       <section className="border-t border-[#1a1a2e]">
-        <div className="mx-auto max-w-5xl px-6 py-20">
+        <div className="frame py-16 md:py-24">
           <h2 className="mb-10 text-3xl font-bold text-white">
             Roadmap lanes
           </h2>
-          <div className="space-y-5">
+          <div className="space-y-6">
             {roadmap.map((item) => (
               <div
                 key={item.title}
-                className="rounded-xl border border-[#1a1a2e] bg-[#111118]/50 p-6"
+                className="rounded-lg border border-[#1a1a2e] bg-[#111118]/50 p-6"
               >
-                <p className="mb-2 text-xs font-semibold uppercase tracking-[0.22em] text-[#00ff88]">
+                <p className="mb-2 text-xs font-semibold text-[#00ff88]">
                   {item.status}
                 </p>
                 <h3 className="mb-3 text-xl font-bold text-white">
                   {item.title}
                 </h3>
-                <p className="leading-relaxed text-gray-400">{item.body}</p>
+                <p className="text-gray-400">{item.body}</p>
               </div>
             ))}
           </div>
@@ -157,7 +153,7 @@ export default function RoadmapPage() {
       </section>
 
       <section className="border-t border-[#1a1a2e]">
-        <div className="mx-auto max-w-5xl px-6 py-20">
+        <div className="frame py-16 md:py-24">
           <div className="grid gap-8 lg:grid-cols-[0.9fr_1.1fr]">
             <div>
               <h2 className="mb-4 text-3xl font-bold text-white">
@@ -170,7 +166,7 @@ export default function RoadmapPage() {
                 required host coverage.
               </p>
             </div>
-            <ul className="space-y-3 text-sm leading-relaxed text-gray-300">
+            <ul className="space-y-3 text-sm text-gray-300">
               {goals.map((goal) => (
                 <li
                   key={goal}
@@ -185,12 +181,12 @@ export default function RoadmapPage() {
       </section>
 
       <section className="border-t border-[#1a1a2e]">
-        <div className="mx-auto max-w-5xl px-6 py-20">
-          <div className="rounded-2xl border border-[#1a1a2e] bg-[#111118] p-8">
+        <div className="frame py-16 md:py-24">
+          <div className="rounded-lg border border-[#1a1a2e] bg-[#111118] p-8">
             <h2 className="mb-4 text-2xl font-bold text-white">
               What this means for releases
             </h2>
-            <p className="mb-6 leading-relaxed text-gray-400">
+            <p className="mb-6 text-gray-400">
               Release notes should say exactly what changed and what remains
               limited. Turbo can be exciting without pretending that early
               native execution, ARC/COW memory management, and current server
@@ -199,13 +195,13 @@ export default function RoadmapPage() {
             <div className="flex flex-wrap gap-4">
               <Link
                 href="/performance"
-                className="inline-flex items-center gap-2 bg-[#00ff88] px-5 py-3 text-sm font-semibold text-[#0a0a0a] transition-colors hover:bg-[#00cc6a] rounded-lg"
+                className="inline-flex items-center gap-2 bg-[#00ff88] px-6 py-3 text-sm font-semibold text-[#0a0a0a] transition-colors hover:bg-[#00cc6a] rounded-lg"
               >
                 Read performance status
               </Link>
               <Link
                 href="/docs"
-                className="inline-flex items-center gap-2 rounded-lg border border-[#1a1a2e] px-5 py-3 text-sm text-gray-300 transition-colors hover:border-[#00ff88] hover:text-[#00ff88]"
+                className="inline-flex items-center gap-2 rounded-lg border border-[#1a1a2e] px-6 py-3 text-sm text-gray-300 transition-colors hover:border-[#00ff88] hover:text-[#00ff88]"
               >
                 Read docs
               </Link>

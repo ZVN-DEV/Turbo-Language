@@ -8,18 +8,18 @@ export const metadata: Metadata = {
 
 export default function ErrorCodesPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Error Codes</h1>
       <p className="text-lg text-gray-400 mb-8">
         Every Turbo compiler diagnostic includes a unique error code. Use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           turbolang explain E0100
         </code>{" "}
         to look up any code from the command line.
       </p>
 
       <div className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-8">
-        <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 m-0">
+        <pre className="overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 m-0">
           <code>{`$ turbolang explain E0100
 E0100: Type mismatch
   The compiler expected one type but found another.`}</code>

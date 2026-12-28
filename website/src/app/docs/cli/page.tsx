@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function CliPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">CLI Reference</h1>
       <p className="text-lg text-gray-400 mb-8">
         The Turbo CLI provides everything you need: compilation, testing,
@@ -119,7 +119,7 @@ $ ./my-app`}</code>
       </h2>
       <p className="mb-4">
         Runs all functions marked with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           @test
         </code>
         :

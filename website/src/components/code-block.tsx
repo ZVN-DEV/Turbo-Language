@@ -108,14 +108,14 @@ export default function CodeBlock({
   filename?: string;
 }) {
   return (
-    <div className="relative min-w-0 max-w-full rounded-xl border border-border overflow-hidden bg-surface">
+    <div className="relative min-w-0 max-w-full rounded-lg border border-border overflow-hidden bg-surface">
       <CopyButton text={code} label="Copy code" />
       {filename && (
         <div className="px-4 py-2 border-b border-border text-xs text-gray-400 font-[family-name:var(--font-geist-mono)]">
           {filename}
         </div>
       )}
-      <pre className="p-4 overflow-x-auto text-sm leading-relaxed font-[family-name:var(--font-geist-mono)] text-gray-300">
+      <pre className="p-4 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
         <code>{highlightTurbo(code)}</code>
       </pre>
     </div>

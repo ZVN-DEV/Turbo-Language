@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function ControlFlowPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Control Flow</h1>
       <p className="text-lg text-gray-400 mb-8">
         In Turbo, control flow constructs are expressions that return values.
@@ -19,7 +19,7 @@ export default function ControlFlowPage() {
         If / Else Expressions
       </h2>
       <p className="mb-4">
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           if
         </code>{" "}
         is an expression -- it returns the value of whichever branch executes:
@@ -55,7 +55,7 @@ fn main() {
       </h2>
       <p className="mb-4">
         Iterate over arrays or ranges with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           for..in
         </code>
         :
@@ -119,7 +119,7 @@ fn main() {
         Match Expressions
       </h2>
       <p className="mb-4">
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           match
         </code>{" "}
         is a powerful expression for pattern matching on values:
@@ -144,7 +144,7 @@ fn main() {
       <h3 id="match-guards" className="text-xl font-bold text-white mt-8 mb-4">Match Guards</h3>
       <p className="mb-4">
         Add conditions to match arms with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           if
         </code>{" "}
         guards:

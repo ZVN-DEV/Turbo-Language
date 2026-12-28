@@ -57,20 +57,20 @@ function PackageCard({ pkg }: { pkg: RegistryPackage }) {
           </a>
         </div>
         {pkg.min_turbo_version && (
-          <span className="shrink-0 text-xs text-gray-400 border border-[#1a1a2e] rounded-full px-2.5 py-1 font-[family-name:var(--font-geist-mono)]">
+          <span className="shrink-0 text-xs text-gray-400 border border-[#1a1a2e] rounded-full px-3 py-1 font-[family-name:var(--font-geist-mono)]">
             turbo ≥ {pkg.min_turbo_version}
           </span>
         )}
       </div>
 
-      <p className="text-sm text-gray-400 leading-relaxed">{pkg.description}</p>
+      <p className="text-sm text-gray-400">{pkg.description}</p>
 
       {pkg.categories && pkg.categories.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {pkg.categories.map((category) => (
             <span
               key={category}
-              className="text-xs text-[#00ff88] bg-[#00ff88]/10 rounded-full px-2.5 py-0.5 font-[family-name:var(--font-geist-sans)]"
+              className="text-xs text-[#00ff88] bg-[#00ff88]/10 rounded-full px-3 py-1 font-[family-name:var(--font-geist-sans)]"
             >
               {category}
             </span>
@@ -103,7 +103,7 @@ function PackageCard({ pkg }: { pkg: RegistryPackage }) {
 function EmptyState() {
   return (
     <div className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-10 text-center">
-      <div className="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full border border-[#1a1a2e] bg-[#0a0a0a]">
+      <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-full border border-[#1a1a2e] bg-[#0a0a0a]">
         <svg
           width="26"
           height="26"
@@ -123,18 +123,18 @@ function EmptyState() {
       <h2 className="text-xl font-bold text-white mb-2">
         The index is brand new
       </h2>
-      <p className="text-gray-400 max-w-md mx-auto mb-6">
+      <p className="text-gray-400 mb-6">
         No packages have been published yet. The registry is a curated, static
         index — the first entry is a pull request away. Publish yours and it
         shows up here and in{" "}
-        <code className="text-[#00ff88] bg-[#0a0a0a] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#0a0a0a] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           turbolang search
         </code>
         .
       </p>
       <a
         href="#publishing"
-        className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-5 py-2.5 rounded-lg hover:bg-[#00cc6a] transition-colors"
+        className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors"
       >
         Publish a package
       </a>
@@ -149,19 +149,19 @@ export default function PackagesPage() {
   );
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-16 md:py-20 font-[family-name:var(--font-geist-sans)]">
+    <div className="frame py-16 md:py-20 font-[family-name:var(--font-geist-sans)]">
       <header className="mb-12">
-        <h1 className="text-4xl md:text-5xl font-bold text-white mb-4">
+        <h1 className="text-4xl font-bold text-white mb-4">
           Packages
         </h1>
-        <p className="text-lg text-gray-400 max-w-2xl">
+        <p className="text-lg text-gray-400">
           A static, git-versioned registry of Turbo libraries. Install any of
           them with{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             turbolang install
           </code>
           , or find them from your terminal with{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             turbolang search
           </code>
           .
@@ -174,7 +174,7 @@ export default function PackagesPage() {
             {packages.length} package{packages.length === 1 ? "" : "s"} in the
             index.
           </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-16">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-16">
             {packages.map((pkg) => (
               <PackageCard key={pkg.name} pkg={pkg} />
             ))}
@@ -190,7 +190,7 @@ export default function PackagesPage() {
         <h2 className="text-2xl font-bold text-white mb-4">
           Publishing a package
         </h2>
-        <p className="text-gray-400 mb-6 max-w-2xl">
+        <p className="text-gray-400 mb-6">
           There is no account to create and no server to push to. The registry
           is a single JSON file in the Turbo repository, and publishing is an
           ordinary pull request that appends one entry.
@@ -203,15 +203,15 @@ export default function PackagesPage() {
               body: (
                 <>
                   A package is a Git repository with a{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     turbo.toml
                   </code>{" "}
                   and a{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     src/lib.tb
                   </code>{" "}
                   entry point, tagged with a semver release (e.g.{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     v0.1.0
                   </code>
                   ).
@@ -223,11 +223,11 @@ export default function PackagesPage() {
               body: (
                 <>
                   Open a pull request against{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     registry/index.json
                   </code>{" "}
                   in the Turbo repository, appending your package object to the{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     packages
                   </code>{" "}
                   array.
@@ -239,11 +239,11 @@ export default function PackagesPage() {
               body: (
                 <>
                   Once merged, the entry is served at{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     turbolang.dev/registry/index.json
                   </code>{" "}
                   and appears on this page and in{" "}
-                  <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+                  <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
                     turbolang search
                   </code>
                   .
@@ -257,7 +257,7 @@ export default function PackagesPage() {
               </span>
               <div>
                 <h3 className="text-white font-semibold mb-1">{step.title}</h3>
-                <p className="text-sm text-gray-400 leading-relaxed">
+                <p className="text-sm text-gray-400">
                   {step.body}
                 </p>
               </div>
@@ -277,13 +277,13 @@ export default function PackagesPage() {
 }`}</code>
         </pre>
 
-        <p className="text-gray-400 max-w-2xl">
+        <p className="text-gray-400">
           Full details, including how{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             install
           </code>
           /
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             update
           </code>{" "}
           and lockfiles work, are in the{" "}

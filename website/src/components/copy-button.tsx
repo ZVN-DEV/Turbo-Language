@@ -40,7 +40,7 @@ export default function CopyButton({
       type="button"
       onClick={handleCopy}
       aria-label={copied ? "Copied" : label}
-      className={`absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-1.5 rounded-md border border-border bg-surface/90 px-2 py-1 text-xs text-gray-400 transition-colors hover:border-accent hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${className}`}
+      className={`absolute right-2.5 top-2.5 z-10 inline-flex items-center gap-2 rounded-md border border-border bg-surface/90 px-2 py-1 text-xs text-gray-400 transition-colors hover:border-accent hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${className}`}
     >
       {copied ? (
         <>

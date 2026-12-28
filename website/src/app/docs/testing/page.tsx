@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function TestingPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Testing</h1>
       <p className="text-lg text-gray-400 mb-8">
         Turbo has a built-in test framework. Write tests alongside your code and
@@ -21,7 +21,7 @@ export default function TestingPage() {
       </h2>
       <p className="mb-4">
         Mark any function with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           @test
         </code>{" "}
         to make it a test case. Test functions must have no parameters and no
@@ -100,11 +100,11 @@ fn main() {
       </h2>
       <p className="mb-4">
         Turbo also supports integration tests using{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           .tb
         </code>{" "}
         +{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           .expected
         </code>{" "}
         file pairs:
@@ -122,11 +122,11 @@ world`}</code>
       </pre>
       <p className="mb-4">
         The test runner compiles and runs the{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           .tb
         </code>{" "}
         file, captures stdout, and diffs it against the{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           .expected
         </code>{" "}
         file.
@@ -138,7 +138,7 @@ world`}</code>
       <p className="mb-4">
         To test that the compiler correctly rejects invalid code, prefix the
         expected file with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           ERROR:
         </code>
         :
@@ -149,7 +149,7 @@ ERROR:type mismatch`}</code>
       </pre>
       <p className="mb-6">
         The test passes if the compiler error output contains the pattern after{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           ERROR:
         </code>
         .

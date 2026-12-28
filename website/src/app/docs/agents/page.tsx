@@ -9,22 +9,22 @@ export const metadata: Metadata = {
 
 export default function AgentsPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">
         Agents: Sidecar, Not Core
       </h1>
       <p className="text-lg text-gray-400 mb-8">
         Earlier drafts of Turbo proposed{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           agent
         </code>{" "}
         and{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           tool fn
         </code>{" "}
         as first-class language keywords. That direction has been retired.
         These features will ship as a separate library,{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           turbo-agent
         </code>
         , built on top of the stable 1.0 core — not as compiler features.
@@ -38,9 +38,9 @@ export default function AgentsPage() {
         <p className="text-gray-300 mb-0 text-sm">
           The current compiler does{" "}
           <strong className="text-white">not</strong> parse, type-check, or
-          execute <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">agent</code>{" "}
+          execute <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">agent</code>{" "}
           or{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             tool fn
           </code>
           , and the 1.0 stability contract (see{" "}
@@ -74,7 +74,7 @@ export default function AgentsPage() {
           real stability
         </a>{" "}
         at 1.0. A future{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           turbo-agent
         </code>{" "}
         library can iterate freely on top of it.
@@ -86,15 +86,15 @@ export default function AgentsPage() {
       <ul className="list-disc list-inside space-y-2 mb-6">
         <li>
           <strong className="text-white">Typed async</strong> —{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             async fn
           </code>
           ,{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             spawn
           </code>
           ,{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             await
           </code>
           , channels, mutex
@@ -132,7 +132,7 @@ export default function AgentsPage() {
         </li>
         <li>
           Start{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
             turbo-agent
           </code>{" "}
           as a separate repository and SemVer line
