@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function ExamplesPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Examples</h1>
       <p className="text-lg text-gray-400 mb-8">
         Turbo ships a mix of runnable examples you can execute today and roadmap
@@ -20,8 +20,8 @@ export default function ExamplesPage() {
       <div className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-6 mb-8">
         <p className="text-white font-medium mb-2">Two example tiers</p>
         <ul className="list-disc list-inside space-y-2 text-sm text-gray-300">
-          <li><strong className="text-white">Runnable today:</strong> examples under <code className="text-[#00ff88] bg-[#0d0d14] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">examples/</code> compile with the current toolchain.</li>
-          <li><strong className="text-white">Roadmap / planned:</strong> examples under <code className="text-[#00ff88] bg-[#0d0d14] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">examples/roadmap/</code> are design references and are not expected to compile yet.</li>
+          <li><strong className="text-white">Runnable today:</strong> examples under <code className="text-[#00ff88] bg-[#0d0d14] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">examples/</code> compile with the current toolchain.</li>
+          <li><strong className="text-white">Roadmap / planned:</strong> examples under <code className="text-[#00ff88] bg-[#0d0d14] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">examples/roadmap/</code> are design references and are not expected to compile yet.</li>
         </ul>
       </div>
 
@@ -30,7 +30,7 @@ export default function ExamplesPage() {
       </h2>
       <p className="mb-4">
         Runnable examples are simple entry-point projects with README notes and
-        executable <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">main.tb</code>{" "}
+        executable <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">main.tb</code>{" "}
         files. Run them directly with the CLI:
       </p>
       <pre className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4 mb-8 overflow-x-auto text-sm font-[family-name:var(--font-geist-mono)] text-gray-300">
@@ -47,10 +47,10 @@ turbolang build examples/todo-cli/main.tb`}
           <h3 id="web-dashboard-flagship-browser-demo" className="text-xl font-bold text-white">
             web-dashboard -- Flagship Browser Demo
           </h3>
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
+          <span className="text-xs font-medium px-2 py-1 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
             Runnable today
           </span>
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00d4ff]/10 text-[#00d4ff] border border-[#00d4ff]/30">
+          <span className="text-xs font-medium px-2 py-1 rounded-full bg-[#00d4ff]/10 text-[#00d4ff] border border-[#00d4ff]/30">
             Best first run
           </span>
         </div>
@@ -61,15 +61,15 @@ turbolang build examples/todo-cli/main.tb`}
           This is the fastest way to prove the compiler, runtime, and browser
           story all work together.
         </p>
-        <div className="grid md:grid-cols-2 gap-4 mb-4 text-sm">
-          <div className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4 text-sm">
+          <div className="min-w-0 bg-[#111118] border border-[#1a1a2e] rounded-lg p-4">
             <p className="text-white font-medium mb-2">Quickstart</p>
             <pre className="overflow-x-auto text-gray-300 font-[family-name:var(--font-geist-mono)]">
               <code>{`turbolang run examples/web-dashboard/main.tb
 # then open http://localhost:3000`}</code>
             </pre>
           </div>
-          <div className="bg-[#111118] border border-[#1a1a2e] rounded-lg p-4">
+          <div className="min-w-0 bg-[#111118] border border-[#1a1a2e] rounded-lg p-4">
             <p className="text-white font-medium mb-2">Try this in the browser</p>
             <ul className="list-disc list-inside space-y-1 text-gray-300">
               <li>Click <strong>Run All Benchmarks</strong></li>
@@ -94,7 +94,7 @@ turbolang build examples/todo-cli/main.tb`}
           <h3 id="simple-script-text-statistics-analyzer" className="text-xl font-bold text-white">
             simple-script -- Text Statistics Analyzer
           </h3>
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
+          <span className="text-xs font-medium px-2 py-1 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
             Runnable today
           </span>
         </div>
@@ -131,7 +131,7 @@ let upper = cleaned |> upper`}
           <h3 id="speed-server-http-speed-server" className="text-xl font-bold text-white">
             speed-server -- HTTP Speed Server
           </h3>
-          <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
+          <span className="text-xs font-medium px-2 py-1 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
             Runnable today
           </span>
         </div>
@@ -177,7 +177,7 @@ let upper = cleaned |> upper`}
                 </td>
                 <td className="px-4 py-2">{desc}</td>
                 <td className="px-4 py-2">
-                  <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
+                  <span className="text-xs font-medium px-2 py-1 rounded-full bg-[#00ff88]/10 text-[#00ff88] border border-[#00ff88]/30">
                     {status}
                   </span>
                 </td>
@@ -216,7 +216,7 @@ let upper = cleaned |> upper`}
                 </td>
                 <td className="px-4 py-2">{desc}</td>
                 <td className="px-4 py-2">
-                  <span className="text-xs font-medium px-2 py-0.5 rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/30">
+                  <span className="text-xs font-medium px-2 py-1 rounded-full bg-yellow-500/10 text-yellow-400 border border-yellow-500/30">
                     {status}
                   </span>
                 </td>

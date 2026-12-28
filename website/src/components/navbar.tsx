@@ -2,14 +2,14 @@ import Link from "next/link";
 
 export default function Navbar() {
   return (
-    <header className="fixed top-0 left-0 right-0 z-50 border-b border-border bg-background/80 backdrop-blur-xl">
+    <header className="fixed top-0 left-0 right-0 z-50 border-b border-border bg-background">
       <nav
         aria-label="Primary"
-        className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between"
+        className="frame h-16 flex items-center justify-between"
       >
         <Link
           href="/"
-          className="text-xl font-bold bg-gradient-to-r from-accent to-accent-blue bg-clip-text text-transparent font-[family-name:var(--font-geist-sans)]"
+          className="text-xl font-bold text-accent font-[family-name:var(--font-geist-sans)]"
         >
           Turbo
         </Link>
@@ -58,7 +58,7 @@ export default function Navbar() {
             data-lf="nav.github"
             target="_blank"
             rel="noopener noreferrer"
-            className="hidden items-center gap-1.5 text-sm text-gray-400 transition-colors hover:text-white sm:flex font-[family-name:var(--font-geist-sans)]"
+            className="hidden items-center gap-2 text-sm text-gray-400 transition-colors hover:text-white sm:flex font-[family-name:var(--font-geist-sans)]"
           >
             GitHub
             <svg

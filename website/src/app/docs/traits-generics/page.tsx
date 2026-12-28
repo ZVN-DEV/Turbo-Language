@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function TraitsGenericsPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Traits & Generics</h1>
       <p className="text-lg text-gray-400 mb-8">
         Define shared behavior with traits and write polymorphic code with

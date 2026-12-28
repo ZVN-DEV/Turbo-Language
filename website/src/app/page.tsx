@@ -276,29 +276,21 @@ export default function Home() {
     <div className="overflow-x-hidden font-[family-name:var(--font-geist-sans)]">
       {/* ── Hero ────────────────────────────────────────────── */}
       <section className="relative overflow-hidden">
-        {/* Gradient orb background */}
-        <div className="absolute top-[-200px] left-1/2 -translate-x-1/2 w-[800px] h-[600px] bg-gradient-to-b from-[#00ff8810] via-[#00d4ff08] to-transparent rounded-full blur-3xl pointer-events-none" />
 
-        <div className="max-w-5xl mx-auto px-6 pt-28 pb-24 md:pt-40 md:pb-32">
+        <div className="frame py-16 md:py-24">
           <div className="grid lg:grid-cols-2 gap-12 lg:gap-16 items-center">
             <div>
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[#1a1a2e] text-xs text-gray-400 mb-6">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#00ff88] animate-pulse" />
-                Now open source
-              </div>
 
-              <h1 className="text-5xl md:text-[3.75rem] font-bold text-white leading-[1.05] tracking-tight mb-6">
+              <h1 className="text-5xl font-bold text-white tracking-tight mb-6">
                 Familiar code.
                 <br />
-                <span className="bg-gradient-to-r from-[#00ff88] to-[#00d4ff] bg-clip-text text-transparent">
-                  Native execution.
-                </span>
+                Native execution.
               </h1>
 
               <p className="mb-3 text-xl font-semibold text-gray-100">
                 A path to deeper control.
               </p>
-              <p className="text-lg md:text-xl text-gray-400 leading-relaxed mb-8 max-w-lg">
+              <p className="text-lg text-gray-400 mb-8">
                 Turbo is a compiled, type-safe language for people who like
                 TypeScript and JavaScript ergonomics and want native compilation
                 today, with deeper performance and memory controls on the
@@ -326,7 +318,7 @@ export default function Home() {
                 <Link
                   href="/play"
                   data-lf="cta.play"
-                  className="inline-flex items-center gap-1.5 text-sm text-gray-300 hover:text-[#00ff88] transition-colors"
+                  className="inline-flex items-center gap-2 text-sm text-gray-300 hover:text-[#00ff88] transition-colors"
                 >
                   Try in browser
                   <svg
@@ -343,7 +335,7 @@ export default function Home() {
                 <Link
                   href="/roadmap"
                   data-lf="cta.roadmap"
-                  className="inline-flex items-center gap-1.5 text-sm text-gray-300 hover:text-[#00ff88] transition-colors"
+                  className="inline-flex items-center gap-2 text-sm text-gray-300 hover:text-[#00ff88] transition-colors"
                 >
                   Read the roadmap
                   <svg
@@ -379,7 +371,6 @@ export default function Home() {
             </div>
 
             <div className="relative">
-              <div className="absolute inset-0 bg-gradient-to-r from-[#00ff8808] to-[#00d4ff08] rounded-xl blur-xl" />
               <div className="relative">
                 <CodeBlock code={heroCode} filename="fib.tb" />
               </div>
@@ -390,16 +381,13 @@ export default function Home() {
 
       {/* ── Flagship Demo ─────────────────────────────────── */}
       <section className="border-t border-[#1a1a2e]">
-        <div className="max-w-5xl mx-auto px-6 py-20 md:py-24">
+        <div className="frame py-16 md:py-24">
           <div className="grid lg:grid-cols-[1.2fr_0.8fr] gap-8 items-start">
             <div>
-              <p className="text-xs uppercase tracking-[0.28em] text-[#00ff88] mb-3">
-                Best first proof
-              </p>
-              <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
+              <h2 className="text-3xl font-bold text-white mb-4">
                 Start with the web-dashboard demo
               </h2>
-              <p className="text-gray-400 text-lg max-w-2xl mb-6">
+              <p className="text-gray-400 text-lg mb-6">
                 The clearest runnable example today is{" "}
                 <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-base font-[family-name:var(--font-geist-mono)]">
                   examples/web-dashboard/main.tb
@@ -412,14 +400,11 @@ export default function Home() {
                   "Run the Turbo file",
                   "Open localhost:3000",
                   "Click Run All Benchmarks",
-                ].map((step, i) => (
+                ].map((step) => (
                   <div
                     key={step}
                     className="rounded-lg border border-[#1a1a2e] bg-[#111118]/60 p-4 text-gray-300"
                   >
-                    <div className="text-[#00ff88] font-semibold mb-1">
-                      0{i + 1}
-                    </div>
                     {step}
                   </div>
                 ))}
@@ -427,22 +412,22 @@ export default function Home() {
               <div className="flex flex-wrap gap-4">
                 <Link
                   href="/docs/examples"
-                  className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-5 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors text-sm"
+                  className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors text-sm"
                 >
-                  Open demo docs
+                  Open Demo Docs
                 </Link>
                 <a
                   href="https://github.com/ZVN-DEV/Turbo-Language/tree/master/examples/web-dashboard"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-5 py-3 rounded-lg hover:border-[#00ff88] hover:text-[#00ff88] transition-colors text-sm"
+                  className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-6 py-3 rounded-lg hover:border-[#00ff88] hover:text-[#00ff88] transition-colors text-sm"
                 >
-                  View source
+                  View Source
                 </a>
               </div>
             </div>
 
-            <div className="relative rounded-2xl border border-[#1a1a2e] bg-[#111118] p-6">
+            <div className="relative rounded-lg border border-[#1a1a2e] bg-[#111118] p-6">
               <CopyButton
                 text={quickstartCommand}
                 label="Copy command"
@@ -451,7 +436,7 @@ export default function Home() {
               <p className="text-sm font-semibold text-white mb-4">
                 Quickstart
               </p>
-              <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 leading-relaxed overflow-x-auto mb-4">
+              <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 overflow-x-auto mb-4">
                 <code>{quickstartCommand}</code>
               </pre>
               <ul className="space-y-2 text-sm text-gray-400">
@@ -465,12 +450,12 @@ export default function Home() {
       </section>
 
       {/* ── Features Grid ──────────────────────────────────── */}
-      <section className="max-w-5xl mx-auto px-6 py-24 md:py-32">
+      <section className="frame py-16 md:py-24">
         <div className="text-center mb-16">
-          <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
+          <h2 className="text-3xl font-bold text-white mb-4">
             Why Turbo?
           </h2>
-          <p className="text-gray-400 text-lg max-w-2xl mx-auto">
+          <p className="text-gray-400 text-lg">
             A language designed around progressive disclosure: readable syntax
             first, native execution underneath, deeper control only when the
             program needs it.
@@ -481,7 +466,7 @@ export default function Home() {
           {features.map((f) => (
             <div
               key={f.title}
-              className="group p-6 rounded-xl border border-[#1a1a2e] bg-[#111118]/50 hover:border-[#00ff8830] hover:bg-[#111118] transition-all duration-300"
+              className="group p-6 rounded-lg border border-[#1a1a2e] bg-[#111118]/50 hover:border-[#00ff8830] hover:bg-[#111118] transition-all duration-300"
             >
               <div className="w-10 h-10 rounded-lg bg-[#00ff8815] text-[#00ff88] flex items-center justify-center mb-4 group-hover:bg-[#00ff8825] transition-colors">
                 {f.icon}
@@ -489,7 +474,7 @@ export default function Home() {
               <h3 className="text-lg font-semibold text-white mb-2">
                 {f.title}
               </h3>
-              <p className="text-sm text-gray-400 leading-relaxed">
+              <p className="text-sm text-gray-400">
                 {f.description}
               </p>
             </div>
@@ -499,18 +484,18 @@ export default function Home() {
 
       {/* ── Code Examples ──────────────────────────────────── */}
       <section className="border-t border-[#1a1a2e]">
-        <div className="max-w-5xl mx-auto px-6 py-24 md:py-32">
+        <div className="frame py-16 md:py-24">
           <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
+            <h2 className="text-3xl font-bold text-white mb-4">
               Expressive by Default
             </h2>
-            <p className="text-gray-400 text-lg max-w-2xl mx-auto">
+            <p className="text-gray-400 text-lg">
               Pattern matching, thread concurrency, and HTTP+JSON servers --
               all with clean, readable syntax.
             </p>
           </div>
 
-          <div className="max-w-3xl mx-auto">
+          <div className="">
             <CodeTabs tabs={exampleTabs} />
           </div>
         </div>
@@ -518,12 +503,12 @@ export default function Home() {
 
       {/* ── Benchmarks ─────────────────────────────────────── */}
       <section className="border-t border-[#1a1a2e]">
-        <div className="max-w-5xl mx-auto px-6 py-24 md:py-32">
+        <div className="frame py-16 md:py-24">
           <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
-              Performance status
+            <h2 className="text-3xl font-bold text-white mb-4">
+              Performance Status
             </h2>
-            <p className="text-gray-400 text-lg max-w-2xl mx-auto">
+            <p className="text-gray-400 text-lg">
               The current committed baseline is intentionally diagnostic:
               paired runs, warmups, randomized order, bootstrap intervals, and
               output-oracle checks on Apple M5 Max / macOS 26.5.1. It is not yet
@@ -535,8 +520,8 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="max-w-2xl mx-auto mb-6">
-            <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider">
+          <div className="mb-6">
+            <h3 className="text-sm font-semibold text-gray-300">
               fib(40) — recursion microbenchmark
             </h3>
             <p className="text-gray-400 text-sm mt-1">
@@ -546,7 +531,7 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="max-w-2xl mx-auto space-y-4">
+          <div className="space-y-4">
             {benchmarks.map((b) => {
               const barWidth = Math.min((b.ms / BAR_MAX) * 100, 100);
               const displayMs =
@@ -555,7 +540,7 @@ export default function Home() {
                   : `${b.ms}ms`;
               return (
                 <div key={b.label} className="group">
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-2">
                     <span
                       className={`text-sm font-medium ${
                         b.highlight ? "text-[#00ff88]" : "text-gray-300"
@@ -578,7 +563,7 @@ export default function Home() {
                     <div
                       className={`h-full rounded-full transition-all duration-700 ${
                         b.highlight
-                          ? "bg-gradient-to-r from-[#00ff88] to-[#00d4ff]"
+                          ? "bg-[#00ff88]"
                           : "bg-gray-700"
                       }`}
                       style={{ width: `${barWidth}%` }}
@@ -589,8 +574,8 @@ export default function Home() {
             })}
           </div>
 
-          <div className="max-w-2xl mx-auto mt-16 mb-6">
-            <h3 className="text-sm font-semibold text-gray-300 uppercase tracking-wider">
+          <div className="mt-16 mb-6">
+            <h3 className="text-sm font-semibold text-gray-300">
               word-count — real-world workload
             </h3>
             <p className="text-gray-400 text-sm mt-1">
@@ -602,13 +587,13 @@ export default function Home() {
             </p>
           </div>
 
-          <div className="max-w-2xl mx-auto space-y-4">
+          <div className="space-y-4">
             {wordcountBenchmarks.map((b) => {
               const barWidth = Math.min((b.ms / WORDCOUNT_BAR_MAX) * 100, 100);
               const displayMs = `${b.ms}ms`;
               return (
                 <div key={b.label} className="group">
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex items-center justify-between mb-2">
                     <span
                       className={`text-sm font-medium ${
                         b.highlight ? "text-[#00ff88]" : "text-gray-300"
@@ -631,7 +616,7 @@ export default function Home() {
                     <div
                       className={`h-full rounded-full transition-all duration-700 ${
                         b.highlight
-                          ? "bg-gradient-to-r from-[#00ff88] to-[#00d4ff]"
+                          ? "bg-[#00ff88]"
                           : "bg-gray-700"
                       }`}
                       style={{ width: `${barWidth}%` }}
@@ -641,18 +626,18 @@ export default function Home() {
               );
             })}
           </div>
-          <div className="max-w-2xl mx-auto mt-10 flex flex-wrap gap-4">
+          <div className="mt-10 flex flex-wrap gap-4">
             <Link
               href="/performance"
-              className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-5 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors text-sm"
+              className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg hover:bg-[#00cc6a] transition-colors text-sm"
             >
-              Read performance plan
+              Read Performance Plan
             </Link>
             <Link
               href="/roadmap"
-              className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-5 py-3 rounded-lg hover:border-[#00ff88] hover:text-[#00ff88] transition-colors text-sm"
+              className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-6 py-3 rounded-lg hover:border-[#00ff88] hover:text-[#00ff88] transition-colors text-sm"
             >
-              See what ships next
+              See What Ships Next
             </Link>
           </div>
         </div>
@@ -660,45 +645,45 @@ export default function Home() {
 
       {/* ── Installation ───────────────────────────────────── */}
       <section className="border-t border-[#1a1a2e]">
-        <div className="max-w-5xl mx-auto px-6 py-24 md:py-32">
+        <div className="frame py-16 md:py-24">
           <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-4xl font-bold text-white mb-4">
+            <h2 className="text-3xl font-bold text-white mb-4">
               Get Started in Seconds
             </h2>
-            <p className="text-gray-400 text-lg max-w-2xl mx-auto">
+            <p className="text-gray-400 text-lg">
               Clone, build, run. Or install via Homebrew.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl mx-auto w-full">
-            <div className="relative rounded-xl border border-[#1a1a2e] bg-[#111118] p-6 min-w-0">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6 w-full">
+            <div className="relative rounded-lg border border-[#1a1a2e] bg-[#111118] p-6 min-w-0">
               <CopyButton
                 text={homebrewCopyText}
                 label="Copy install commands"
                 event="install.copy"
                 eventProps={{ method: "homebrew" }}
               />
-              <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
+              <h3 className="text-sm font-semibold text-gray-400 mb-4">
                 Homebrew
               </h3>
-              <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 leading-relaxed overflow-x-auto">
+              <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 overflow-x-auto">
                 <code>
                   <InstallLines lines={homebrewInstall} />
                 </code>
               </pre>
             </div>
 
-            <div className="relative rounded-xl border border-[#1a1a2e] bg-[#111118] p-6 min-w-0">
+            <div className="relative rounded-lg border border-[#1a1a2e] bg-[#111118] p-6 min-w-0">
               <CopyButton
                 text={fromSourceCopyText}
                 label="Copy install commands"
                 event="install.copy"
                 eventProps={{ method: "source" }}
               />
-              <h3 className="text-sm font-semibold text-gray-400 uppercase tracking-wider mb-4">
+              <h3 className="text-sm font-semibold text-gray-400 mb-4">
                 From Source
               </h3>
-              <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 leading-relaxed overflow-x-auto">
+              <pre className="text-sm font-[family-name:var(--font-geist-mono)] text-gray-300 overflow-x-auto">
                 <code>
                   <InstallLines lines={fromSourceInstall} />
                 </code>
@@ -710,11 +695,11 @@ export default function Home() {
 
       {/* ── CTA ────────────────────────────────────────────── */}
       <section className="border-t border-[#1a1a2e]">
-        <div className="max-w-6xl mx-auto px-6 py-24 md:py-32 text-center">
-          <h2 className="text-4xl md:text-5xl font-bold text-white mb-6">
+        <div className="frame py-16 md:py-24 text-center">
+          <h2 className="text-3xl font-bold text-white mb-6">
             Ready to build?
           </h2>
-          <p className="text-gray-400 text-xl mb-12 max-w-lg mx-auto">
+          <p className="text-gray-400 text-xl mb-12">
             Start writing Turbo today. Familiar syntax, native binaries, and a
             roadmap that says plainly what is shipped, what is measured, and
             what still has to earn its claim.
@@ -722,7 +707,7 @@ export default function Home() {
           <div className="flex flex-wrap justify-center gap-4">
             <Link
               href="/docs/installation"
-              className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-8 py-3.5 rounded-lg hover:bg-[#00cc6a] transition-colors"
+              className="inline-flex items-center gap-2 bg-[#00ff88] text-[#0a0a0a] font-semibold px-6 py-3 rounded-lg text-sm hover:bg-[#00cc6a] transition-colors"
             >
               Get Started
               <svg
@@ -738,7 +723,7 @@ export default function Home() {
             </Link>
             <Link
               href="/docs"
-              className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-8 py-3.5 rounded-lg hover:border-[#00ff88] hover:text-[#00ff88] transition-colors"
+              className="inline-flex items-center gap-2 border border-[#1a1a2e] text-gray-300 px-6 py-3 rounded-lg text-sm hover:border-[#00ff88] hover:text-[#00ff88] transition-colors"
             >
               Read the Docs
             </Link>

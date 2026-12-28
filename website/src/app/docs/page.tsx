@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function DocsPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">
         Introduction to Turbo
       </h1>
@@ -42,9 +42,9 @@ export default function DocsPage() {
       <ul className="list-disc list-inside space-y-2 mb-6 text-gray-300">
         <li>
           <strong className="text-white">Native compilation</strong> -- JIT via{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">turbolang run</code>,
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">turbolang run</code>,
           AOT via{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">turbolang build</code>
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">turbolang build</code>
         </li>
         <li>
           <strong className="text-white">Type-safe</strong> -- Generics, traits,
@@ -58,7 +58,7 @@ export default function DocsPage() {
           <strong className="text-white">Small, honest core</strong> -- Turbo
           keeps the compiler focused on a general-purpose language.
           Agent/tool workflows will ship in a separate{" "}
-          <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">turbo-agent</code>{" "}
+          <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">turbo-agent</code>{" "}
           library after 1.0, not as compiler keywords
         </li>
         <li>
@@ -143,7 +143,7 @@ fn main() {
         The fib subset misses the CPU target today; word count is an application
         diagnostic with proven output equivalence but non-identical
         implementation shape. Reproduce the baseline with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">python3 benchmarks/evaluator.py --output benchmarks/results/a-new-run-name</code>.
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">python3 benchmarks/evaluator.py --output benchmarks/results/a-new-run-name</code>.
       </p>
 
       <h3 id="real-world-workload-word-count" className="text-xl font-bold text-white mt-8 mb-4">

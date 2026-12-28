@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function FunctionsPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Functions</h1>
       <p className="text-lg text-gray-400 mb-8">
         Functions are first-class citizens in Turbo. Define them, pass them
@@ -35,11 +35,11 @@ fn main() {
       </pre>
       <p className="mb-6">
         The last expression in a function body is its return value -- no{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           return
         </code>{" "}
         keyword needed (though you can use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           return
         </code>{" "}
         for early returns).
@@ -80,7 +80,7 @@ fn main() {
       </h2>
       <p className="mb-4">
         Closures are anonymous functions defined with the{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           |args| body
         </code>{" "}
         syntax:
@@ -105,7 +105,7 @@ fn main() {
       </h2>
       <p className="mb-4">
         The{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           |&gt;
         </code>{" "}
         pipe operator passes the left-hand value as the first argument to the

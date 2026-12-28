@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function VariablesTypesPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Variables & Types</h1>
       <p className="text-lg text-gray-400 mb-8">
         Turbo is statically typed with type inference. You get safety without
@@ -21,11 +21,11 @@ export default function VariablesTypesPage() {
       </h2>
       <p className="mb-4">
         Use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           let
         </code>{" "}
         to declare immutable variables and{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           let mut
         </code>{" "}
         for mutable ones:
@@ -112,16 +112,16 @@ export default function VariablesTypesPage() {
       </pre>
       <p className="mb-6 text-sm text-gray-400">
         <strong className="text-gray-300">Note:</strong> Expressions inside{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           {"{...}"}
         </code>{" "}
         cannot contain quoted strings. If you need to call a function with a
         string argument, assign it to a variable first:{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           let val = greet(&quot;world&quot;)
         </code>{" "}
         then use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           {'"Result: {val}"'}
         </code>
         .
@@ -130,7 +130,7 @@ export default function VariablesTypesPage() {
       <h2 id="constants" className="text-2xl font-bold text-white mt-10 mb-4">Constants</h2>
       <p className="mb-4">
         Top-level constants are declared with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           const
         </code>
         :

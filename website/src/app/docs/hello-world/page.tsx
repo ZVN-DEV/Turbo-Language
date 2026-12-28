@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function HelloWorldPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Hello World</h1>
       <p className="text-lg text-gray-400 mb-8">
         Write, run, and compile your first Turbo program.
@@ -20,7 +20,7 @@ export default function HelloWorldPage() {
       </h2>
       <p className="mb-4">
         Create a file called{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           hello.tb
         </code>{" "}
         with the following content:
@@ -32,11 +32,11 @@ export default function HelloWorldPage() {
       </pre>
       <p className="mb-6">
         Every Turbo program needs a{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           main
         </code>{" "}
         function as its entry point. The{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           print
         </code>{" "}
         function is a built-in that outputs to stdout.
@@ -47,7 +47,7 @@ export default function HelloWorldPage() {
       </h2>
       <p className="mb-4">
         Use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           turbolang run
         </code>{" "}
         to compile and execute in a single step using the JIT compiler:
@@ -67,7 +67,7 @@ Hello, world!`}</code>
       </h2>
       <p className="mb-4">
         Use{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           turbolang build
         </code>{" "}
         to compile to a standalone native executable:
@@ -135,7 +135,7 @@ fn main() {
       </pre>
       <p className="mb-6">
         Notice how{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           if
         </code>{" "}
         is an expression that returns a value -- no need for ternary operators or

@@ -9,7 +9,7 @@ export const metadata: Metadata = {
 
 export default function StructsEnumsPage() {
   return (
-    <article className="text-gray-300 leading-relaxed font-[family-name:var(--font-geist-sans)]">
+    <article className="text-gray-300 font-[family-name:var(--font-geist-sans)]">
       <h1 className="text-4xl font-bold text-white mb-4">Structs & Enums</h1>
       <p className="text-lg text-gray-400 mb-8">
         Define custom data types with structs and algebraic data types with
@@ -49,7 +49,7 @@ fn main() {
       </h2>
       <p className="mb-4">
         Attach methods to structs with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           impl
         </code>{" "}
         blocks:
@@ -97,7 +97,7 @@ fn main() {
       </h2>
       <p className="mb-4">
         Auto-generate trait implementations with{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           @derive
         </code>
         :
@@ -120,7 +120,7 @@ fn main() {
       </h2>
       <p className="mb-4">
         Enums define types with a fixed set of variants. Use the{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           type
         </code>{" "}
         keyword:
@@ -179,11 +179,11 @@ type Option<T> {
       </h2>
       <p className="mb-4">
         Turbo uses Result types{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           T ! E
         </code>{" "}
         for recoverable errors and Optional types{" "}
-        <code className="text-[#00ff88] bg-[#111118] px-1.5 py-0.5 rounded text-sm font-[family-name:var(--font-geist-mono)]">
+        <code className="text-[#00ff88] bg-[#111118] px-2 py-1 rounded text-sm font-[family-name:var(--font-geist-mono)]">
           T?
         </code>{" "}
         for absent values:
